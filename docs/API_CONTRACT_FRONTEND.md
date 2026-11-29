@@ -179,7 +179,47 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   - Setiap item sekarang juga memuat `status_pemantauan` (`Belum Dikunjungi`, `Pemantauan Aktif`, `Menunggu Konfirmasi Kondisi`, `Selesai Dipantau`, `Diarsipkan`) beserta `nomor_laporan`, `ruangan_rs`, `jenis_kelamin`, `alamat`, `telepon_korban`, `tgl_laka`, `tgl_masuk`, `kronologi`, `no_pelapor_wa`, dan `sumber_informasi`.
   - Kasus `status_pemantauan = 'Diarsipkan'` (laka tunggal) tidak punya petugas, visit, SLA, maupun notifikasi. Jangan tampilkan sebagai tugas aktif. Tampilkan badge arsip dan hanya untuk Kabag.
   - Setelah kunjungan berstatus terminal (`Selesai`, `Meninggal Dunia`, `Sudah Pulang`), `status_pemantauan` menjadi `Selesai Dipantau` dan tidak ada visit lanjutan.
-  - **Visibilitas petugas:** petugas melihat kasus yang saat ini di-assign kepadanya **dan** kasus yang pernah ia kunjungi atau rujuk (riwayat read-only). Aksi tulis (submit kunjungan, update keterjaminan) tetap hanya untuk petugas yang sedang di-assign. `GET /cases/:id` dan `GET /uploads/:filename` memakai aturan akses baca yang sama.
+  - **Visibilitas petugas:** petugas melihat kasus yang saat ini di-assign kepadanya, kasus yang pernah ia kunjungi atau rujuk, **dan** kasus episode lain milik korban dengan `NIK` 16 digit yang sama (riwayat read-only lintas RS). Aksi tulis (submit kunjungan, update keterjaminan) tetap hanya untuk petugas yang sedang di-assign. `GET /cases/:id` dan `GET /uploads/:filename` memakai aturan akses baca yang sama.
+
+### 3.1.1 Lookup Korban Berdasarkan NIK (`GET /cases/lookup-nik/:nik`)
+- **Method / Endpoint**: `GET /cases/lookup-nik/:nik`
+- **Auth**: Bearer Token (Role `kabag` atau `petugas`)
+- **Validasi**: `:nik` wajib tepat 16 digit angka (`^\d{16}$`); selain itu dibalas `400 Bad Request`.
+- **Kegunaan**: Digunakan oleh form input korban manual (`FormInputKorbanModal`) untuk *auto-fill* identitas korban (nama, umur, jenis kelamin, telepon, alamat, TKP/`kronologi`, tanggal laka, RS terakhir, dan status terakhir) ketika NIK yang sama pernah tercatat sebelumnya.
+- **Response 200 OK (Ditemukan)**:
+  ```json
+  {
+    "success": true,
+    "found": true,
+    "data": {
+      "id": 10,
+      "nomor_tiket": "JR-495DF7",
+      "nik": "1471012345678901",
+      "nama_korban": "Budi Setiawan",
+      "umur": 34,
+      "jenis_kelamin": "Laki-laki",
+      "telepon_korban": "081234567890",
+      "alamat": "Jl. Sudirman No. 12",
+      "tgl_laka": "29/10/2026",
+      "tgl_masuk": "30/10/2026",
+      "kronologi": "Simpang tiga Jl. Sudirman",
+      "rumah_sakit": "RS Prima Pekanbaru",
+      "hospital_id": 1,
+      "status_kondisi": "Selesai",
+      "status_pemantauan": "Selesai Dipantau",
+      "waktu_lapor_wa": "2026-11-08T15:20:00.000Z",
+      "created_at": "2026-11-08T15:20:00.000Z"
+    }
+  }
+  ```
+- **Response 200 OK (Belum Terdaftar)**:
+  ```json
+  {
+    "success": true,
+    "found": false,
+    "data": null
+  }
+  ```
 
 ### 3.2 Detail Kasus & Riwayat Kunjungan
 - **Method / Endpoint**: `GET /cases/:id`

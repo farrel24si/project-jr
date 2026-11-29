@@ -376,6 +376,41 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
+// GET /api/cases/lookup-nik/:nik — lookup read-only data korban terbaru berdasarkan NIK 16 digit
+// Diletakkan di atas GET /:id agar tidak tertangkap sebagai parameter :id.
+router.get('/lookup-nik/:nik', authenticate, authorize('kabag', 'petugas'), async (req, res) => {
+  const nik = String(req.params.nik || '').trim();
+  if (!/^\d{16}$/.test(nik)) {
+    return res.status(400).json({
+      success: false,
+      message: 'NIK harus terdiri dari tepat 16 digit angka.'
+    });
+  }
+
+  try {
+    const [[row]] = await pool.execute(
+      `SELECT c.id, c.nomor_tiket, c.nik, c.nama_korban, c.umur, c.jenis_kelamin,
+              c.telepon_korban, c.alamat, c.tgl_laka, c.tgl_masuk, c.kronologi,
+              c.rumah_sakit, c.hospital_id, c.status_kondisi, c.status_pemantauan,
+              c.waktu_lapor_wa, c.created_at
+       FROM cases c
+       WHERE c.nik = ?
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 1`,
+      [nik]
+    );
+
+    if (!row) {
+      return res.json({ success: true, found: false, data: null });
+    }
+
+    return res.json({ success: true, found: true, data: row });
+  } catch (err) {
+    console.error('[API] GET /cases/lookup-nik/:nik error:', err);
+    return res.status(500).json({ success: false, message: 'Gagal mencari data korban berdasarkan NIK.' });
+  }
+});
+
 // GET /api/cases/:id — detail satu kasus + visits + hospital + is_overdue
 router.get('/:id', authenticate, async (req, res) => {
   try {

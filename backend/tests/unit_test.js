@@ -761,6 +761,66 @@ function testMapKeterjaminanFromJenisLaka() {
   console.log('PASS testMapKeterjaminanFromJenisLaka');
 }
 
+async function testLookupNikRouteHandler() {
+  const casesRouter = require('../src/routes/cases');
+  const pool = require('../src/config/db');
+  const originalExecute = pool.execute;
+
+  // Pastikan /lookup-nik/:nik terdaftar SEBELUM /:id agar tidak tertangkap sebagai :id
+  const getPaths = casesRouter.stack
+    .filter((layer) => layer.route && layer.route.methods.get)
+    .map((layer) => layer.route.path);
+  const lookupIdx = getPaths.indexOf('/lookup-nik/:nik');
+  const byIdIdx = getPaths.indexOf('/:id');
+  assert.ok(lookupIdx !== -1, 'Route GET /lookup-nik/:nik harus ada');
+  assert.ok(byIdIdx !== -1 && lookupIdx < byIdIdx, 'GET /lookup-nik/:nik harus sebelum GET /:id');
+
+  const lookupLayer = casesRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/lookup-nik/:nik' && layer.route.methods.get
+  );
+  const handler = lookupLayer.route.stack[lookupLayer.route.stack.length - 1].handle;
+
+  const callHandler = async (nikParam) => {
+    let statusCode = 200;
+    let payload = null;
+    const req = { params: { nik: nikParam }, user: { role: 'petugas', officerId: 2 } };
+    const res = {
+      status(code) { statusCode = code; return this; },
+      json(body) { payload = body; return this; }
+    };
+    await handler(req, res);
+    return { statusCode, payload };
+  };
+
+  try {
+    // 1. NIK bukan 16 digit -> 400 tanpa menyentuh DB
+    pool.execute = async () => { throw new Error('DB tidak boleh diakses untuk NIK tidak valid'); };
+    const badRes = await callHandler('12345');
+    assert.strictEqual(badRes.statusCode, 400);
+    assert.strictEqual(badRes.payload.success, false);
+
+    // 2. NIK valid & ditemukan -> found: true
+    pool.execute = async () => [[{ id: 10, nik: '1471012345678901', nama_korban: 'Budi', rumah_sakit: 'RS Prima Pekanbaru' }]];
+    const foundRes = await callHandler('1471012345678901');
+    assert.strictEqual(foundRes.statusCode, 200);
+    assert.strictEqual(foundRes.payload.success, true);
+    assert.strictEqual(foundRes.payload.found, true);
+    assert.strictEqual(foundRes.payload.data.nama_korban, 'Budi');
+
+    // 3. NIK valid & belum ada -> found: false, data: null
+    pool.execute = async () => [[]];
+    const notFoundRes = await callHandler('1471099999999999');
+    assert.strictEqual(notFoundRes.statusCode, 200);
+    assert.strictEqual(notFoundRes.payload.success, true);
+    assert.strictEqual(notFoundRes.payload.found, false);
+    assert.strictEqual(notFoundRes.payload.data, null);
+  } finally {
+    pool.execute = originalExecute;
+  }
+
+  console.log('PASS testLookupNikRouteHandler');
+}
+
 // --------- Guarantee Letter Service unit tests (Fase 2) -----------
 
 // --------- Guarantee Letter billing item unit tests (Fase 3) -----------
@@ -801,7 +861,8 @@ const tests = [
   testResolveHospitalFromGroup,
   testDetectHospitalShortKeywordsWithoutPekanbaru,
   testSentMessageRetryCache,
-  testMapKeterjaminanFromJenisLaka
+  testMapKeterjaminanFromJenisLaka,
+  testLookupNikRouteHandler
 ];
 
 let failed = 0;
