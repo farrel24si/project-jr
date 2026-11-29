@@ -80,7 +80,7 @@ Jenis Laka:
 Alamat:
 Tgl Laka:
 Tgl Masuk:
-Kronologi:
+TKP:
 Status: Rawat Inap / Luka Ringan / Luka Berat / Meninggal Dunia`;
 
 const TEMPLATE_FORMAT_DM = `#LAPORLAKA
@@ -92,7 +92,7 @@ Jenis Laka:
 Alamat:
 Tgl Laka:
 Tgl Masuk:
-Kronologi:
+TKP:
 Status: Rawat Inap / Luka Ringan / Luka Berat / Meninggal Dunia`;
 
 function extractText(message) {

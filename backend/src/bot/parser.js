@@ -98,7 +98,7 @@ function parseLaporanRS(text, options = {}) {
       data.tgl_laka = rawVal;
     } else if (key === 'tgl_masuk' || key === 'tanggal_masuk') {
       data.tgl_masuk = rawVal;
-    } else if (key === 'kronologi') {
+    } else if (key === 'tkp' || key === 'kronologi' || key === 'tempat_kejadian' || key === 'lokasi_kejadian' || key === 'lokasi_laka') {
       data.kronologi = rawVal;
     } else if (key === 'jenis_laka') {
       data.jenis_laka_raw = rawVal;

@@ -14,7 +14,7 @@ router.get('/:filename', authenticate, async (req, res) => {
 
   try {
     const [[visit]] = await pool.execute(
-      `SELECT v.foto_bukti_url, v.officer_id AS visit_officer_id, c.id AS case_id, c.assigned_officer_id
+      `SELECT v.foto_bukti_url, v.officer_id AS visit_officer_id, c.id AS case_id, c.assigned_officer_id, c.nik AS case_nik
        FROM visits v
        JOIN cases c ON c.id = v.case_id
        WHERE v.foto_bukti_url = ?
@@ -37,7 +37,25 @@ router.get('/:filename', authenticate, async (req, res) => {
            LIMIT 1`,
           [visit.case_id, req.user.officerId, req.user.officerId]
         );
-        if (!refMatch) {
+        let hasSameNikAccess = false;
+        const cleanNik = visit.case_nik ? String(visit.case_nik).trim() : '';
+        if (!refMatch && /^\d{16}$/.test(cleanNik)) {
+          const [[sameNikMatch]] = await pool.execute(
+            `SELECT c_same.id
+             FROM cases c_same
+             WHERE c_same.nik = ?
+               AND c_same.id <> ?
+               AND (
+                 c_same.assigned_officer_id = ?
+                 OR EXISTS (SELECT 1 FROM visits v_same WHERE v_same.case_id = c_same.id AND v_same.officer_id = ?)
+                 OR EXISTS (SELECT 1 FROM case_referrals r_same WHERE r_same.case_id = c_same.id AND (r_same.previous_officer_id = ? OR r_same.referred_by_officer_id = ?))
+               )
+             LIMIT 1`,
+            [cleanNik, visit.case_id, req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId]
+          );
+          hasSameNikAccess = Boolean(sameNikMatch);
+        }
+        if (!refMatch && !hasSameNikAccess) {
           return res.status(403).json({ success: false, message: 'Akses bukti foto ditolak.' });
         }
       }

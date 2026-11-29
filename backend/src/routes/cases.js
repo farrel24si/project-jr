@@ -325,8 +325,23 @@ router.get('/', authenticate, async (req, res) => {
         c.assigned_officer_id = ?
         OR EXISTS (SELECT 1 FROM visits v_own WHERE v_own.case_id = c.id AND v_own.officer_id = ?)
         OR EXISTS (SELECT 1 FROM case_referrals r_own WHERE r_own.case_id = c.id AND (r_own.previous_officer_id = ? OR r_own.referred_by_officer_id = ?))
+        OR (
+          c.nik IS NOT NULL AND CHAR_LENGTH(TRIM(c.nik)) = 16 AND c.nik REGEXP '^[0-9]{16}$'
+          AND EXISTS (
+            SELECT 1 FROM cases c_same
+            WHERE c_same.nik = c.nik
+              AND (
+                c_same.assigned_officer_id = ?
+                OR EXISTS (SELECT 1 FROM visits v_same WHERE v_same.case_id = c_same.id AND v_same.officer_id = ?)
+                OR EXISTS (SELECT 1 FROM case_referrals r_same WHERE r_same.case_id = c_same.id AND (r_same.previous_officer_id = ? OR r_same.referred_by_officer_id = ?))
+              )
+          )
+        )
       )`;
-      params.push(req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId);
+      params.push(
+        req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId,
+        req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId
+      );
     }
 
     const [cases] = await pool.execute(`
@@ -414,7 +429,8 @@ router.get('/:id', authenticate, async (req, res) => {
       ORDER BY v.kunjungan_ke ASC
     `, [id]);
 
-    // Petugas boleh melihat kasus yang di-assign kepadanya ATAU kasus yang pernah ia kunjungi/rujuk (read-only history)
+    // Petugas boleh melihat kasus yang di-assign kepadanya, kasus yang pernah ia kunjungi/rujuk,
+    // ATAU kasus episode lain dengan NIK 16 digit yang sama (read-only history lintas RS)
     if (!isKabag) {
       const myOffId = String(req.user.officerId || '');
       const isCurrentAssignee = String(caseData.assigned_officer_id || '') === myOffId;
@@ -424,7 +440,25 @@ router.get('/:id', authenticate, async (req, res) => {
           (r.previous_officer_id && String(r.previous_officer_id) === myOffId) ||
           (r.referred_by_officer_id && String(r.referred_by_officer_id) === myOffId)
       );
-      if (!isCurrentAssignee && !hasVisited && !hasReferred) {
+      let hasSameNikAccess = false;
+      const cleanNik = caseData.nik ? String(caseData.nik).trim() : '';
+      if (!isCurrentAssignee && !hasVisited && !hasReferred && /^\d{16}$/.test(cleanNik)) {
+        const [[sameNikRow]] = await pool.execute(
+          `SELECT c_same.id
+           FROM cases c_same
+           WHERE c_same.nik = ?
+             AND c_same.id <> ?
+             AND (
+               c_same.assigned_officer_id = ?
+               OR EXISTS (SELECT 1 FROM visits v_same WHERE v_same.case_id = c_same.id AND v_same.officer_id = ?)
+               OR EXISTS (SELECT 1 FROM case_referrals r_same WHERE r_same.case_id = c_same.id AND (r_same.previous_officer_id = ? OR r_same.referred_by_officer_id = ?))
+             )
+           LIMIT 1`,
+          [cleanNik, caseData.id, req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId]
+        );
+        hasSameNikAccess = Boolean(sameNikRow);
+      }
+      if (!isCurrentAssignee && !hasVisited && !hasReferred && !hasSameNikAccess) {
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
       }
     }
@@ -445,14 +479,11 @@ router.get('/:id', authenticate, async (req, res) => {
       ? { id: caseData.assigned_officer_id, nama: caseData.assigned_officer_nama }
       : null;
 
-    // Hapus field duplikat sebelum mengirim objek kasus.
+    // Hapus field join internal, namun pertahankan hospital_lat/lng/radius & assigned_officer_nama
+    // agar selaras dengan GET /api/cases saat dipetakan oleh frontend.
     delete caseData.hospital_db_id;
     delete caseData.hospital_nama;
     delete caseData.hospital_alamat;
-    delete caseData.hospital_lat;
-    delete caseData.hospital_lng;
-    delete caseData.hospital_radius;
-    delete caseData.assigned_officer_nama;
 
     res.json({
       success: true,

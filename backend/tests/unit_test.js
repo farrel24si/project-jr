@@ -365,6 +365,8 @@ async function testFormatTemplateIsClean() {
     assert.match(grupText, /Jenis Laka:\n/);
     assert.match(grupText, /Tgl Laka:\n/);
     assert.match(grupText, /Tgl Masuk:\n/);
+    assert.match(grupText, /TKP:\n/);
+    assert.doesNotMatch(grupText, /Kronologi:/);
     assert.match(grupText, /Status: Rawat Inap \/ Luka Ringan \/ Luka Berat \/ Meninggal Dunia$/);
     assert.doesNotMatch(grupText, /Tunggal \/ Tidak Tunggal/);
     assert.doesNotMatch(grupText, /DD\/MM\/YYYY/);
@@ -381,6 +383,8 @@ async function testFormatTemplateIsClean() {
     const dmText = records[0].payload.text;
     assert.match(dmText, /^#LAPORLAKA\nRS: /);
     assert.match(dmText, /Jenis Laka:\n/);
+    assert.match(dmText, /TKP:\n/);
+    assert.doesNotMatch(dmText, /Kronologi:/);
     assert.doesNotMatch(dmText, /DD\/MM\/YYYY/);
     assert.doesNotMatch(dmText, /Selesai/);
   } finally {
@@ -409,7 +413,8 @@ rumah_sakit: RS Syafira
 nama_korban: Cici
 nik: 3201012345678901
 tanggal_laka: 28/10/2026
-tanggal_masuk: 01/11/2026`;
+tanggal_masuk: 01/11/2026
+TKP: Simpang Lampu Merah Panam`;
 
   const result = parseLaporanRS(text);
   assert.strictEqual(result.isValid, true);
@@ -417,6 +422,7 @@ tanggal_masuk: 01/11/2026`;
   assert.strictEqual(result.data.nama_korban, 'Cici');
   assert.strictEqual(result.data.tgl_masuk, '01/11/2026');
   assert.strictEqual(result.data.tgl_laka, '28/10/2026');
+  assert.strictEqual(result.data.kronologi, 'Simpang Lampu Merah Panam');
   console.log('PASS testParseKeyNormalization');
 }
 

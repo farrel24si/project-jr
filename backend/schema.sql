@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS cases (
   KEY idx_cases_assigned_officer_id (assigned_officer_id),
   KEY idx_cases_officer_monitoring (assigned_officer_id, status_pemantauan),
   KEY idx_cases_hospital_reported (hospital_id, waktu_lapor_wa),
+  KEY idx_cases_nik (nik),
   CONSTRAINT fk_cases_hospital FOREIGN KEY (hospital_id) REFERENCES hospitals(id)
     ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT fk_cases_assigned_officer FOREIGN KEY (assigned_officer_id) REFERENCES officers(id)

@@ -39,3 +39,21 @@ SET @sql2 = IF(@idx2_exists = 0,
 PREPARE stmt2 FROM @sql2;
 EXECUTE stmt2;
 DEALLOCATE PREPARE stmt2;
+
+-- 3. Index non-unique cases.nik untuk mempercepat pencarian riwayat episode lintas RS berdasarkan NIK
+SET @idx3_exists = (
+  SELECT COUNT(*)
+  FROM INFORMATION_SCHEMA.STATISTICS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'cases'
+    AND INDEX_NAME = 'idx_cases_nik'
+);
+
+SET @sql3 = IF(@idx3_exists = 0,
+  'ALTER TABLE cases ADD KEY idx_cases_nik (nik);',
+  'SELECT 1;'
+);
+
+PREPARE stmt3 FROM @sql3;
+EXECUTE stmt3;
+DEALLOCATE PREPARE stmt3;
