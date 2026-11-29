@@ -15,7 +15,7 @@ import {
   INITIAL_HOSPITALS
 } from './initialDataset.js';
 
-const STORAGE_KEY_VICTIMS = 'jr_monitoring_victims_v4';
+const STORAGE_KEY_VICTIMS = 'jr_monitoring_victims_v6';
 const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v4';
 const STORAGE_KEY_CURRENT_USER = 'jr_monitoring_current_user_v2';
 const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
@@ -80,7 +80,7 @@ if (typeof localStorage !== 'undefined') {
       localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify(INITIAL_KABAG));
     }
 
-    ['jr_monitoring_victims_v1', 'jr_monitoring_victims_v2', 'jr_monitoring_victims_v3',
+    ['jr_monitoring_victims_v1', 'jr_monitoring_victims_v2', 'jr_monitoring_victims_v3', 'jr_monitoring_victims_v4', 'jr_monitoring_victims_v5',
       'jr_monitoring_officers_v1', 'jr_monitoring_officers_v2', 'jr_monitoring_officers_v3',
       'jr_monitoring_mock_data', 'jr_user_credentials_v1'].forEach((k) => {
         try { localStorage.removeItem(k); } catch (_) { }
@@ -92,6 +92,7 @@ if (typeof localStorage !== 'undefined') {
 const memoryStore = new Map();
 let isSyncing = false;
 let lastSyncTimestamp = 0;
+let activeSyncPromise = null;
 
 /**
  * Clean up legacy keys or free up space if localStorage quota is exceeded
@@ -772,7 +773,9 @@ export function linkAndDeduplicateVictims(victimList) {
       target.ruangan = item.ruangan || target.ruangan;
       target.ruangan_rs = item.ruangan_rs || target.ruangan_rs;
       target.petugasId = item.petugasId || target.petugasId;
+      target.backendOfficerId = item.backendOfficerId !== undefined ? item.backendOfficerId : (item.petugasId || null);
       target.namaPetugas = item.namaPetugas || target.namaPetugas;
+      target.petugasNama = item.petugasNama || item.namaPetugas || target.petugasNama;
 
       target.statusPerawatan = 'Rawat Lanjutan';
       target.isRawatLanjutan = true;
@@ -1007,11 +1010,12 @@ export const storageService = {
    * Sinkronisasi data live dari Backend MySQL (tabel cases & visits)
    */
   async syncWithBackend(force = false) {
-    if (isSyncing) return this.getVictims();
-    if (!force && Date.now() - lastSyncTimestamp < 30000) return this.getVictims();
+    if (activeSyncPromise) return activeSyncPromise;
+    if (!force && Date.now() - lastSyncTimestamp < 5000) return this.getVictims();
     isSyncing = true;
     lastSyncTimestamp = Date.now();
 
+    activeSyncPromise = (async () => {
     try {
       // Jika pengguna belum terautentikasi (tidak ada auth token), lewati sinkronisasi backend
       if (!api.getAuthToken()) {
@@ -1250,13 +1254,8 @@ export const storageService = {
             const hasBackendId = Boolean(ev.caseId || (typeof ev.id === 'number') || /^\d+$/.test(String(ev.id || '')));
             const evNik = String(ev.nik || '').replace(/\D/g, '');
             const matchesCurrentOfficerNik = evNik.length >= 6 && validNiks.has(evNik);
-            const isReferredArchive = Boolean(
-              ev.statusPerawatan === 'Rujukan' ||
-              (Array.isArray(ev.riwayatRujukan) && ev.riwayatRujukan.length > 0) ||
-              (ev.rumahSakitAsal && ev.rumahSakitTujuan && ev.rumahSakitAsal !== ev.rumahSakitTujuan)
-            );
-            // Buang cache kasus backend yang sudah tidak ditugaskan ke petugas ini (kecuali arsip rujukan atau NIK yang sama dengan kasus petugas ini)
-            if (hasBackendId && !isReferredArchive && !matchesCurrentOfficerNik) return;
+            // Hanya pertahankan episode backend sebelumnya yang NIK-nya masih terhubung dengan kasus aktif petugas saat ini
+            if (!hasBackendId || !matchesCurrentOfficerNik) return;
             const key = String(ev.id || ev.caseId);
             mergedMap.set(key, ev);
           });
@@ -1275,6 +1274,20 @@ export const storageService = {
                 return aid && !mvActIds.has(aid);
               });
               mv.riwayatAktivitas = [...(mv.riwayatAktivitas || []), ...extraEarlierActs];
+
+              const mvVisIds = new Set((mv.riwayatKunjungan || []).map((v) => v.id || v.visitId).filter(Boolean));
+              const extraEarlierVisits = (prevMerged.riwayatKunjungan || []).filter((v) => {
+                const vid = v?.id || v?.visitId;
+                return vid && !mvVisIds.has(vid);
+              });
+              mv.riwayatKunjungan = [...extraEarlierVisits, ...(mv.riwayatKunjungan || [])];
+
+              if (Array.isArray(prevMerged.careEpisodes) && prevMerged.careEpisodes.length > 1) {
+                mv.careEpisodes = prevMerged.careEpisodes;
+              }
+              if (prevMerged.kunjunganPertama && !mv.kunjunganPertama) {
+                mv.kunjunganPertama = prevMerged.kunjunganPertama;
+              }
               mv.secondaryIds = Array.from(new Set([...(prevMerged.secondaryIds || []), ...(mv.secondaryIds || []), key]));
               if (prevMerged.rumahSakitAsal && !mv.rumahSakitAsal) mv.rumahSakitAsal = prevMerged.rumahSakitAsal;
               if (prevMerged.tanggalMasukAwal) mv.tanggalMasukAwal = prevMerged.tanggalMasukAwal;
@@ -1317,9 +1330,13 @@ export const storageService = {
       console.warn('[storageService] Backend sync (server offline / belum jalan):', err.message);
     } finally {
       isSyncing = false;
+      activeSyncPromise = null;
     }
 
     return this.getVictims();
+    })();
+
+    return activeSyncPromise;
   },
 
   /**
@@ -1572,21 +1589,17 @@ export const storageService = {
   },
 
   /**
-   * Fungsi kanonikal tunggal untuk menentukan apakah seorang petugas menangani / bertanggung jawab atas seorang korban.
-   * Digunakan serentak di Direktori Petugas, Detail Petugas, Kinerja Petugas, Dashboard, Daftar Korban, dan Monitoring.
+   * Resolusi data petugas kanonikal (menggabungkan profil login dengan master plottingRs dari allOfficers)
    */
-  isOfficerAssignedToVictim(officerIdentifier, victim, allOfficersList = null) {
-    if (!officerIdentifier || !victim) return false;
-
+  resolveCanonicalOfficer(officerIdentifier, allOfficersList = null) {
+    if (!officerIdentifier) return null;
     const allOfficers = allOfficersList || this.getOfficers();
-    let officer = null;
 
-    if (typeof officerIdentifier === 'object' && officerIdentifier !== null) {
-      officer = officerIdentifier;
-    } else {
-      const idStr = String(officerIdentifier).trim();
+    const findMatch = (idOrName) => {
+      const idStr = String(idOrName || '').trim();
+      if (!idStr) return null;
       const numStr = idStr.replace(/\D/g, '');
-      officer = allOfficers.find((o) => {
+      return allOfficers.find((o) => {
         if (String(o.id) === idStr) return true;
         if (o.backendOfficerId && String(o.backendOfficerId) === idStr) return true;
         if (o.backendId && String(o.backendId) === idStr) return true;
@@ -1599,8 +1612,48 @@ export const storageService = {
         if (o.nama && o.nama.trim().toLowerCase() === idStr.toLowerCase()) return true;
         if (o.username && o.username.trim().toLowerCase() === idStr.toLowerCase()) return true;
         return false;
-      }) || { id: idStr, nama: idStr };
+      }) || null;
+    };
+
+    if (typeof officerIdentifier === 'object') {
+      const matched =
+        findMatch(officerIdentifier.id) ||
+        findMatch(officerIdentifier.backendOfficerId) ||
+        findMatch(officerIdentifier.backendId) ||
+        findMatch(officerIdentifier.nama) ||
+        findMatch(officerIdentifier.username);
+
+      if (!matched) return officerIdentifier;
+
+      return {
+        ...matched,
+        ...officerIdentifier,
+        plottingRs:
+          Array.isArray(officerIdentifier.plottingRs) && officerIdentifier.plottingRs.length > 0
+            ? officerIdentifier.plottingRs
+            : (matched.plottingRs || []),
+        hospitals:
+          Array.isArray(officerIdentifier.hospitals) && officerIdentifier.hospitals.length > 0
+            ? officerIdentifier.hospitals
+            : (matched.hospitals || []),
+        backendOfficerId: officerIdentifier.backendOfficerId || matched.backendOfficerId || matched.backendId
+      };
     }
+
+    const idStr = String(officerIdentifier).trim();
+    return findMatch(idStr) || { id: idStr, nama: idStr };
+  },
+
+  /**
+   * Fungsi kanonikal tunggal untuk menentukan apakah seorang petugas menangani / bertanggung jawab atas seorang korban.
+   * Digunakan serentak di Direktori Petugas, Detail Petugas, Kinerja Petugas, Dashboard, Daftar Korban, dan Monitoring.
+   */
+  isOfficerAssignedToVictim(officerIdentifier, victim, allOfficersList = null) {
+    if (!officerIdentifier || !victim) return false;
+
+    const allOfficers = allOfficersList || this.getOfficers();
+    const officer = this.resolveCanonicalOfficer(officerIdentifier, allOfficers);
+    if (!officer) return false;
 
     const offId = String(officer.id || '');
     const offNum = offId.replace(/\D/g, '');
@@ -1625,6 +1678,20 @@ export const storageService = {
       if (!hTarget) return false;
       return offHospitals.some((h) => h === hTarget || (hTarget.length >= 4 && (h.includes(hTarget) || hTarget.includes(h))));
     };
+
+    // Jika korban sudah berpindah ke RS lain (episode baru / rujukan) yang bukan RS petugas ini,
+    // maka petugas RS asal tidak lagi menjadi penanggung jawab aktif.
+    if (
+      offHospitals.length > 0 &&
+      vRs &&
+      !matchesHosp(vRs) &&
+      (
+        (vOriginRs && matchesHosp(vOriginRs)) ||
+        (victim.isRawatLanjutan && Array.isArray(victim.careEpisodes) && victim.careEpisodes.some((ep) => ep.rumahSakit && matchesHosp(ep.rumahSakit.toLowerCase().trim())))
+      )
+    ) {
+      return false;
+    }
 
     // 1. Pencocokan ID Petugas Penanggung Jawab Langsung (Prioritas Tertinggi)
     const vPId = String(victim.petugasId || '');
@@ -1652,7 +1719,8 @@ export const storageService = {
     if (offHospitals.length > 0) {
       if (matchesHosp(vRs)) {
         // Jika korban belum ada penugasan atau petugas kosong
-        if (!victim.petugasId || victim.namaPetugas === 'Belum Ada Petugas Penanggung Jawab' || victim.namaPetugas === 'Belum Ditugaskan') {
+        const namaPLower = String(victim.namaPetugas || '').trim().toLowerCase();
+        if (!victim.petugasId || namaPLower === 'belum ada petugas penanggung jawab' || namaPLower === 'belum ditugaskan' || namaPLower === 'belum ada petugas') {
           return true;
         }
         // Jika petugas yang saat ini tercatat di data korban ternyata TIDAK memegang RS ini (misal Petugas 3 di RS Syafira)
@@ -1694,23 +1762,14 @@ export const storageService = {
     if (!victim || !officerIdentifier) return 'NONE';
 
     const allOfficers = this.getOfficers();
-    let officer = officerIdentifier;
-    if (typeof officerIdentifier === 'string' || typeof officerIdentifier === 'number') {
-      const idStr = String(officerIdentifier).trim();
-      officer = allOfficers.find((o) => {
-        if (String(o.id) === idStr) return true;
-        if (o.backendOfficerId && String(o.backendOfficerId) === idStr) return true;
-        if (o.backendId && String(o.backendId) === idStr) return true;
-        if (o.nama && o.nama.trim().toLowerCase() === idStr.toLowerCase()) return true;
-        if (o.username && o.username.trim().toLowerCase() === idStr.toLowerCase()) return true;
-        return false;
-      }) || { id: idStr, nama: idStr };
-    }
+    const officer = this.resolveCanonicalOfficer(officerIdentifier, allOfficers);
+    if (!officer) return 'NONE';
 
     const offId = String(officer.id || '');
     const offNum = offId.replace(/\D/g, '');
     const offBackendId = String(officer.backendOfficerId || officer.backendId || '');
     const offName = (officer.nama || '').trim().toLowerCase();
+    const offUsername = (officer.username || '').trim().toLowerCase();
     const offHospitals = (
       Array.isArray(officer.plottingRs) && officer.plottingRs.length > 0
         ? officer.plottingRs
@@ -1729,18 +1788,42 @@ export const storageService = {
     const vOriginRs = (victim.rumahSakitAsal || '').toLowerCase().trim();
     const vTargetRs = (victim.rumahSakitTujuan || '').toLowerCase().trim();
 
+    // Jika korban sudah berpindah ke RS lain (rawat lanjutan atau rujukan) dan RS saat ini BUKAN RS petugas ini,
+    // maka petugas RS sebelumnya otomatis berperan sebagai ORIGIN_OFFICER (arsip read-only, tanpa tombol Catat Kunjungan).
+    if (
+      offHospitals.length > 0 &&
+      vCurrentRs &&
+      !matchesHosp(vCurrentRs) &&
+      (
+        (vOriginRs && matchesHosp(vOriginRs)) ||
+        (victim.isRawatLanjutan && Array.isArray(victim.careEpisodes) && victim.careEpisodes.some((ep) => ep.rumahSakit && matchesHosp(ep.rumahSakit.toLowerCase().trim())))
+      )
+    ) {
+      return 'ORIGIN_OFFICER';
+    }
+
+    const vPId = String(victim.petugasId || '');
+    const vPNum = vPId.replace(/\D/g, '');
+    const vPBackendId = String(victim.backendOfficerId || '');
+    const vPName = String(victim.namaPetugas || victim.petugasNama || '').toLowerCase().trim();
+
     // 1. Cek apakah petugas adalah pemegang saat ini (penugasan langsung atau plotting RS)
     const isDirectlyAssigned = Boolean(
-      (offId && victim.petugasId && String(victim.petugasId) === offId) ||
-      (offBackendId && victim.backendOfficerId && String(victim.backendOfficerId) === offBackendId) ||
-      (offNum && victim.petugasId && String(victim.petugasId).replace(/\D/g, '') === offNum) ||
-      (offName && victim.namaPetugas && victim.namaPetugas.toLowerCase().trim() === offName) ||
-      (offId && victim.petugasTujuanId && String(victim.petugasTujuanId) === offId)
+      (offId && vPId && vPId === offId) ||
+      (offBackendId && vPBackendId && vPBackendId === offBackendId) ||
+      (offBackendId && vPId && vPId === offBackendId) ||
+      (offId && vPBackendId && vPBackendId === offId) ||
+      (offNum && vPNum && parseInt(vPNum, 10) === parseInt(offNum, 10)) ||
+      (offName && vPName && vPName === offName) ||
+      (offUsername && vPName && vPName === offUsername) ||
+      (offId && victim.petugasTujuanId && String(victim.petugasTujuanId) === offId) ||
+      (offBackendId && victim.petugasTujuanId && String(victim.petugasTujuanId) === offBackendId) ||
+      (offName && victim.petugasTujuanNama && victim.petugasTujuanNama.toLowerCase().trim() === offName)
     );
 
     const isHospitalMatched = offHospitals.length > 0 && (
       matchesHosp(vCurrentRs) ||
-      (vTargetRs && matchesHosp(vTargetRs) && (victim.isRujukanMasuk || victim.petugasTujuanId === offId))
+      (vTargetRs && matchesHosp(vTargetRs) && (victim.isRujukanMasuk || victim.petugasTujuanId === offId || (offBackendId && String(victim.petugasTujuanId) === offBackendId)))
     );
 
     const isCurrent = isDirectlyAssigned || isHospitalMatched;
@@ -1751,8 +1834,9 @@ export const storageService = {
     const isOrigin = (
       (offHospitals.length > 0 && vOriginRs && matchesHosp(vOriginRs) && vCurrentRs && !matchesHosp(vCurrentRs)) ||
       (victim.petugasAsalId && String(victim.petugasAsalId) === offId) ||
-      (victim.petugasAsalNama && victim.petugasAsalNama.toLowerCase().trim() === offName) ||
-      (offNum && victim.petugasAsalId && String(victim.petugasAsalId).replace(/\D/g, '') === offNum) ||
+      (offBackendId && victim.petugasAsalId && String(victim.petugasAsalId) === offBackendId) ||
+      (victim.petugasAsalNama && offName && victim.petugasAsalNama.toLowerCase().trim() === offName) ||
+      (offNum && victim.petugasAsalId && String(victim.petugasAsalId).replace(/\D/g, '') && parseInt(String(victim.petugasAsalId).replace(/\D/g, ''), 10) === parseInt(offNum, 10)) ||
       (Array.isArray(victim.riwayatRujukan) && victim.riwayatRujukan.some((r) =>
         String(r.petugasAsalId) === offId ||
         (offBackendId && String(r.petugasAsalId) === offBackendId) ||
@@ -3772,12 +3856,27 @@ export const storageService = {
   },
 
   /**
+   * Clear cached victims & deleted-IDs (e.g. on logout/login so stale device cache never sticks)
+   */
+  clearVictimCache() {
+    lastSyncTimestamp = 0;
+    safeSetItem(STORAGE_KEY_VICTIMS, JSON.stringify([]));
+    safeRemoveItem(STORAGE_KEY_DELETED_VICTIM_IDS);
+    memoryStore.delete(STORAGE_KEY_VICTIMS);
+    memoryStore.delete(STORAGE_KEY_DELETED_VICTIM_IDS);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('jr_victims_updated'));
+    }
+  },
+
+  /**
    * Clear all app storage
    */
   clearAll() {
     safeRemoveItem(STORAGE_KEY_VICTIMS);
     safeRemoveItem(STORAGE_KEY_OFFICERS);
     safeRemoveItem(STORAGE_KEY_CURRENT_USER);
+    safeRemoveItem(STORAGE_KEY_DELETED_VICTIM_IDS);
     memoryStore.clear();
   },
 

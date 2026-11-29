@@ -963,7 +963,7 @@ export default function PetugasDashboard() {
                       <span>Lihat Detail</span>
                     </Link>
 
-                    {!isVictimFinished(v) && (
+                    {!isVictimFinished(v) && storageService.getOfficerVictimRole(officerId || currentUser?.profile?.id || currentUser?.profile?.backendOfficerId || currentUser?.profile?.nama, v) === 'CURRENT_HOLDER' && (
                       <button
                         type="button"
                         onClick={() => setMonitoringVictim(v)}
@@ -1136,7 +1136,7 @@ export default function PetugasDashboard() {
                           </Link>
 
                           {/* Tombol Catat / Form Pemantauan */}
-                          {!isFinished ? (
+                          {!isFinished && storageService.getOfficerVictimRole(officerId || currentUser?.profile?.id || currentUser?.profile?.backendOfficerId || currentUser?.profile?.nama, v) === 'CURRENT_HOLDER' ? (
                             <button
                               type="button"
                               onClick={() => setMonitoringVictim(v)}

@@ -1216,41 +1216,41 @@ export default function KabagOfficerDirectory() {
 
         <div className="flex items-center gap-2.5 flex-wrap self-start sm:self-auto">
           {/* View mode toggle */}
-          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-[11px] sm:text-xs overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${viewMode === 'table'
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${viewMode === 'table'
                 ? 'bg-white text-[#145DA0] shadow-xs font-semibold'
                 : 'text-slate-600 hover:text-slate-900'
                 }`}
               title="Tampilan Tabel Matriks"
             >
-              <TableIcon className="w-3.5 h-3.5" />
+              <TableIcon className="w-3.5 h-3.5 shrink-0" />
               <span>Tabel Matriks</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('grid')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${viewMode === 'grid'
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${viewMode === 'grid'
                 ? 'bg-white text-[#145DA0] shadow-xs font-semibold'
                 : 'text-slate-600 hover:text-slate-900'
                 }`}
               title="Tampilan Kartu Profil"
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
               <span>Kartu Profil</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('hospitals')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${viewMode === 'hospitals'
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${viewMode === 'hospitals'
                 ? 'bg-white text-[#145DA0] shadow-xs font-semibold'
                 : 'text-slate-600 hover:text-slate-900'
                 }`}
               title="Tampilan Data Rumah Sakit & Kelola Penugasan"
             >
-              <Building2 className="w-3.5 h-3.5" />
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
               <span>Data Rumah Sakit</span>
               <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-slate-200 text-slate-700">
                 {masterHospitals.length}
@@ -1369,12 +1369,12 @@ export default function KabagOfficerDirectory() {
           </div>
 
           {/* Filter Dropdowns */}
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="grid grid-cols-2 lg:flex lg:items-center lg:flex-wrap gap-2">
             {/* Filter Wilayah */}
             <select
               value={regionFilter}
               onChange={(e) => setRegionFilter(e.target.value)}
-              className="bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+              className="w-full lg:w-auto bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-2.5 sm:px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
             >
               <option value="ALL">Wilayah: Semua Wilayah</option>
               {uniqueRegions.map((reg) => (
@@ -1388,7 +1388,7 @@ export default function KabagOfficerDirectory() {
             <select
               value={hospitalFilter}
               onChange={(e) => setHospitalFilter(e.target.value)}
-              className="bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+              className="w-full lg:w-auto bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-2.5 sm:px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
             >
               <option value="ALL">Rumah Sakit: Semua RS</option>
               {uniqueHospitals.map((rs) => (
@@ -1402,7 +1402,7 @@ export default function KabagOfficerDirectory() {
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+              className="w-full lg:w-auto bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-2.5 sm:px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
             >
               <option value="ALL">Status: Semua Status</option>
               <option value="Aktif Lapangan">Aktif Lapangan</option>
@@ -1413,7 +1413,7 @@ export default function KabagOfficerDirectory() {
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1.5 rounded hover:bg-slate-100 transition-colors"
+              className="inline-flex items-center justify-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-2 lg:px-2 lg:py-1.5 rounded-xl lg:rounded border border-slate-200 lg:border-transparent bg-slate-50/70 lg:bg-transparent hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset</span>
@@ -1421,7 +1421,7 @@ export default function KabagOfficerDirectory() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
           <span>
             Menampilkan <strong>{filteredOfficers.length}</strong> dari{' '}
             <strong>{officers.length}</strong> petugas operasional Jasa Raharja

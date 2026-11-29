@@ -31,7 +31,8 @@ import {
   ArrowRight,
   User,
   AlertCircle,
-  FileSpreadsheet
+  FileSpreadsheet,
+  SlidersHorizontal
 } from 'lucide-react';
 
 function getTlTerakhir(v) {
@@ -76,6 +77,7 @@ export default function PetugasVictimList() {
   const [filterMonitoringStatus, setFilterMonitoringStatus] = useState('ALL');
   const [filterLateness, setFilterLateness] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
   const handleSort = (key) => {
@@ -179,6 +181,10 @@ export default function PetugasVictimList() {
 
       // 0. Filter Tab Utama (5 Kategori Status Resmi)
       if (activeTab !== 'all') {
+        const role = storageService.getOfficerVictimRole(activeOfficerIdent, v);
+        if (role === 'ORIGIN_OFFICER' && activeTab !== MONITORING_STATUS.SELESAI_PULANG) {
+          return false;
+        }
         const refTabInfo = getReferralPerspectiveInfo(v, null, currentUser);
         if (refTabInfo.isReferred && refTabInfo.isOriginView && !isFinished) {
           return false;
@@ -308,7 +314,7 @@ export default function PetugasVictimList() {
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={async () => {
@@ -408,7 +414,7 @@ export default function PetugasVictimList() {
         </div>
 
         {/* 5. Selesai MD & Tidak Bersedia */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
+        <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Selesai MD / Tolak JR</span>
             <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100 shrink-0">
@@ -521,34 +527,60 @@ export default function PetugasVictimList() {
       </div>
 
       {/* ── 3. FILTER CARD ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
-        {/* Top search & reset */}
-        <div className="flex flex-col md:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Cari berdasarkan nama korban, NIK, ID berkas, atau rumah sakit..."
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] transition-colors"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Filter</span>
-          </button>
-        </div>
+      {(() => {
+        const activeFilterCount =
+          (filterHospital !== 'ALL' ? 1 : 0) +
+          (filterMonitoringStatus !== 'ALL' ? 1 : 0) +
+          (filterCondition !== 'ALL' ? 1 : 0) +
+          (filterLateness !== 'ALL' ? 1 : 0);
 
-        {/* 4 Dropdown Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100 text-xs">
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs space-y-3">
+            {/* Top search & reset */}
+            <div className="flex items-center gap-2 md:gap-3">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Cari nama korban, NIK, RS..."
+                  className="w-full pl-9 pr-3 sm:pr-4 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] transition-colors"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileFilters((prev) => !prev)}
+                className={`md:hidden inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                  showMobileFilters || activeFilterCount > 0
+                    ? 'border-[#145DA0] bg-blue-50 text-[#145DA0]'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filter</span>
+                {activeFilterCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#145DA0] text-white text-[10px] font-bold">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                title="Reset Filter"
+                className="inline-flex items-center justify-center gap-1.5 px-2.5 md:px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Reset Filter</span>
+              </button>
+            </div>
+
+            {/* 4 Dropdown Filters */}
+            <div className={`${showMobileFilters ? 'grid' : 'hidden'} md:grid grid-cols-2 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100 text-xs`}>
           {/* 1. Filter RS */}
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -635,6 +667,8 @@ export default function PetugasVictimList() {
           </div>
         </div>
       </div>
+          );
+        })()}
 
       {/* ── 4. TABEL / KARTU UTAMA DAFTAR KORBAN (DUAL RESPONSIVE) ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">

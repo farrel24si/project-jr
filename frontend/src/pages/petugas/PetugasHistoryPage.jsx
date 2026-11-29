@@ -291,14 +291,14 @@ export default function PetugasHistoryPage() {
             />
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2 flex-nowrap">
             <select
               value={filterType}
               onChange={(e) => {
                 setFilterType(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 sm:flex-initial"
+              className="px-2.5 sm:px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 min-w-0 sm:flex-initial"
             >
               <option value="ALL">Semua Jenis Kunjungan</option>
               <option value="Kunjungan Pertama">Kunjungan Pertama</option>
@@ -311,7 +311,7 @@ export default function PetugasHistoryPage() {
                 setFilterCondition(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 sm:flex-initial"
+              className="px-2.5 sm:px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 min-w-0 sm:flex-initial"
             >
               <option value="ALL">Semua Kondisi</option>
               <option value="Masih Dirawat">Masih Dirawat</option>

@@ -581,7 +581,8 @@ export default function KabagOfficerDetail() {
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
               <XAxis
                 dataKey="bulan"
-                tick={{ fontSize: 11, fill: '#64748B' }}
+                interval={typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 0}
+                tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
                 axisLine={{ stroke: '#CBD5E1' }}
                 tickLine={{ stroke: '#CBD5E1' }}
               />

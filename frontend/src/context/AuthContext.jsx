@@ -166,6 +166,35 @@ export function AuthProvider({ children }) {
     verifySession();
   }, []);
 
+  // Sinkronisasi otomatis antar perangkat (HP <-> Komputer) saat tab aktif/fokus & interval berkala
+  useEffect(() => {
+    if (!currentUser) return undefined;
+
+    const triggerLiveSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      storageService.syncWithBackend(true).catch(() => {});
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerLiveSync();
+      }
+    };
+
+    window.addEventListener('focus', triggerLiveSync);
+    window.addEventListener('online', triggerLiveSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const intervalId = setInterval(triggerLiveSync, 15000);
+
+    return () => {
+      window.removeEventListener('focus', triggerLiveSync);
+      window.removeEventListener('online', triggerLiveSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(intervalId);
+    };
+  }, [currentUser?.role, currentUser?.profile?.id]);
+
   // Dengarkan pembaruan data master petugas & plotting RS secara real-time
   useEffect(() => {
     const handleOfficersUpdated = () => {

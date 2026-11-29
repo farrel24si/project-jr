@@ -411,11 +411,21 @@ export default function PetugasVictimDetail() {
               </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-extrabold text-purple-900 text-sm">Arsip Riwayat Korban Dirujuk</span>
+                  <span className="font-extrabold text-purple-900 text-sm">
+                    {isReferred ? 'Arsip Riwayat Korban Dirujuk' : 'Arsip Riwayat Penanganan Episode Sebelumnya'}
+                  </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-200/80 text-purple-800">Read-Only</span>
                 </div>
                 <p className="text-purple-700 leading-relaxed">
-                  Korban ini telah dirujuk dari <strong>{rsAsal}</strong> ke <strong>{rsTujuan || rsSaatIni}</strong>. Hak kelola pemantauan lanjutan dialihkan kepada petugas rumah sakit tujuan. Riwayat kunjungan dan dokumentasi Anda sebelum rujukan tetap tersimpan sebagai arsip.
+                  {isReferred ? (
+                    <>
+                      Korban ini telah dirujuk dari <strong>{rsAsal}</strong> ke <strong>{rsTujuan || rsSaatIni}</strong>. Hak kelola pemantauan lanjutan dialihkan kepada petugas rumah sakit tujuan. Riwayat kunjungan dan dokumentasi Anda sebelum rujukan tetap tersimpan sebagai arsip.
+                    </>
+                  ) : (
+                    <>
+                      Episode perawatan korban di <strong>{rsAsal}</strong> sudah selesai. Korban saat ini sedang menjalani perawatan pada episode baru di <strong>{rsSaatIni}</strong> di bawah tanggung jawab petugas RS tersebut, sehingga pemantauan Anda di sini bersifat arsip (Read-Only).
+                    </>
+                  )}
                 </p>
               </div>
             </div>

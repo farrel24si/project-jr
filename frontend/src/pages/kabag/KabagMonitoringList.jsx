@@ -24,7 +24,8 @@ import {
   AlertTriangle,
   AlertCircle,
   History,
-  CalendarCheck
+  CalendarCheck,
+  SlidersHorizontal
 } from 'lucide-react';
 
 const PAGE_SIZE = 8;
@@ -38,6 +39,7 @@ export default function KabagMonitoringList() {
   const [sortBy, setSortBy] = useState('TENGGAT_PRIORITAS'); // TENGGAT_PRIORITAS (Mendekati tenggat teratas), NEWEST, NAME
 
   const [currentPage, setCurrentPage] = useState(1);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedVictim, setSelectedVictim] = useState(null);
 
   const filterValidOfficers = (list) => {
@@ -388,10 +390,52 @@ export default function KabagMonitoringList() {
       </div>
 
       {/* ── 3. FILTER DAN PENCARIAN ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-          {/* Pencarian */}
-          <div className="relative">
+      {(() => {
+        const activeFilterCount =
+          (slaFilter !== 'ALL' ? 1 : 0) +
+          (officerFilter !== 'ALL' ? 1 : 0) +
+          (hospitalFilter !== 'ALL' ? 1 : 0) +
+          (sortBy !== 'TENGGAT_PRIORITAS' ? 1 : 0);
+
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3">
+            {/* Baris Pencarian + Toggle Filter Khusus Mobile */}
+            <div className="flex sm:hidden items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="Cari nama, RS, petugas..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileFilters((prev) => !prev)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                  showMobileFilters || activeFilterCount > 0
+                    ? 'border-[#145DA0] bg-blue-50 text-[#145DA0]'
+                    : 'border-slate-200 bg-white text-slate-600'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filter</span>
+                {activeFilterCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#145DA0] text-white text-[10px] font-bold">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <div className={`${showMobileFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3 text-xs pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100`}>
+              {/* Pencarian (Desktop) */}
+              <div className="relative hidden sm:block">
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">
               Pencarian Korban / Petugas
             </label>
@@ -508,6 +552,8 @@ export default function KabagMonitoringList() {
           )}
         </div>
       </div>
+        );
+      })()}
 
       {/* ── 4. TABEL MONITORING KUNJUNGAN ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">

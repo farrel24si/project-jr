@@ -660,14 +660,14 @@ export default function KabagDashboard() {
         </div>
 
         {/* Filter Toolbar Responsive */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {/* Filter Periode */}
-          <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs shadow-2xs">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs shadow-2xs flex-1 sm:flex-initial min-w-0">
+            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
               value={filterPeriod}
               onChange={(e) => setFilterPeriod(e.target.value)}
-              className="bg-transparent text-slate-700 font-semibold focus:outline-none pr-1 cursor-pointer text-xs"
+              className="w-full sm:w-auto bg-transparent text-slate-700 font-semibold focus:outline-none pr-1 cursor-pointer text-xs"
             >
               <option value="THIS_YEAR">Tahun Ini ({selectedYear})</option>
               <option value="THIS_MONTH">Bulan Ini ({MONTH_NAMES_INDO[currentMonthIdx]} {selectedYear})</option>
@@ -736,23 +736,23 @@ export default function KabagDashboard() {
       </div>
 
       {/* ── 1. RINGKASAN DASHBOARD (4 CARD UTAMA - ANGKA BESAR & MINIMALIS, TERHUBUNG LANGSUNG) ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Total Korban -> Link ke /kabag/korban */}
         <Link
           to="/kabag/korban"
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-xs hover:border-blue-300 transition-all cursor-pointer block group"
+          className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-blue-300 transition-all cursor-pointer block group"
           title="Buka Daftar Korban"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-[#145DA0] transition-colors">
+          <div className="flex items-start sm:items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-[#145DA0] transition-colors leading-tight">
               Beban Kasus Korban
             </span>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#145DA0] flex items-center justify-center shrink-0 border border-blue-100 group-hover:bg-[#145DA0] group-hover:text-white transition-colors">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 text-[#145DA0] flex items-center justify-center shrink-0 border border-blue-100 group-hover:bg-[#145DA0] group-hover:text-white transition-colors">
               <Users className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className="text-3xl font-black text-slate-900 font-mono tracking-tight">
+          <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight">
               {summaryKpis.totalKorban}
             </span>
             <span className="text-[10px] text-slate-400 group-hover:text-[#145DA0] font-semibold flex items-center gap-0.5">
@@ -765,19 +765,19 @@ export default function KabagDashboard() {
         {/* Card 2: Total Petugas -> Link ke /kabag/petugas */}
         <Link
           to="/kabag/petugas"
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-xs hover:border-purple-300 transition-all cursor-pointer block group"
+          className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-purple-300 transition-all cursor-pointer block group"
           title="Buka Direktori Petugas"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-purple-700 transition-colors">
+          <div className="flex items-start sm:items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-purple-700 transition-colors leading-tight">
               Total Petugas
             </span>
-            <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100 group-hover:bg-purple-600 group-hover:text-white transition-colors">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100 group-hover:bg-purple-600 group-hover:text-white transition-colors">
               <UserCheck className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className="text-3xl font-black text-slate-900 font-mono tracking-tight">
+          <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+            <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight">
               {summaryKpis.totalPetugas}
             </span>
             <span className="text-[10px] text-slate-400 group-hover:text-purple-600 font-semibold flex items-center gap-0.5">
@@ -790,19 +790,19 @@ export default function KabagDashboard() {
         {/* Card 3: Kepatuhan SLA -> Link ke /kabag/kinerja?tab=ringkasan */}
         <Link
           to="/kabag/kinerja?tab=ringkasan"
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-xs hover:border-emerald-300 transition-all cursor-pointer block group"
+          className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-emerald-300 transition-all cursor-pointer block group"
           title="Buka Ringkasan Kinerja Petugas"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-emerald-700 transition-colors">
+          <div className="flex items-start sm:items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-emerald-700 transition-colors leading-tight">
               Kepatuhan SLA
             </span>
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
               <ShieldCheck className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className={`text-3xl font-black font-mono tracking-tight ${
+          <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+            <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight ${
               summaryKpis.kepatuhanSla === null
                 ? 'text-slate-400'
                 : (summaryKpis.kepatuhanSla >= 90 ? 'text-emerald-600' : (summaryKpis.kepatuhanSla >= 80 ? 'text-amber-600' : 'text-rose-600'))
@@ -819,19 +819,19 @@ export default function KabagDashboard() {
         {/* Card 4: Kunjungan Terlambat -> Link ke /kabag/monitoring */}
         <Link
           to="/kabag/monitoring"
-          className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-xs hover:border-rose-300 transition-all cursor-pointer block group"
+          className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-rose-300 transition-all cursor-pointer block group"
           title="Buka Monitoring Kunjungan"
         >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-rose-700 transition-colors">
+          <div className="flex items-start sm:items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-rose-700 transition-colors leading-tight">
               Kunjungan Terlambat
             </span>
-            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-100 group-hover:bg-rose-600 group-hover:text-white transition-colors">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-100 group-hover:bg-rose-600 group-hover:text-white transition-colors">
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className={`text-3xl font-black font-mono tracking-tight ${
+          <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+            <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight ${
               summaryKpis.kunjunganTerlambat > 0 ? 'text-rose-600' : 'text-slate-900'
             }`}>
               {summaryKpis.kunjunganTerlambat}
@@ -874,8 +874,8 @@ export default function KabagDashboard() {
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                 <XAxis
                   dataKey="bulan"
-                  interval={0}
-                  tick={{ fontSize: 11, fill: '#64748B' }}
+                  interval={typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 0}
+                  tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
                   axisLine={{ stroke: '#CBD5E1' }}
                   tickLine={{ stroke: '#CBD5E1' }}
                 />
@@ -978,7 +978,8 @@ export default function KabagDashboard() {
                     <XAxis
                       dataKey="namaSingkat"
                       interval={0}
-                      tick={{ fontSize: 11, fill: '#475569', fontWeight: 500 }}
+                      tick={{ fontSize: 10, fill: '#475569', fontWeight: 500 }}
+                      tickFormatter={(val) => (typeof window !== 'undefined' && window.innerWidth < 640 ? String(val || '').split(' ')[0] : val)}
                       axisLine={false}
                       tickLine={false}
                       dy={6}

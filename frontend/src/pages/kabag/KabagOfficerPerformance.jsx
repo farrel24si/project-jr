@@ -602,43 +602,43 @@ export default function KabagOfficerPerformance() {
       </div>
 
       {/* ── NAVIGASI 3 TAB UTAMA ── */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 print:hidden">
+      <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2 border-b border-slate-200 pb-2 print:hidden">
         <button
           type="button"
           onClick={() => setTab('ringkasan')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer text-center ${
             activeTab === 'ringkasan'
               ? 'bg-[#145DA0] text-white shadow-2xs'
               : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <BarChart3 className="w-4 h-4" />
+          <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Ringkasan Kinerja</span>
         </button>
 
         <button
           type="button"
           onClick={() => setTab('detail')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer text-center ${
             activeTab === 'detail'
               ? 'bg-[#145DA0] text-white shadow-2xs'
               : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Award className="w-4 h-4" />
+          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Detail Kinerja</span>
         </button>
 
         <button
           type="button"
           onClick={() => setTab('laporan')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer text-center ${
             activeTab === 'laporan'
               ? 'bg-[#145DA0] text-white shadow-2xs'
               : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <FileText className="w-4 h-4" />
+          <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           <span>Laporan</span>
         </button>
       </div>
@@ -737,7 +737,7 @@ export default function KabagOfficerPerformance() {
           </div>
 
           {/* Grafik Perbandingan Kinerja Petugas */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -757,7 +757,13 @@ export default function KabagOfficerPerformance() {
               <ResponsiveContainer width="100%" height={220} minHeight={200} minWidth={0}>
                 <BarChart data={comparisonChartData} margin={{ top: 10, right: 15, left: -20, bottom: 0 }} barGap={4}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                  <XAxis dataKey="nama" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
+                  <XAxis
+                    dataKey="nama"
+                    interval={0}
+                    tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
+                    tickFormatter={(val) => (typeof window !== 'undefined' && window.innerWidth < 640 ? String(val || '').split(' ')[0] : val)}
+                    axisLine={{ stroke: '#CBD5E1' }}
+                  />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
                   <Tooltip
                     content={({ active, payload }) => {
@@ -1052,7 +1058,7 @@ export default function KabagOfficerPerformance() {
           </div>
 
           {/* Grafik Aktivitas Kunjungan Petugas */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -1072,7 +1078,12 @@ export default function KabagOfficerPerformance() {
               <ResponsiveContainer width="100%" height={200} minHeight={200} minWidth={0}>
                 <BarChart data={activeOfficerChartData} margin={{ top: 8, right: 15, left: -20, bottom: 0 }} barGap={4}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                  <XAxis dataKey="bulan" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
+                  <XAxis
+                    dataKey="bulan"
+                    interval={typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 0}
+                    tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
+                    axisLine={{ stroke: '#CBD5E1' }}
+                  />
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
                   <Tooltip />
                   <Legend verticalAlign="top" align="right" iconSize={8} wrapperStyle={{ fontSize: '11px', paddingBottom: '10px' }} />
@@ -1095,22 +1106,22 @@ export default function KabagOfficerPerformance() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="relative">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto">
+                <div className="relative flex-1 sm:flex-initial">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={detailVictimSearch}
                     onChange={(e) => setDetailVictimSearch(e.target.value)}
                     placeholder="Cari korban / RS..."
-                    className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none"
+                    className="w-full sm:w-auto pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 <select
                   value={detailSlaFilter}
                   onChange={(e) => setDetailSlaFilter(e.target.value)}
-                  className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+                  className="w-full sm:w-auto bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
                 >
                   <option value="ALL">Semua SLA</option>
                   <option value="TEPAT">Tepat Waktu</option>
