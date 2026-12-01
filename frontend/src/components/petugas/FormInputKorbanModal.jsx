@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Modal from '../common/Modal';
 import { storageService } from '../../services/storageService';
+import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import CameraCapture from './CameraCapture';
 import GpsCapture from './GpsCapture';
@@ -173,16 +174,49 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       setGpsData(null);
       setDuplicateMatches([]);
       setIgnoredDuplicateId(null);
+      setNikCheckStatus(null);
+      setAutoFilledVictimId(null);
       setValidationError('');
     }
   }, [isOpen, nowString]);
+
+  const mapLookupCaseToMatch = (remoteData) => {
+    if (!remoteData) return null;
+    return {
+      id: `REMOTE-${remoteData.id}`,
+      caseId: remoteData.id,
+      nik: remoteData.nik,
+      nama: remoteData.nama_korban,
+      usia: remoteData.umur,
+      jenisKelamin: remoteData.jenis_kelamin || 'Laki-laki',
+      telepon: remoteData.telepon_korban || '',
+      alamat: remoteData.alamat || '',
+      lokasiKejadian: remoteData.kronologi || '',
+      tanggalKecelakaan: remoteData.tgl_laka || '',
+      rumahSakit: remoteData.rumah_sakit || '',
+      kondisiTerakhir: remoteData.status_kondisi || '',
+      statusPemantauan: remoteData.status_pemantauan || '',
+      exactNikMatch: true,
+      isRemoteLookupOnly: true
+    };
+  };
 
   const applyExistingVictimDefaults = (match) => {
     if (!match || String(autoFilledVictimId) === String(match.id)) return;
     setAutoFilledVictimId(match.id);
     const toLocalInput = (dStr) => {
       if (!dStr) return '';
-      const d = new Date(dStr);
+      const trimmed = String(dStr).trim();
+      const dmy = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\sT]+(\d{1,2}):(\d{2}))?/);
+      if (dmy) {
+        const dd = dmy[1].padStart(2, '0');
+        const mm = dmy[2].padStart(2, '0');
+        const yyyy = dmy[3];
+        const hh = (dmy[4] || '08').padStart(2, '0');
+        const mi = (dmy[5] || '00').padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}T${hh}:${mi}`;
+      }
+      const d = new Date(trimmed);
       if (isNaN(d.getTime())) return '';
       const tz = d.getTimezoneOffset() * 60000;
       return new Date(d.getTime() - tz).toISOString().slice(0, 16);
@@ -226,6 +260,46 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
     }
   }, [formData.nik, formData.nama, formData.rumahSakit, formData.tanggalKecelakaan, isOpen]);
 
+  // Auto-lookup ke backend saat NIK tepat 16 digit jika belum ada di cache lokal
+  useEffect(() => {
+    if (!isOpen) return;
+    const cleanNik = (formData.nik || '').replace(/\D/g, '');
+    if (cleanNik.length !== 16) return;
+
+    const localMatches = storageService.checkPotentialDuplicates({
+      nik: cleanNik,
+      nama: formData.nama,
+      rumahSakit: formData.rumahSakit,
+      tanggalKecelakaan: formData.tanggalKecelakaan
+    });
+    if (localMatches.some((m) => m.exactNikMatch)) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        setIsCheckingNik(true);
+        const lookupRes = await api.lookupCaseByNik(cleanNik);
+        if (cancelled) return;
+        if (lookupRes?.found && lookupRes.data) {
+          const remoteMatch = mapLookupCaseToMatch(lookupRes.data);
+          setDuplicateMatches([remoteMatch]);
+          setIgnoredDuplicateId(null);
+          setNikCheckStatus('FOUND');
+          applyExistingVictimDefaults(remoteMatch);
+        }
+      } catch (_) {
+        // Abaikan error network background saat mengetik
+      } finally {
+        if (!cancelled) setIsCheckingNik(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [formData.nik, isOpen]);
+
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setFormData((prev) => ({
@@ -257,14 +331,24 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         rumahSakit: formData.rumahSakit,
         tanggalKecelakaan: formData.tanggalKecelakaan
       });
-      setDuplicateMatches(matches);
-      if (matches.length > 0) {
+      const localExact = matches.find((m) => m.exactNikMatch);
+      if (localExact || matches.length > 0) {
+        setDuplicateMatches(matches);
         setIgnoredDuplicateId(null);
         setNikCheckStatus('FOUND');
-        const exactMatch = matches.find((m) => m.exactNikMatch) || matches[0];
-        applyExistingVictimDefaults(exactMatch);
+        applyExistingVictimDefaults(localExact || matches[0]);
       } else {
-        setNikCheckStatus('NOT_FOUND');
+        const lookupRes = await api.lookupCaseByNik(cleanNik).catch(() => null);
+        if (lookupRes?.found && lookupRes.data) {
+          const remoteMatch = mapLookupCaseToMatch(lookupRes.data);
+          setDuplicateMatches([remoteMatch]);
+          setIgnoredDuplicateId(null);
+          setNikCheckStatus('FOUND');
+          applyExistingVictimDefaults(remoteMatch);
+        } else {
+          setDuplicateMatches([]);
+          setNikCheckStatus('NOT_FOUND');
+        }
       }
     } finally {
       setIsCheckingNik(false);
@@ -627,14 +711,16 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenExistingVictim(duplicateMatches[0].id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white hover:bg-slate-50 text-[#145DA0] border border-sky-200 cursor-pointer shrink-0"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Lihat Riwayat</span>
-                    </button>
+                    {!duplicateMatches[0]?.isRemoteLookupOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenExistingVictim(duplicateMatches[0].id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white hover:bg-slate-50 text-[#145DA0] border border-sky-200 cursor-pointer shrink-0"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Lihat Riwayat</span>
+                      </button>
+                    )}
                   </div>
                   {!duplicateMatches.some((d) => d.exactNikMatch) && (
                     <div className="flex justify-end">

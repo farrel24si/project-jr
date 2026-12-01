@@ -16,6 +16,7 @@ const { startWhatsAppBot, getActiveWhatsAppSocket } = require('./bot/whatsapp');
 const { startNotificationScheduler } = require('./services/notificationScheduler');
 
 const app = express();
+app.set('trust proxy', 1);
 const port = Number(process.env.PORT) || 5000;
 const uploadsDir = path.resolve(__dirname, '..', 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
@@ -44,6 +45,19 @@ app.use('/api/officers', officersRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/cases', casesRouter);
 app.use('/api/visits', visitsRouter);
+
+const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
+const frontendIndexPath = path.join(frontendDistDir, 'index.html');
+if (fs.existsSync(frontendIndexPath)) {
+  app.use(express.static(frontendDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+      return next();
+    }
+    return res.sendFile(frontendIndexPath);
+  });
+  console.log(`[WEB] Menyajikan frontend build dari ${frontendDistDir}`);
+}
 
 app.use((err, req, res, next) => {
   if (err && err.type === 'entity.parse.failed') {

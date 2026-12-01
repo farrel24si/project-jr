@@ -547,10 +547,10 @@ export default function CameraCapture({
               </button>
               <button
                 type="button"
-                onClick={handleOpenGallery}
+                onClick={startCamera}
                 className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-semibold text-amber-950 text-[11px] cursor-pointer"
               >
-                Pilih dari Galeri
+                Coba Buka Kamera Lagi
               </button>
             </div>
           </div>

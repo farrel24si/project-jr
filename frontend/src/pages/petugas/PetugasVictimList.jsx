@@ -225,7 +225,7 @@ export default function PetugasVictimList() {
       if (filterLateness !== 'ALL') {
         const activeSla = !isVisited ? fSla : mSla;
         if (filterLateness === 'TERLAMBAT' && !activeSla.isOverdue && activeSla.status !== 'SELESAI_TERLAMBAT') return false;
-        if (filterLateness === 'MENDEKATI' && activeSla.status !== 'MENDEKATI_BATAS') return false;
+        if (filterLateness === 'MENDEKATI' && activeSla.status !== 'MENDEKATI_TENGGAT') return false;
         if (filterLateness === 'TEPAT_WAKTU' && (activeSla.isOverdue || activeSla.status === 'SELESAI_TERLAMBAT')) return false;
       }
 
@@ -1030,7 +1030,7 @@ export default function PetugasVictimList() {
         <FormInputKorbanModal
           isOpen={isInputModalOpen}
           onClose={() => setIsInputModalOpen(false)}
-          onSuccess={() => {
+          onVictimCreated={() => {
             loadData();
             setIsInputModalOpen(false);
           }}

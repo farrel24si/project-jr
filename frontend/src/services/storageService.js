@@ -256,10 +256,11 @@ export function isHospitalNameMatch(hospA, hospB) {
 function normalizeVictim(rawVictim) {
   if (!rawVictim) return null;
   const v = { ...rawVictim };
+  const isArchived = v.statusPemantauan === 'Diarsipkan' || v.status_pemantauan === 'Diarsipkan';
 
   // Sinkronkan petugas penanggung jawab korban dengan petugas aktif yang memegang rumah sakit tersebut (Plotting RS)
   const caseRs = v.rumahSakit || v.rumahSakitTujuan || '';
-  if (caseRs) {
+  if (caseRs && !isArchived) {
     const officers = storageService.getOfficers();
     const matched = officers.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs))
@@ -333,8 +334,8 @@ function normalizeVictim(rawVictim) {
     v.tanggalMasukRs = v.tanggalInformasiDiterima || v.tanggalKecelakaan || new Date().toISOString();
   }
 
-  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis
-  v.statusPemantauan = getMonitoringStatus(v);
+  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis (pertahankan status Diarsipkan)
+  v.statusPemantauan = isArchived ? 'Diarsipkan' : getMonitoringStatus(v);
 
   const isVictimFinished = isVictimFinishedUtil(v);
 
@@ -1099,7 +1100,16 @@ export const storageService = {
           backendCases.map(async (c) => {
             try {
               const detail = await api.getCaseById(c.id);
-              return mapBackendCaseToVictim(detail?.case || c, detail?.visits || [], officers, detail?.referrals || []);
+              const baseCase = detail?.case
+                ? {
+                    ...c,
+                    ...detail.case,
+                    hospital_lat: detail.case.hospital_lat ?? detail.hospital?.latitude ?? c.hospital_lat ?? null,
+                    hospital_lng: detail.case.hospital_lng ?? detail.hospital?.longitude ?? c.hospital_lng ?? null,
+                    hospital_radius: detail.case.hospital_radius ?? detail.hospital?.radius_meter ?? c.hospital_radius ?? null
+                  }
+                : c;
+              return mapBackendCaseToVictim(baseCase, detail?.visits || [], officers, detail?.referrals || []);
             } catch {
               return mapBackendCaseToVictim(c, [], officers, []);
             }

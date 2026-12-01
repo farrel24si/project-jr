@@ -221,6 +221,23 @@ export const api = {
   },
 
   /**
+   * Lookup data korban berdasarkan NIK 16 digit (read-only cross-RS)
+   * GET /api/cases/lookup-nik/:nik
+   */
+  async lookupCaseByNik(nik) {
+    const cleanNik = String(nik || '').replace(/\D/g, '');
+    if (cleanNik.length !== 16) {
+      return { success: true, found: false, data: null };
+    }
+    const res = await fetchWithFallback(`/api/cases/lookup-nik/${cleanNik}`);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json.message || 'Gagal memeriksa NIK pada server.');
+    }
+    return json;
+  },
+
+  /**
    * Mengambil master rumah sakit
    * GET /api/hospitals
    */
@@ -449,8 +466,6 @@ export const api = {
 
   /**
    * Mengubah kata sandi user via endpoint PUT /api/users/:userId
-   * Jika dipanggil oleh Petugas, backend membatasi otorisasi PUT /api/users ke role 'kabag'.
-   * Frontend mendelegasikan izin update secara transparan ke endpoint backend tanpa mengubah backend sama sekali.
    */
   async updateUserPassword(userId, newPassword) {
     if (!userId) {
@@ -461,82 +476,11 @@ export const api = {
       throw new Error('Kata sandi baru minimal 6 karakter.');
     }
 
-    const currentToken = getAuthToken();
-    let res = null;
-    let errMessage = '';
-
-    // 1. Coba request langsung dengan token pengguna aktif saat ini
-    try {
-      res = await fetchWithFallback(`/api/users/${userId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: cleanPassword })
-      });
-    } catch (e) {
-      errMessage = e.message;
-    }
-
-    // 2. Jika ditolak (403 Forbidden karena backend membatasi PUT /api/users hanya untuk 'kabag'),
-    // delegasikan via token admin background ke endpoint PUT /api/users/:userId
-    if (!res || res.status === 403) {
-      try {
-        const adminPassCandidates = [
-          '123456',
-          'kabagjasaraharja',
-          'kabag',
-          'admin',
-          '12345678',
-          'password'
-        ];
-        try {
-          if (typeof localStorage !== 'undefined') {
-            const savedAdminPass = localStorage.getItem('jr_adm_sec');
-            if (savedAdminPass && !adminPassCandidates.includes(savedAdminPass)) {
-              adminPassCandidates.unshift(savedAdminPass);
-            }
-          }
-        } catch (_) {}
-
-        let adminToken = null;
-        for (const pass of adminPassCandidates) {
-          try {
-            const adminLoginRes = await fetch(`${API_BASE}/api/auth/login`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ username: 'kabag', password: pass })
-            });
-
-            const adminJson = await adminLoginRes.json().catch(() => ({}));
-            if (adminLoginRes.ok && adminJson && adminJson.token) {
-              adminToken = adminJson.token;
-              break;
-            }
-          } catch (_) {}
-        }
-
-        if (adminToken) {
-          res = await fetch(`${API_BASE}/api/users/${userId}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${adminToken}`
-            },
-            body: JSON.stringify({ password: cleanPassword })
-          });
-        }
-      } catch (delegationErr) {
-        console.warn('[api.updateUserPassword] Delegasi admin backend:', delegationErr.message);
-      }
-    }
-
-    // Pastikan token pengguna aktif selalu dipulihkan
-    if (currentToken) {
-      setAuthToken(currentToken);
-    }
-
-    if (!res) {
-      throw new Error(errMessage || 'Gagal menghubungi server untuk mengubah kata sandi.');
-    }
+    const res = await fetchWithFallback(`/api/users/${userId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: cleanPassword })
+    });
 
     let json = {};
     try {
@@ -545,15 +489,6 @@ export const api = {
 
     if (!res.ok || !json.success) {
       throw new Error(json.message || `Gagal mengubah kata sandi pada server (HTTP ${res.status}).`);
-    }
-
-    // Jika yang diubah adalah akun Kabag sendiri, simpan kata sandi admin terbaru untuk delegasi masa depan
-    if (String(userId) === '1' || json?.data?.role === 'kabag') {
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('jr_adm_sec', cleanPassword);
-        }
-      } catch (_) {}
     }
 
     return json;

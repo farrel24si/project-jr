@@ -57,6 +57,7 @@ export function AuthProvider({ children }) {
       localStorage.removeItem('jr_auth_token');
       localStorage.removeItem('jr_monitoring_current_user_v2');
       localStorage.removeItem('jr_monitoring_current_user_v1');
+      localStorage.removeItem('jr_adm_sec');
     } catch (_) {}
 
     if (reason === 'TIMEOUT') {
@@ -298,11 +299,11 @@ export function AuthProvider({ children }) {
     if (matchedOfficer) {
       const targetUsername = matchedOfficer.username ||
         (matchedOfficer.backendOfficerId === 1 ? 'petugas' : (matchedOfficer.backendOfficerId ? `petugas${matchedOfficer.backendOfficerId}` : 'petugas'));
-      candidates = Array.from(new Set([targetUsername, emailLower, userPrefix].filter(Boolean)));
+      candidates = Array.from(new Set([targetUsername, emailLower].filter(Boolean)));
     } else if (emailLower.includes('kabag') || emailLower.includes('admin') || userPrefix === 'kabag') {
-      candidates = ['kabag', emailLower, userPrefix];
+      candidates = Array.from(new Set(['kabag', emailLower]));
     } else {
-      candidates = [emailLower, userPrefix];
+      candidates = [emailLower];
     }
 
     // 3. Coba login ke Backend Express + MySQL terlebih dahulu
@@ -318,15 +319,23 @@ export function AuthProvider({ children }) {
         }
       } catch (err) {
         const errMsg = err.message || '';
+        const errLower = errMsg.toLowerCase();
         if (
-          errMsg.includes('Username/email') ||
-          errMsg.includes('tidak sesuai') ||
-          errMsg.includes('salah') ||
-          errMsg.includes('tidak aktif') ||
-          errMsg.includes('ditangguhkan') ||
-          errMsg.includes('terlalu banyak')
+          errLower.includes('username/email') ||
+          errLower.includes('tidak sesuai') ||
+          errLower.includes('salah') ||
+          errLower.includes('tidak aktif') ||
+          errLower.includes('ditangguhkan') ||
+          errLower.includes('terlalu banyak')
         ) {
           authErrorMessage = errMsg;
+          if (
+            errLower.includes('terlalu banyak') ||
+            errLower.includes('tidak aktif') ||
+            errLower.includes('ditangguhkan')
+          ) {
+            break;
+          }
         } else {
           backendNetworkError = true;
           break;
@@ -337,7 +346,7 @@ export function AuthProvider({ children }) {
     if (!backendRes && !backendNetworkError && authErrorMessage) {
       return {
         success: false,
-        message: authErrorMessage.includes('terlalu banyak')
+        message: authErrorMessage.toLowerCase().includes('terlalu banyak')
           ? authErrorMessage
           : 'Email atau kata sandi tidak sesuai.'
       };
@@ -402,14 +411,6 @@ export function AuthProvider({ children }) {
           plottingRs: finalPlottingRs
         }
       };
-
-      if (u.role === 'kabag') {
-        try {
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('jr_adm_sec', password);
-          }
-        } catch (_) {}
-      }
 
       setCurrentUser(newUser);
       storageService.setCurrentUser(newUser);
@@ -505,18 +506,6 @@ export function AuthProvider({ children }) {
     }
 
     if (!targetUserId) {
-      if (currentUser.role === 'kabag') {
-        targetUserId = 1;
-      } else if (currentUser.role === 'petugas') {
-        const offId = currentUser.profile?.backendOfficerId;
-        if (offId === 1) targetUserId = 2;
-        else if (offId === 2) targetUserId = 3;
-        else if (offId === 4) targetUserId = 5;
-        else targetUserId = 2;
-      }
-    }
-
-    if (!targetUserId) {
       throw new Error('Identitas pengguna server tidak ditemukan. Silakan muat ulang halaman.');
     }
 
@@ -524,14 +513,6 @@ export function AuthProvider({ children }) {
     const res = await api.updateUserPassword(targetUserId, cleanPass);
     if (!res || !res.success) {
       throw new Error(res?.message || 'Gagal mengubah kata sandi pada server.');
-    }
-
-    if (currentUser.role === 'kabag') {
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('jr_adm_sec', cleanPass);
-        }
-      } catch (_) {}
     }
 
     return { success: true };

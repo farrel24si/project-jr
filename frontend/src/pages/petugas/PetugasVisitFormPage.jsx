@@ -602,7 +602,7 @@ export default function PetugasVisitFormPage() {
                 hospitalName={victim.rumahSakit}
                 hospitalCoords={
                   victim?.hospital_lat != null && victim?.hospital_lng != null
-                    ? { lat: Number(victim.hospital_lat), lng: Number(victim.hospital_lng), accuracy: Number(victim.hospital_radius || 5) }
+                    ? { lat: Number(victim.hospital_lat), lng: Number(victim.hospital_lng), radius_meter: Number(victim.hospital_radius || 200) }
                     : null
                 }
               />
