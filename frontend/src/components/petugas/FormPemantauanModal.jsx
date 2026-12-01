@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import Modal from '../common/Modal';
 import { storageService } from '../../services/storageService';
 import { cachePhoto } from '../../services/photoService';
-import { INITIAL_HOSPITALS } from '../../services/initialDataset';
 import { useAuth } from '../../context/AuthContext';
 import { checkVisitInterval } from '../../services/slaService';
 import CameraCapture from './CameraCapture';
@@ -186,7 +185,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
   const [successMessage, setSuccessMessage] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [selectedPreviewPhoto, setSelectedPreviewPhoto] = useState(null);
-  const [hospitalsList, setHospitalsList] = useState(INITIAL_HOSPITALS);
+  const [hospitalsList, setHospitalsList] = useState([]);
 
   // Helper session storage untuk menjamin data tetap utuh saat buka kamera di browser HP
   const getSessionKey = (vicId) => `jr_monitoring_form_${vicId}`;

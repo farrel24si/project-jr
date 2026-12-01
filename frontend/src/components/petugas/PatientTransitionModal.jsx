@@ -11,7 +11,6 @@ import {
   Activity
 } from 'lucide-react';
 import { storageService } from '../../services/storageService';
-import { INITIAL_HOSPITALS } from '../../services/initialDataset';
 
 export default function PatientTransitionModal({
   isOpen,
@@ -35,7 +34,7 @@ export default function PatientTransitionModal({
   const [isConfirmedAgreement, setIsConfirmedAgreement] = useState(false);
   const [validationError, setValidationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [hospitalsList, setHospitalsList] = useState(INITIAL_HOSPITALS);
+  const [hospitalsList, setHospitalsList] = useState([]);
 
   useEffect(() => {
     if (isOpen && victim) {

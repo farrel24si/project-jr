@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, X, Check, Building2, ChevronDown } from 'lucide-react';
-import { INITIAL_HOSPITALS } from '../../services/initialDataset';
 
 /**
  * Komponen Searchable Multi-Select Rumah Sakit untuk Form Petugas (Kabag)
@@ -9,7 +8,7 @@ import { INITIAL_HOSPITALS } from '../../services/initialDataset';
 export default function HospitalSearchSelect({
   selectedHospitals = [],
   onChange,
-  availableHospitals = INITIAL_HOSPITALS,
+  availableHospitals = [],
   label = 'Rumah Sakit yang Ditangani',
   required = true,
   error = ''
@@ -19,14 +18,10 @@ export default function HospitalSearchSelect({
   const containerRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Pastikan daftar RS selalu unik dan mencakup 69 RS tetap
+  // Pastikan daftar RS selalu unik dari master backend dan pilihan aktif
   const allHospitalsList = useMemo(() => {
     const set = new Set();
-    // Prioritaskan 69 RS standar terlebih dahulu
-    (INITIAL_HOSPITALS || []).forEach((h) => {
-      if (h && typeof h === 'string') set.add(h.trim());
-    });
-    // Tambahkan RS dari availableHospitals jika ada tambahan
+    // Tambahkan RS dari availableHospitals (master MySQL)
     (availableHospitals || []).forEach((h) => {
       if (h && typeof h === 'string') set.add(h.trim());
     });

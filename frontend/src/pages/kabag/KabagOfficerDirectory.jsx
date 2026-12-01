@@ -33,7 +33,6 @@ import {
 import { api } from '../../services/api';
 import { storageService } from '../../services/storageService';
 import { calculateFirstVisitSla, calculateMonitoringSla } from '../../services/slaService';
-import { INITIAL_HOSPITALS } from '../../services/initialDataset';
 import VictimDetailDrawer from '../../components/kabag/VictimDetailDrawer';
 import HospitalSearchSelect from '../../components/kabag/HospitalSearchSelect';
 import { isVictimFinished } from '../../utils/monitoringStatus';
@@ -66,17 +65,8 @@ export default function KabagOfficerDirectory() {
 
   const [officers, setOfficers] = useState(() => filterValidOfficers(storageService.getOfficers()));
   const [victims, setVictims] = useState(() => storageService.getVictims());
-  const [availableHospitals, setAvailableHospitals] = useState(() => INITIAL_HOSPITALS || []);
-  const [masterHospitals, setMasterHospitals] = useState(() => {
-    return (INITIAL_HOSPITALS || []).map((hName, idx) => ({
-      id: idx + 1,
-      nama_rs: hName,
-      alamat: 'Provinsi Riau',
-      latitude: 0.5071,
-      longitude: 101.4478,
-      radius_meter: 200
-    }));
-  });
+  const [availableHospitals, setAvailableHospitals] = useState([]);
+  const [masterHospitals, setMasterHospitals] = useState([]);
   // Detail Modal & Hospital Popover states
   const [showAllHospitalsOfficer, setShowAllHospitalsOfficer] = useState(null);
 
@@ -92,49 +82,38 @@ export default function KabagOfficerDirectory() {
   // Live backend data loading function
   const loadFreshBackendData = async () => {
     try {
-      // 1. Ambil seluruh RS master dari MySQL & gabungkan dengan daftar resmi 69 faskes
-      const masterHs = await api.getHospitals(true).catch(() => []);
-      const canonicalMap = new Map();
+      // 1. Ambil seluruh RS master langsung dari MySQL (atau fallback cache jika offline)
+      const masterHs = await api.getHospitals(true).catch(() => null);
+      let mergedList = [];
 
-      // Inisialisasi ke-69 RS resmi sesuai urutan canonical (1 s/d 69)
-      (INITIAL_HOSPITALS || []).forEach((hName, idx) => {
-        const key = hName.toLowerCase().replace(/[\s\-_.]+/g, '');
-        canonicalMap.set(key, {
-          id: idx + 1,
-          nama_rs: hName,
-          alamat: 'Provinsi Riau',
-          latitude: 0.5071,
-          longitude: 101.4478,
-          radius_meter: 200
-        });
-      });
-
-      // Sinkronkan ID dan alamat dari backend MySQL jika sudah ada di database
-      if (Array.isArray(masterHs) && masterHs.length > 0) {
+      if (Array.isArray(masterHs)) {
+        const canonicalMap = new Map();
         masterHs.forEach((bh) => {
-          if (!bh.nama_rs) return;
+          if (!bh || !bh.nama_rs) return;
           const key = bh.nama_rs.toLowerCase().replace(/[\s\-_.]+/g, '');
-          if (canonicalMap.has(key)) {
-            const existing = canonicalMap.get(key);
+          if (!canonicalMap.has(key)) {
             canonicalMap.set(key, {
-              ...existing,
-              id: bh.id || existing.id,
-              alamat: (bh.alamat && bh.alamat !== 'Provinsi Riau') ? bh.alamat : existing.alamat,
-              latitude: bh.latitude || existing.latitude,
-              longitude: bh.longitude || existing.longitude,
-              radius_meter: bh.radius_meter || existing.radius_meter
+              id: bh.id,
+              nama_rs: bh.nama_rs,
+              alamat: bh.alamat || '—',
+              latitude: bh.latitude ?? null,
+              longitude: bh.longitude ?? null,
+              radius_meter: bh.radius_meter || 200,
+              is_active: bh.is_active
             });
           }
         });
+        mergedList = Array.from(canonicalMap.values());
+      } else {
+        mergedList = await storageService.getOrFetchHospitals().catch(() => []);
       }
 
-      const mergedList = Array.from(canonicalMap.values());
       setMasterHospitals(mergedList);
       setAvailableHospitals(mergedList.map((h) => h.nama_rs));
 
       // 2. Ambil seluruh petugas dari MySQL beserta plotting RS aktif
-      const backendOfficers = await api.getOfficers(true).catch(() => []);
-      if (Array.isArray(backendOfficers) && backendOfficers.length > 0) {
+      const backendOfficers = await api.getOfficers(true).catch(() => null);
+      if (Array.isArray(backendOfficers)) {
         const enrichedOfficers = await Promise.all(
           backendOfficers.map(async (bo) => {
             let hospitals = [];
@@ -145,8 +124,8 @@ export default function KabagOfficerDirectory() {
             const plottingRs = (hospitals || []).map((h) => {
               const raw = h.nama_rs || '';
               const key = raw.toLowerCase().replace(/[\s\-_.]+/g, '');
-              const matched = (INITIAL_HOSPITALS || []).find((cn) => cn.toLowerCase().replace(/[\s\-_.]+/g, '') === key);
-              return matched || raw;
+              const matched = mergedList.find((mh) => mh.nama_rs.toLowerCase().replace(/[\s\-_.]+/g, '') === key);
+              return matched ? matched.nama_rs : raw;
             });
             const nameParts = (bo.nama || 'Petugas').trim().split(/\s+/);
             const avatar = nameParts.length >= 2
