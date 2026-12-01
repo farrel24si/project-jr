@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Plus,
   Check,
+  CheckCircle2,
   Trash2,
   Edit3,
   Sliders,
