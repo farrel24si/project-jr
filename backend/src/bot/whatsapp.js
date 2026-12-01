@@ -2,7 +2,10 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
-  DisconnectReason
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  Browsers
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const qrcode = require('qrcode-terminal');
@@ -705,6 +708,42 @@ function clearSession() {
   }
 }
 
+async function resolveWhatsAppVersion() {
+  const envVer = process.env.WA_WEB_VERSION;
+  if (typeof envVer === 'string' && envVer.trim()) {
+    const parts = envVer
+      .trim()
+      .split(/[.,]/)
+      .map((n) => Number(n.trim()));
+    if (parts.length === 3 && parts.every((n) => Number.isInteger(n) && n >= 0)) {
+      return { version: parts, source: 'env' };
+    }
+  }
+
+  if (typeof fetchLatestWaWebVersion === 'function') {
+    try {
+      const res = await fetchLatestWaWebVersion({ timeout: 10000 });
+      if (res && res.isLatest && Array.isArray(res.version) && res.version.length === 3) {
+        return { version: res.version, source: 'wa-web' };
+      }
+    } catch (_) {}
+  }
+
+  if (typeof fetchLatestBaileysVersion === 'function') {
+    try {
+      const res = await fetchLatestBaileysVersion({ timeout: 10000 });
+      if (res && Array.isArray(res.version) && res.version.length === 3) {
+        return {
+          version: res.version,
+          source: res.isLatest ? 'baileys-latest' : 'baileys-bundled'
+        };
+      }
+    } catch (_) {}
+  }
+
+  return { version: undefined, source: 'default' };
+}
+
 async function startWhatsAppBot() {
   suppressLibsignalConsoleNoise();
   const silentLogger = pino({ level: 'silent' });
@@ -714,7 +753,19 @@ async function startWhatsAppBot() {
     ? makeCacheableSignalKeyStore(state.keys, silentLogger)
     : state.keys;
 
+  const { version, source } = await resolveWhatsAppVersion();
+  if (Array.isArray(version)) {
+    console.log(`[WA-BOT] Menggunakan WA Web v${version.join('.')} (source: ${source})`);
+  }
+
+  const browser =
+    Browsers && typeof Browsers.ubuntu === 'function'
+      ? Browsers.ubuntu('Chrome')
+      : ['Ubuntu', 'Chrome', '22.04.4'];
+
   const sock = makeWASocket({
+    ...(Array.isArray(version) ? { version } : {}),
+    browser,
     auth: {
       creds: state.creds,
       keys: authKeys
@@ -827,5 +878,6 @@ module.exports = {
   loadGroupRoutingRules,
   getActiveWhatsAppSocket,
   cacheSentMessage,
-  getCachedSentMessage
+  getCachedSentMessage,
+  resolveWhatsAppVersion
 };
