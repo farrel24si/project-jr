@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import OfficerAvatar from '../../components/OfficerAvatar';
 import {
   ArrowLeft,
   User,
@@ -366,16 +367,27 @@ export default function KabagOfficerDetail() {
       return true;
     });
 
-    if (!sortConfig.key) return filteredVictimsList;
+    const isDoneRow = (v) => {
+      const k = String(v.kondisiTerakhir || '').toLowerCase();
+      return k.includes('pulang') || k.includes('meninggal') || k.includes('selesai') || k.includes('tidak bersedia') || k.startsWith('dirujuk ke');
+    };
+    const getSlaPriority = (v) => {
+      const done = isDoneRow(v);
+      if (!done && v.isLate) return 1;
+      if (!done && (v.totalKunjungan || 0) > 0) return 2;
+      if (!done) return 3;
+      if (done && v.isLate) return 4;
+      return 5;
+    };
+
+    if (!sortConfig.key) {
+      return [...filteredVictimsList].sort((a, b) => getSlaPriority(a) - getSlaPriority(b));
+    }
 
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
     const toTime = (val) => {
       const d = parseDateSafe(val);
       return d ? d.getTime() : 0;
-    };
-    const getSlaRank = (v) => {
-      if (v.totalKunjungan === 0) return 'Menunggu';
-      return v.isLate ? 'Pernah Terlambat' : 'Tepat Waktu';
     };
 
     return [...filteredVictimsList].sort((a, b) => {
@@ -391,7 +403,7 @@ export default function KabagOfficerDetail() {
         case 'totalKunjungan':
           return dir * ((a.totalKunjungan || 0) - (b.totalKunjungan || 0));
         case 'sla':
-          return dir * getSlaRank(a).localeCompare(getSlaRank(b), 'id', { sensitivity: 'base', numeric: true });
+          return dir * (getSlaPriority(a) - getSlaPriority(b));
         case 'kondisiTerakhir':
           return dir * (a.kondisiTerakhir || '').trim().localeCompare((b.kondisiTerakhir || '').trim(), 'id', { sensitivity: 'base', numeric: true });
         default:
@@ -473,9 +485,7 @@ export default function KabagOfficerDetail() {
       {/* ── A. INFORMASI PETUGAS ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#145DA0] font-black text-sm flex items-center justify-center shrink-0 border border-blue-100 shadow-2xs">
-            <User className="w-6 h-6 text-[#145DA0]" />
-          </div>
+          <OfficerAvatar officer={officer} sizeClass="w-12 h-12" roundedClass="rounded-2xl" textClass="text-sm" />
           <div>
             <h1 className="text-2xl font-black text-slate-900 tracking-tight">
               {officer.nama}
@@ -623,14 +633,14 @@ export default function KabagOfficerDetail() {
               <Bar
                 dataKey="tepat"
                 name="Tepat Waktu"
-                fill="#10B981"
+                fill="#3B82F6"
                 radius={[4, 4, 0, 0]}
                 barSize={16}
               />
               <Bar
                 dataKey="terlambat"
                 name="Terlambat"
-                fill="#EF4444"
+                fill="#EA580C"
                 radius={[4, 4, 0, 0]}
                 barSize={16}
               />
@@ -743,13 +753,6 @@ export default function KabagOfficerDetail() {
                   align="center"
                   className="text-center"
                 />
-                <SortableHeader
-                  label="Status"
-                  sortKey="kondisiTerakhir"
-                  currentSortKey={sortConfig.key}
-                  currentSortDirection={sortConfig.direction}
-                  onSort={handleSort}
-                />
                 <th className="py-3 px-4 font-bold text-slate-700 uppercase tracking-wider text-[11px] text-right">
                   Aksi
                 </th>
@@ -758,7 +761,7 @@ export default function KabagOfficerDetail() {
             <tbody className="divide-y divide-slate-100">
               {filteredVictims.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400">
                     <CalendarCheck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="font-bold text-slate-700 text-xs">Tidak ada data korban yang sesuai kriteria pencarian.</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Ubah kata kunci pencarian atau sesuaikan filter di atas.</p>
@@ -830,12 +833,7 @@ export default function KabagOfficerDetail() {
                       )}
                     </td>
 
-                    {/* 7. Status */}
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <ConditionBadge kondisi={v.kondisiTerakhir} size="xs" />
-                    </td>
-
-                    {/* 8. Aksi */}
+                    {/* 7. Aksi */}
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"

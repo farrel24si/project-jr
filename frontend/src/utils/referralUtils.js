@@ -109,23 +109,31 @@ export function getReferralPerspectiveInfo(victim, viewingHospital = null, curre
     ? victim.riwayatRujukan
     : (Array.isArray(victim.referrals) ? victim.referrals : []);
 
-  if (refList.length > 0) {
-    const lastRef = refList[refList.length - 1];
+  const lastRef = refList.length > 0 ? refList[refList.length - 1] : null;
+  const lastRefTarget = lastRef ? (lastRef.keRs || lastRef.target_hospital_nama) : null;
+
+  const isExplicitReferralStatus = Boolean(
+    victim.isRujukanMasuk ||
+    (typeof victim.kondisiTerakhir === 'string' && (victim.kondisiTerakhir.startsWith('Dirujuk') || victim.kondisiTerakhir.startsWith('Rujukan dari'))) ||
+    (typeof victim.statusPemantauan === 'string' && (victim.statusPemantauan.startsWith('Dirujuk') || victim.statusPemantauan.startsWith('Rujukan dari')))
+  );
+
+  // Jika korban sudah selesai dirawat pada episode sebelumnya (meskipun episode lama pernah dirujuk, misal RS Prima -> RSUD Arifin Achmad)
+  // lalu kembali berobat di RS baru (misal RS Syafira) tanpa rujukan, maka episode saat ini BUKAN rujukan.
+  const isNonReferralReadmission = Boolean(
+    (victim.isRawatLanjutan || victim.rawatLanjutanDariPulang || victim.statusPerawatan === 'Rawat Lanjutan') &&
+    !isExplicitReferralStatus &&
+    (!lastRefTarget || !isSameHospital(currentRs, lastRefTarget))
+  );
+
+  if (!isNonReferralReadmission && lastRef) {
     if (!rsAsal && (lastRef.dariRs || lastRef.source_hospital_nama)) {
       rsAsal = lastRef.dariRs || lastRef.source_hospital_nama;
     }
-    if (!rsTujuan && (lastRef.keRs || lastRef.target_hospital_nama)) {
-      rsTujuan = lastRef.keRs || lastRef.target_hospital_nama;
+    if (!rsTujuan && lastRefTarget) {
+      rsTujuan = lastRefTarget;
     }
   }
-
-  const isNonReferralReadmission = Boolean(
-    (victim.isRawatLanjutan || victim.rawatLanjutanDariPulang || victim.statusPerawatan === 'Rawat Lanjutan') &&
-    refList.length === 0 &&
-    !victim.isRujukanMasuk &&
-    !(typeof victim.kondisiTerakhir === 'string' && victim.kondisiTerakhir.startsWith('Dirujuk')) &&
-    !(typeof victim.statusPemantauan === 'string' && victim.statusPemantauan.startsWith('Dirujuk'))
-  );
 
   // Jika ada salah satu tapi belum keduanya (hanya untuk kasus rujukan, bukan rawat ulang mandiri)
   if (!isNonReferralReadmission) {

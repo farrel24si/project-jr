@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { storageService } from '../../services/storageService';
+import { fileToSafeDataUrl } from '../../services/photoUtils';
 import ModalConfirmChangePhone from '../../components/common/ModalConfirmChangePhone';
 import {
   ShieldCheck,
@@ -48,6 +49,35 @@ export default function PetugasProfilePage() {
   const officerPlottingRs = (Array.isArray(officerData.plottingRs) && officerData.plottingRs.length > 0)
     ? officerData.plottingRs
     : (Array.isArray(profile.plottingRs) ? profile.plottingRs : []);
+
+  // State untuk Foto Profil Petugas (disimpan per akun petugas)
+  const avatarStorageKey = `jr_officer_avatar_${officerId || officerEmail}`;
+  const [profilePhoto, setProfilePhoto] = useState(() => {
+    try {
+      return localStorage.getItem(`jr_officer_avatar_${officerId || officerEmail}`) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const handleProfilePhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Ukuran foto maksimal 5 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
+      if (!dataUrl) return;
+      setProfilePhoto(dataUrl);
+      try {
+        localStorage.setItem(avatarStorageKey, dataUrl);
+      } catch (_) {}
+    } catch (err) {
+      console.warn('Gagal memproses foto profil:', err);
+    }
+  };
 
   // State untuk Nomor HP & Modal Konfirmasi
   const [isEditingPhone, setIsEditingPhone] = useState(false);
@@ -177,27 +207,44 @@ export default function PetugasProfilePage() {
         </Link>
       </div>
 
-      {/* ── KARTU IDENTITAS PROFIL (BERSIH TANPA IKON/INISIAL) ── */}
+      {/* ── KARTU IDENTITAS PROFIL DENGAN FOTO PROFIL PETUGAS ── */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-              {officerName}
-            </h2>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Petugas Aktif Lapangan
-            </span>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-blue-50 border border-blue-200 overflow-hidden flex items-center justify-center shrink-0">
+            {profilePhoto ? (
+              <img src={profilePhoto} alt={officerName} className="w-full h-full object-cover" />
+            ) : (
+              <span className="text-xl sm:text-2xl font-black text-[#145DA0]">
+                {officerName.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}
+              </span>
+            )}
           </div>
 
-          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 pt-0.5">
-            <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-              NIP. {officerNip}
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="font-semibold text-slate-700">{officerJabatan}</span>
-            <span className="text-slate-300">•</span>
-            <span className="font-medium text-slate-600">{officerWilayah}</span>
+          <div className="flex-1 space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                {officerName}
+              </h2>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Aktif
+              </span>
+            </div>
+
+            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 pt-0.5">
+              <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                NIP. {officerNip}
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="font-semibold text-slate-700">{officerJabatan}</span>
+              <span className="text-slate-300">•</span>
+              <span className="font-medium text-slate-600">{officerWilayah}</span>
+            </div>
           </div>
+
+          <label className="inline-flex items-center justify-center px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors self-start sm:self-center shrink-0">
+            <span>{profilePhoto ? 'Ganti Foto Profil' : 'Unggah Foto Profil'}</span>
+            <input type="file" accept="image/*" onChange={handleProfilePhotoChange} className="hidden" />
+          </label>
         </div>
       </div>
 
@@ -345,7 +392,7 @@ export default function PetugasProfilePage() {
               <div className="sm:col-span-2 pt-2 border-t border-slate-100">
                 <label className="block text-slate-700 font-bold mb-2 flex items-center gap-1.5 text-xs">
                   <Building2 className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Rumah Sakit Tanggung Jawab (Plotting RS):</span>
+                  <span>Rumah Sakit Tanggung Jawab (PIC):</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {officerPlottingRs.length > 0 ? (

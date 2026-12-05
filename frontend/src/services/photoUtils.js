@@ -5,9 +5,25 @@
  */
 
 /**
- * Safely converts an uploaded or camera image File to a downscaled JPEG Data URL
- * using createImageBitmap or URL.createObjectURL to avoid huge memory allocations
- * and prevent browser tab crashes on mobile devices (Android / iOS).
+ * Mengonversi canvas ke Data URL WebP dengan fallback otomatis ke JPEG
+ * apabila browser tidak mendukung encoding WebP.
+ */
+export function canvasToWebpDataUrl(canvas, quality = 0.8) {
+  try {
+    const webpUrl = canvas.toDataURL('image/webp', quality);
+    if (webpUrl && webpUrl.startsWith('data:image/webp')) {
+      return webpUrl;
+    }
+  } catch {
+    // Fallback ke JPEG di bawah
+  }
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+/**
+ * Safely converts an uploaded or camera image File to a downscaled WebP Data URL
+ * (with JPEG fallback) using createImageBitmap or URL.createObjectURL to avoid
+ * huge memory allocations and prevent browser tab crashes on mobile devices.
  */
 export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, quality = 0.8) {
   if (!file) return null;
@@ -26,7 +42,7 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
       if (ctx) {
         ctx.drawImage(bitmap, 0, 0);
         if (typeof bitmap.close === 'function') bitmap.close();
-        return canvas.toDataURL('image/jpeg', quality);
+        return canvasToWebpDataUrl(canvas, quality);
       }
     } catch (e) {
       // Fallback if browser doesn't support options or throws
@@ -63,7 +79,7 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
               return resolve(null);
             }
             ctx.drawImage(img, 0, 0, width, height);
-            resolve(canvas.toDataURL('image/jpeg', quality));
+            resolve(canvasToWebpDataUrl(canvas, quality));
           } catch (err) {
             reject(err);
           }
@@ -127,7 +143,7 @@ export function compressImage(imageDataUrl, maxWidth = 640, maxHeight = 480, qua
         return resolve(imageDataUrl);
       }
       ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      resolve(canvasToWebpDataUrl(canvas, quality));
     };
     img.onerror = () => resolve(imageDataUrl);
     img.src = imageDataUrl;
@@ -318,7 +334,7 @@ export function stampPhotoWatermark(
         }
         ctx.fillText(gpsString, paddingLeft + gpsTextWidth, currentY);
 
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        resolve(canvasToWebpDataUrl(canvas, quality));
       };
 
       // Muat logo Jasa Raharja untuk disematkan di kiri atas

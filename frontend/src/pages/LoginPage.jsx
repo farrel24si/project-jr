@@ -33,7 +33,13 @@ export default function LoginPage() {
   // Jika sudah terautentikasi, alihkan otomatis ke dashboard sesuai role
   useEffect(() => {
     if (isAuthenticated && currentUser?.role) {
-      navigate(currentUser.role === 'kabag' ? '/kabag' : '/petugas', { replace: true });
+      const target =
+        currentUser.role === 'admin_pelayanan'
+          ? '/pelayanan'
+          : currentUser.role === 'kabag' || currentUser.role === 'super_admin'
+            ? '/kabag'
+            : '/petugas';
+      navigate(target, { replace: true });
     }
   }, [isAuthenticated, currentUser, navigate]);
 
@@ -72,7 +78,13 @@ export default function LoginPage() {
     setIsSubmitting(false);
 
     if (result.success) {
-      navigate(result.role === 'kabag' ? '/kabag' : '/petugas', { replace: true });
+      const target =
+        result.role === 'admin_pelayanan'
+          ? '/pelayanan'
+          : result.role === 'kabag' || result.role === 'super_admin'
+            ? '/kabag'
+            : '/petugas';
+      navigate(target, { replace: true });
     } else {
       setErrorMessage(result.message || 'Email atau kata sandi tidak sesuai.');
     }
@@ -141,7 +153,7 @@ export default function LoginPage() {
         {/* Top brand badge */}
         <div className="relative z-10">
           <span className="inline-block bg-white/15 border border-white/25 text-white text-[11px] sm:text-xs font-bold px-3 py-1 rounded-full tracking-widest uppercase">
-            SIMKORP
+            SIMKOR-LAKA
           </span>
         </div>
 
@@ -151,10 +163,10 @@ export default function LoginPage() {
             SELAMAT<br />DATANG
           </h1>
           <p className="text-white font-bold text-sm sm:text-base mt-2.5 tracking-wide">
-            SIMKORP
+            SIMKOR-LAKA
           </p>
           <p className="text-blue-200 text-xs sm:text-sm mt-1.5 leading-relaxed max-w-xs">
-            Sistem Monitoring Kinerja Petugas &amp; Pemantauan Korban Kecelakaan PT Jasa Raharja (Persero)
+            Sistem Monitoring Korban Laka &bull; PT Jasa Raharja (Persero)
           </p>
         </div>
 
@@ -174,12 +186,12 @@ export default function LoginPage() {
 
         <div className="relative z-10 w-full max-w-sm mx-auto">
 
-          {/* Logo SIMKORP */}
-          <div className="mb-3">
+          {/* Logo Aplikasi SIMKOR-LAKA */}
+          <div className="mb-4 flex items-center overflow-hidden">
             <img
-              src="/img/logo-SIMKORP.png"
-              alt="Logo SIMKORP"
-              className="h-20 sm:h-24 w-auto object-contain object-left -my-3"
+              src="/img/logo-SIMKOR-Laka.png"
+              alt="SIMKOR-LAKA"
+              className="w-36 sm:w-40 h-14 object-cover object-center"
             />
           </div>
 

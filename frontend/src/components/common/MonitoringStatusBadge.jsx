@@ -42,13 +42,25 @@ const STATUS_CONFIG = {
     icon: CheckCircle2,
     dot: 'bg-slate-500',
     label: 'Diarsipkan'
+  },
+  'Selesai (Dirujuk)': {
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+    icon: CheckCircle2,
+    dot: 'bg-emerald-500',
+    label: 'Selesai (Dirujuk)'
   }
 };
 
 /**
  * Normalisasi input status ke salah satu dari 5 status resmi pemantauan
  */
-function resolveStatusKey(statusInput, victimObj) {
+function resolveStatusKey(statusInput, victimObj, isOriginView = false) {
+  if (isOriginView === 'Selesai Pulang' || isOriginView === MONITORING_STATUS.SELESAI_PULANG) {
+    return MONITORING_STATUS.SELESAI_PULANG;
+  }
+  if (isOriginView) {
+    return 'Selesai (Dirujuk)';
+  }
   if (victimObj?.status_pemantauan === 'Diarsipkan' || victimObj?.statusPemantauan === 'Diarsipkan') {
     return 'Diarsipkan';
   }
@@ -86,8 +98,8 @@ function resolveStatusKey(statusInput, victimObj) {
   return MONITORING_STATUS.BELUM_DIPANTAU;
 }
 
-export default function MonitoringStatusBadge({ status, victim, showIcon = true, size = 'sm' }) {
-  const statusKey = resolveStatusKey(status, victim);
+export default function MonitoringStatusBadge({ status, victim, showIcon = true, size = 'sm', isOriginView = false }) {
+  const statusKey = resolveStatusKey(status, victim, isOriginView);
   const config = STATUS_CONFIG[statusKey] || STATUS_CONFIG[MONITORING_STATUS.BELUM_DIPANTAU];
   const Icon = config.icon;
 

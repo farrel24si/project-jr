@@ -14,7 +14,7 @@ import {
   Video,
   X
 } from 'lucide-react';
-import { stampPhotoWatermark, compressImage, fileToSafeDataUrl } from '../../services/photoUtils';
+import { stampPhotoWatermark, compressImage, fileToSafeDataUrl, canvasToWebpDataUrl } from '../../services/photoUtils';
 
 export default function CameraCapture({
   onPhotoCaptured,
@@ -175,28 +175,13 @@ export default function CameraCapture({
 
       const watermarked = await stampPhotoWatermark(rawUrl, watermarkData, 720, 540, 0.75);
 
-      let updatedPhotos;
-      if (targetIndex !== null && targetIndex >= 0 && targetIndex < photos.length) {
-        // Ganti foto pada indeks tertentu
-        updatedPhotos = [...photos];
-        updatedPhotos[targetIndex] = watermarked;
-      } else {
-        // Tambahkan foto baru ke daftar
-        updatedPhotos = [...photos, watermarked];
-      }
-
+      const updatedPhotos = [watermarked];
       triggerNotify(updatedPhotos);
       setReplacingIndex(null);
     } catch (err) {
       console.error('Error applying watermark:', err);
       const fallback = await compressImage(rawUrl, 640, 480, 0.7);
-      let updatedPhotos;
-      if (targetIndex !== null && targetIndex >= 0 && targetIndex < photos.length) {
-        updatedPhotos = [...photos];
-        updatedPhotos[targetIndex] = fallback;
-      } else {
-        updatedPhotos = [...photos, fallback];
-      }
+      const updatedPhotos = [fallback];
       triggerNotify(updatedPhotos);
       setReplacingIndex(null);
     } finally {
@@ -215,7 +200,7 @@ export default function CameraCapture({
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      const rawUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const rawUrl = canvasToWebpDataUrl(canvas, 0.85);
       stopCamera();
       await processAndApplyWatermark(rawUrl, replacingIndex);
     } catch (err) {
@@ -477,26 +462,6 @@ export default function CameraCapture({
                 </div>
               </div>
             ))}
-          </div>
-
-          {/* Tombol Tambah Foto Berikutnya */}
-          <div className="p-3 bg-slate-50 border border-dashed border-slate-300 rounded-xl flex flex-wrap items-center justify-between gap-2.5">
-            <div className="text-[11px] text-slate-600">
-              <span className="font-semibold text-slate-800">Perlu dokumentasi tambahan?</span>
-              <p className="text-[10px] text-slate-500">Anda dapat mengambil foto tambahan tanpa menghapus foto sebelumnya.</p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={startCamera}
-                disabled={isProcessing || isInitializing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#145DA0] hover:bg-[#0f497e] text-white shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>+ Buka Kamera</span>
-              </button>
-            </div>
           </div>
         </div>
       ) : (

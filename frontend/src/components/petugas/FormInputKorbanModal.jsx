@@ -23,8 +23,22 @@ import {
   Activity,
   Check,
   Lock,
-  FileText
+  FileText,
+  Edit3,
+  X,
+  Users,
+  Phone
 } from 'lucide-react';
+
+const OPSI_CHECKLIST_TINDAKAN = [
+  'Memastikan kondisi terbaru korban',
+  'Berkomunikasi dengan korban atau keluarga',
+  'Memberikan Edukasi kepada pihak keluarga korban',
+  'Mengarahkan keluarga untuk mengurus Laporan Polisi (LP), jika diperlukan',
+  'Memastikan perkembangan perawatan korban di rumah sakit',
+  'Melakukan koordinasi dengan pihak rumah sakit',
+  'Memastikan tindak lanjut atau kelengkapan berkas'
+];
 
 const STEPS = [
   { id: 1, title: 'Data Korban & RS', desc: 'Identitas & Kejadian' },
@@ -88,6 +102,8 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
     return storedHospitals.map((h) => (typeof h === 'string' ? h : h.nama_rs || h.nama)).filter(Boolean);
   }, [loggedInOfficer, currentUser, isOpen]);
 
+  const [selectedPreviewPhoto, setSelectedPreviewPhoto] = useState(null);
+
   // Form Data State
   const [formData, setFormData] = useState({
     nama: '',
@@ -105,9 +121,10 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
     kondisiAwal: 'Rawat Inap',
     hasilKunjunganAwal: '',
     komunikasiKeluarga: '',
-    cekKomunikasiKeluarga: true,
-    cekEdukasiSantunan: true,
-    cekArahanLp: true,
+    namaKeluarga: '',
+    hubunganKeluarga: 'Istri / Suami',
+    kontakKeluarga: '',
+    checklistTindakan: [],
     penyampaianHak: 'Hak santunan biaya perawatan RS maksimal Rp20.000.000,- telah dijelaskan.',
     tindakLanjutAwal: 'Pemantauan perkembangan medis dan konfirmasi surat jaminan RS'
   });
@@ -164,9 +181,10 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         kondisiAwal: 'Rawat Inap',
         hasilKunjunganAwal: '',
         komunikasiKeluarga: '',
-        cekKomunikasiKeluarga: true,
-        cekEdukasiSantunan: true,
-        cekArahanLp: true,
+        namaKeluarga: '',
+        hubunganKeluarga: 'Istri / Suami',
+        kontakKeluarga: '',
+        checklistTindakan: [],
         penyampaianHak: 'Hak santunan biaya perawatan RS maksimal Rp20.000.000,- telah dijelaskan.',
         tindakLanjutAwal: 'Pemantauan perkembangan medis dan konfirmasi surat jaminan RS'
       });
@@ -389,9 +407,6 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       if (!formData.kondisiAwal) {
         return { isValid: false, message: 'Kondisi korban saat ini wajib dipilih.' };
       }
-      if (!formData.hasilKunjunganAwal.trim()) {
-        return { isValid: false, message: 'Catatan hasil kunjungan / komunikasi wajib diisi.' };
-      }
       return { isValid: true, message: '' };
     }
 
@@ -499,18 +514,19 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
           waktuCatatSistem: nowActualIso,
           kondisi: formData.kondisiAwal,
           kondisiKorban: formData.kondisiAwal,
-          cek_komunikasi_keluarga: formData.cekKomunikasiKeluarga,
-          cek_edukasi_santunan: formData.cekEdukasiSantunan,
-          cek_arahan_lp: formData.cekArahanLp,
-          checklistTindakan: [
-            formData.cekKomunikasiKeluarga ? 'Berkomunikasi dengan korban atau keluarga' : null,
-            formData.cekEdukasiSantunan ? 'Memberikan Edukasi kepada pihak keluarga korban' : null,
-            formData.cekArahanLp ? 'Mengarahkan keluarga untuk mengurus Laporan Polisi (LP), jika diperlukan' : null
-          ].filter(Boolean),
-          catatan_kondisi: formData.hasilKunjunganAwal,
-          hasilPemantauan: formData.hasilKunjunganAwal,
-          hasilKunjungan: formData.hasilKunjunganAwal,
-          komunikasiKeluarga: formData.komunikasiKeluarga,
+          cek_komunikasi_keluarga: formData.checklistTindakan.includes('Berkomunikasi dengan korban atau keluarga'),
+          cek_edukasi_santunan: formData.checklistTindakan.includes('Memberikan Edukasi kepada pihak keluarga korban'),
+          cek_arahan_lp: formData.checklistTindakan.includes('Mengarahkan keluarga untuk mengurus Laporan Polisi (LP), jika diperlukan'),
+          checklistTindakan: formData.checklistTindakan,
+          catatan_kondisi: formData.hasilKunjunganAwal.trim() || 'Kunjungan awal telah dilaksanakan.',
+          hasilPemantauan: formData.hasilKunjunganAwal.trim() || 'Kunjungan awal telah dilaksanakan.',
+          hasilKunjungan: formData.hasilKunjunganAwal.trim() || 'Kunjungan awal telah dilaksanakan.',
+          namaKeluarga: formData.namaKeluarga || '',
+          hubunganKeluarga: formData.hubunganKeluarga || 'Istri / Suami',
+          kontakKeluarga: formData.kontakKeluarga || '',
+          komunikasiKeluarga:
+            formData.komunikasiKeluarga ||
+            (formData.namaKeluarga ? `${formData.namaKeluarga} (${formData.hubunganKeluarga || 'Keluarga'})` : ''),
           penyampaianHak: formData.penyampaianHak,
           tindakLanjut: formData.tindakLanjutAwal || 'Pemantauan perkembangan korban',
           statusTindakLanjut: ['Sudah Pulang', 'Pulang', 'Selesai', 'Meninggal Dunia'].includes(formData.kondisiAwal)
@@ -603,7 +619,7 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       navigate(`/petugas/korban/${createdVictim.id}`);
     } catch (err) {
       console.error(err);
-      setValidationError('Terjadi kesalahan saat menyimpan data korban.');
+      setValidationError(err?.message || 'Terjadi kesalahan saat menyimpan data korban.');
       setIsSubmitting(false);
     }
   };
@@ -962,13 +978,13 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
 
               {formData.catatKunjunganSekaligus ? (
                 <>
-                  {/* Kondisi Korban (Card Radio Buttons seperti FormPemantauanModal) */}
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+                  {/* BAGIAN A: KONDISI KORBAN SAAT INI (Sama dengan FormPemantauanModal) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                     <div>
-                      <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
-                        Kondisi Korban Saat Ini <span className="text-red-500">*</span>
-                      </h4>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider mb-0.5">
+                        A. Kondisi Korban Saat Ini <span className="text-red-500">*</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500">
                         Pilih kondisi terbaru korban berdasarkan pengecekan faktual petugas di faskes.
                       </p>
                     </div>
@@ -977,106 +993,207 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
                       {KONDISI_OPTIONS.map((opt) => {
                         const selected = formData.kondisiAwal === opt.value;
                         return (
-                          <button
+                          <label
                             key={opt.value}
-                            type="button"
-                            onClick={() => {
-                              setFormData((prev) => ({ ...prev, kondisiAwal: opt.value }));
-                              setValidationError('');
-                            }}
-                            className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-2.5 ${
+                            className={`p-3 rounded-xl border cursor-pointer select-none transition-all flex items-start gap-2.5 ${
                               selected
-                                ? 'bg-blue-50/70 border-[#145DA0] ring-1 ring-[#145DA0]'
-                                : 'bg-white border-slate-200 hover:border-slate-300'
+                                ? 'border-[#145DA0] bg-blue-50/70 shadow-xs ring-1 ring-[#145DA0]'
+                                : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
                             }`}
                           >
-                            <span
-                              className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
-                                selected ? 'border-[#145DA0] bg-[#145DA0]' : 'border-slate-300 bg-white'
-                              }`}
-                            >
-                              {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                            </span>
+                            <input
+                              type="radio"
+                              name="kondisiAwalKorban"
+                              value={opt.value}
+                              checked={selected}
+                              onChange={() => {
+                                setFormData((prev) => ({ ...prev, kondisiAwal: opt.value }));
+                                setValidationError('');
+                              }}
+                              className="mt-0.5 text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer shrink-0"
+                            />
                             <div>
-                              <span className="font-bold text-slate-900 block text-xs">{opt.label}</span>
-                              <span className="text-[10px] text-slate-500 leading-snug block mt-0.5">{opt.desc}</span>
+                              <span className="font-bold text-slate-900 block leading-tight text-xs">{opt.label}</span>
+                              <span className="text-[10px] text-slate-500 block mt-0.5 leading-snug">{opt.desc}</span>
                             </div>
-                          </button>
+                          </label>
                         );
                       })}
                     </div>
                   </div>
 
-                  {/* Keluarga / Pendamping (Opsional) */}
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800 text-xs uppercase tracking-wider">
-                        Keluarga / Pendamping yang Ditemui <span className="text-slate-400 font-normal">(Opsional)</span>
+                  {/* BAGIAN KELUARGA / PENDAMPING YANG DITEMUI (Sama dengan FormPemantauanModal) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2 flex-wrap">
+                      <div className="flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#145DA0] border border-blue-100 flex items-center justify-center shrink-0">
+                          <Users className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <span className="block font-bold text-slate-900 text-xs uppercase tracking-wider">
+                            Keluarga / Pendamping yang Ditemui <span className="text-slate-400 font-normal normal-case">(Opsional)</span>
+                          </span>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Isi jika Anda bertemu atau berkomunikasi langsung dengan pihak keluarga atau pendamping korban di faskes.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                        Opsional
                       </span>
-                      <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">Opsional</span>
                     </div>
-                    <input
-                      type="text"
-                      name="komunikasiKeluarga"
-                      value={formData.komunikasiKeluarga}
-                      onChange={handleChange}
-                      placeholder="Contoh: Ibu Siti (Istri korban) / Perawat IGD"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-800 bg-white"
-                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1 text-xs">
+                          Nama Keluarga / Pendamping
+                        </label>
+                        <input
+                          type="text"
+                          name="namaKeluarga"
+                          value={formData.namaKeluarga}
+                          onChange={handleChange}
+                          placeholder="Contoh: Ibu Siti Rahmah"
+                          className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1 text-xs">
+                          Hubungan dengan Korban
+                        </label>
+                        <select
+                          name="hubunganKeluarga"
+                          value={formData.hubunganKeluarga}
+                          onChange={handleChange}
+                          className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 font-medium focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                        >
+                          {['Istri / Suami', 'Orang Tua', 'Anak', 'Saudara Kandung', 'Keluarga Lainnya', 'Rekan / Pendamping'].map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1 text-xs">
+                          No. HP / WhatsApp
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="tel"
+                            name="kontakKeluarga"
+                            value={formData.kontakKeluarga}
+                            onChange={handleChange}
+                            placeholder="0812xxxxxxx"
+                            className="w-full text-xs rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                          />
+                          <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Checklist SOP & Catatan Hasil Kunjungan */}
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-                    <span className="font-bold text-slate-800 block text-xs uppercase tracking-wider">
-                      Checklist Tindakan &amp; Catatan Kunjungan
-                    </span>
+                  {/* BAGIAN B: CHECKLIST TINDAKAN (7 Item Identik dengan FormPemantauanModal) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+                    {(() => {
+                      const selectedList = formData.checklistTindakan || [];
+                      const selectedCount = selectedList.length;
+                      const isAllSelected = selectedCount === OPSI_CHECKLIST_TINDAKAN.length;
+                      const isSomeSelected = selectedCount > 0 && !isAllSelected;
+                      const toggleItem = (item) => {
+                        setFormData((prev) => {
+                          const curr = prev.checklistTindakan || [];
+                          const exists = curr.includes(item);
+                          return {
+                            ...prev,
+                            checklistTindakan: exists
+                              ? curr.filter((x) => x !== item)
+                              : [...curr, item]
+                          };
+                        });
+                      };
+                      const toggleAll = () => {
+                        setFormData((prev) => ({
+                          ...prev,
+                          checklistTindakan: isAllSelected ? [] : [...OPSI_CHECKLIST_TINDAKAN]
+                        }));
+                      };
 
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          name="cekKomunikasiKeluarga"
-                          checked={formData.cekKomunikasiKeluarga}
-                          onChange={handleChange}
-                          className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
-                        />
-                        <span className="text-slate-800 font-medium">Komunikasi langsung dengan korban / keluarga</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          name="cekEdukasiSantunan"
-                          checked={formData.cekEdukasiSantunan}
-                          onChange={handleChange}
-                          className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
-                        />
-                        <span className="text-slate-800 font-medium">Edukasi hak dan kepastian santunan Jasa Raharja</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          name="cekArahanLp"
-                          checked={formData.cekArahanLp}
-                          onChange={handleChange}
-                          className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
-                        />
-                        <span className="text-slate-800 font-medium">Arahan pengurusan Laporan Polisi (LP) Laka Lantas</span>
-                      </label>
-                    </div>
+                      return (
+                        <>
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <div>
+                              <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider">
+                                B. Tindakan yang Telah Dilakukan (Checklist)
+                              </label>
+                              <p className="text-[11px] text-slate-500">
+                                Centang tindakan yang benar-benar Anda laksanakan pada kunjungan pertama.
+                              </p>
+                            </div>
+                            <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
+                              {selectedCount} dari {OPSI_CHECKLIST_TINDAKAN.length} dipilih
+                            </span>
+                          </div>
 
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Catatan Hasil Kunjungan / Komunikasi <span className="text-red-500">*</span>
+                          <div className="space-y-2 pt-1">
+                            {OPSI_CHECKLIST_TINDAKAN.map((item, idx) => {
+                              const isChecked = selectedList.includes(item);
+                              return (
+                                <label
+                                  key={idx}
+                                  className={`flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                                    isChecked
+                                      ? 'border-[#145DA0] bg-blue-50/60 text-slate-900 font-semibold'
+                                      : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleItem(item)}
+                                    className="mt-0.5 rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer shrink-0"
+                                  />
+                                  <span className="text-xs leading-relaxed select-none">{item}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+
+                          <label className="flex items-center gap-2.5 p-2.5 bg-slate-50 hover:bg-slate-100/70 rounded-xl border border-slate-200 transition-colors mt-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={isAllSelected}
+                              ref={(el) => {
+                                if (el) el.indeterminate = isSomeSelected;
+                              }}
+                              onChange={toggleAll}
+                              className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
+                            />
+                            <span className="text-xs font-bold text-slate-800">
+                              {isAllSelected ? 'Batalkan Semua' : 'Pilih Semua'}
+                            </span>
+                          </label>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {/* BAGIAN C: CATATAN HASIL KUNJUNGAN (Opsional) */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider">
+                        C. Catatan Hasil Kunjungan / Komunikasi (Opsional)
                       </label>
-                      <textarea
-                        name="hasilKunjunganAwal"
-                        rows={3}
-                        value={formData.hasilKunjunganAwal}
-                        onChange={handleChange}
-                        placeholder="Catatan kondisi luka fisik korban, tindakan medis, atau konfirmasi penjaminan Jasa Raharja..."
-                        className="w-full rounded-xl border border-slate-200 p-3 text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0]"
-                      />
+                      <span className="text-[10px] text-slate-400 italic">Boleh dikosongkan</span>
                     </div>
+                    <textarea
+                      name="hasilKunjunganAwal"
+                      rows={3}
+                      value={formData.hasilKunjunganAwal}
+                      onChange={handleChange}
+                      placeholder="Catatan kondisi luka fisik korban, tindakan medis, atau konfirmasi penjaminan Jasa Raharja..."
+                      className="w-full text-xs rounded-lg border border-slate-300 p-3 text-slate-800 bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                    />
                   </div>
                 </>
               ) : (
@@ -1094,33 +1211,62 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
           )}
 
           {/* ══════════════════════════════════════════════════════
-              TAHAP 3: DOKUMENTASI & GPS
+              TAHAP 3: DOKUMENTASI FOTO & VALIDASI GPS
           ══════════════════════════════════════════════════════ */}
           {currentStep === 3 && (
             <div className="space-y-4 animate-fadeIn">
               {formData.catatKunjunganSekaligus ? (
-                <div className="space-y-4">
-                  <GpsCapture
-                    onLocationCaptured={setGpsData}
-                    initialLocation={gpsData}
-                    hospitalName={formData.rumahSakit}
-                  />
+                <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider mb-0.5">
+                        Validasi Lokasi GPS Lapangan &amp; Foto Bukti <span className="text-red-500">*</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Pastikan titik koordinat GPS terkunci dan ambil foto kunjungan terstempel resmi.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className={`px-2.5 py-1 rounded-lg font-bold transition-all ${(gpsData?.latitude !== undefined && gpsData?.latitude !== null) || (gpsData?.lat_petugas !== undefined && gpsData?.lat_petugas !== null) ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200 animate-pulse'}`}>
+                        {(gpsData?.latitude !== undefined && gpsData?.latitude !== null) || (gpsData?.lat_petugas !== undefined && gpsData?.lat_petugas !== null) ? (
+                          <span className="inline-flex items-center gap-1"><Check className="w-3 h-3" /> GPS Terkunci</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1"><AlertCircle className="w-3 h-3" /> GPS Wajib Terkunci</span>
+                        )}
+                      </span>
+                      <span className={`px-2.5 py-1 rounded-lg font-bold transition-all ${photoData ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200 animate-pulse'}`}>
+                        {photoData ? (
+                          <span className="inline-flex items-center gap-1"><Check className="w-3 h-3" /> 1 Foto Terlampir</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1"><AlertCircle className="w-3 h-3" /> Foto Bukti Wajib Ada</span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
 
-                  <CameraCapture
-                    onPhotoCaptured={setPhotoData}
-                    initialPhoto={photoData}
-                    metadata={{
-                      petugasNama: currentUser?.profile?.nama || 'Petugas Jasa Raharja',
-                      rumahSakit: formData.rumahSakit,
-                      korbanNama: formData.nama,
-                      latitude: gpsData?.latitude ?? gpsData?.lat_petugas,
-                      longitude: gpsData?.longitude ?? gpsData?.lng_petugas,
-                      akurasiLokasi: gpsData?.akurasiLokasi ?? gpsData?.akurasi_lokasi_meter,
-                      sumberKoordinat: gpsData?.sumberKoordinat ?? gpsData?.sumber_koordinat,
-                      isSimulated: gpsData?.isSimulated,
-                      waktu: formData.tanggalMasukRs || new Date().toISOString()
-                    }}
-                  />
+                  <div className="space-y-4">
+                    <GpsCapture
+                      onLocationCaptured={setGpsData}
+                      initialLocation={gpsData}
+                      hospitalName={formData.rumahSakit}
+                    />
+
+                    <CameraCapture
+                      onPhotoCaptured={setPhotoData}
+                      initialPhoto={photoData}
+                      metadata={{
+                        petugasNama: currentUser?.profile?.nama || 'Petugas Jasa Raharja',
+                        rumahSakit: formData.rumahSakit,
+                        korbanNama: formData.nama,
+                        latitude: gpsData?.latitude ?? gpsData?.lat_petugas,
+                        longitude: gpsData?.longitude ?? gpsData?.lng_petugas,
+                        akurasiLokasi: gpsData?.akurasiLokasi ?? gpsData?.akurasi_lokasi_meter,
+                        sumberKoordinat: gpsData?.sumberKoordinat ?? gpsData?.sumber_koordinat,
+                        isSimulated: gpsData?.isSimulated,
+                        waktu: formData.tanggalMasukRs || new Date().toISOString()
+                      }}
+                    />
+                  </div>
                 </div>
               ) : (
                 <div className="p-6 bg-slate-50 border border-slate-200 rounded-xl text-center space-y-2">
@@ -1140,63 +1286,165 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
               TAHAP 4: REVIEW & SIMPAN
           ══════════════════════════════════════════════════════ */}
           {currentStep === 4 && (
-            <div className="space-y-4 animate-fadeIn">
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider border-b border-slate-200 pb-2">
-                  Ringkasan Data Korban Baru
-                </h4>
+            <div className="space-y-3.5 animate-fadeIn">
+              <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-950 flex items-start gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-[#145DA0] shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <span className="font-bold block">Pemeriksaan Akhir Sebelum Simpan</span>
+                  <p className="text-[11px] text-blue-900 mt-0.5">
+                    Periksa kembali seluruh data korban dan kunjungan awal di bawah ini. Anda dapat menekan tombol <strong>Ubah</strong> pada setiap bagian jika terdapat rincian yang perlu diperbaiki.
+                  </p>
+                </div>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Nama Korban</span>
-                    <strong className="text-slate-900">{formData.nama}</strong>
+              {/* Kartu Ringkasan 1: Identitas Korban & RS */}
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5 text-[#145DA0]" />
+                    <span>1. Identitas Korban &amp; RS Penanganan</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep(1)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#145DA0] hover:underline cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Ubah</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">NAMA KORBAN</span>
+                    <strong className="text-slate-900">{formData.nama || '—'}</strong>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">NIK / Identitas</span>
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">NIK / IDENTITAS</span>
                     <strong className="text-slate-800 font-mono">{formData.nik || '—'}</strong>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Rumah Sakit</span>
-                    <strong className="text-[#145DA0]">{formData.rumahSakit}</strong>
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">RUMAH SAKIT</span>
+                    <strong className="text-[#145DA0]">{formData.rumahSakit || '—'}</strong>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Petugas Penanggung Jawab</span>
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">PETUGAS PENANGGUNG JAWAB</span>
                     <strong className="text-slate-800">{currentAssignedOfficer?.nama || 'Belum Ditentukan'}</strong>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Lokasi Kecelakaan (TKP)</span>
-                    <strong className="text-slate-800">{formData.lokasiKejadian}</strong>
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">LOKASI KECELAKAAN (TKP)</span>
+                    <strong className="text-slate-800">{formData.lokasiKejadian || '—'}</strong>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">No. Telepon</span>
+                  <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <span className="text-[10px] text-slate-400 uppercase font-semibold block">NO. TELEPON</span>
                     <strong className="text-slate-800">{formData.telepon || '—'}</strong>
                   </div>
                 </div>
+              </div>
 
-                {formData.catatKunjunganSekaligus && (
-                  <div className="pt-3 border-t border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] text-slate-400 uppercase font-bold">Kunjungan Pertama</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-[#145DA0]">
+              {/* Kartu Ringkasan 2: Kunjungan Pertama */}
+              <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-[#145DA0]" />
+                    <span>2. Kunjungan Awal &amp; Kondisi Korban</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep(2)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#145DA0] hover:underline cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Ubah</span>
+                  </button>
+                </div>
+
+                {formData.catatKunjunganSekaligus ? (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="text-[10px] text-slate-500 uppercase font-semibold">KONDISI AWAL KORBAN</span>
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-[#145DA0]">
                         {formData.kondisiAwal}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
-                      {formData.hasilKunjunganAwal}
-                    </p>
-                    <div className="flex items-center gap-4 text-[11px] text-slate-600">
-                      <span className="flex items-center gap-1 text-emerald-700 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        GPS Terkunci ({Number(gpsData?.latitude ?? gpsData?.lat_petugas).toFixed(4)}, {Number(gpsData?.longitude ?? gpsData?.lng_petugas).toFixed(4)})
-                      </span>
-                      <span className="flex items-center gap-1 text-emerald-700 font-semibold">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Foto Dokumentasi Siap
-                      </span>
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block mb-1">HASIL KUNJUNGAN PERTAMA</span>
+                      <p className="text-xs text-slate-800 leading-relaxed">
+                        {formData.hasilKunjunganAwal || '—'}
+                      </p>
                     </div>
                   </div>
+                ) : (
+                  <p className="text-xs text-slate-500 italic">
+                    Pencatatan kunjungan pertama dilewati — akan dilengkapi setelah petugas mengunjungi rumah sakit.
+                  </p>
                 )}
               </div>
+
+              {/* Kartu Ringkasan 3: Dokumentasi & Lokasi GPS */}
+              {formData.catatKunjunganSekaligus && (
+                <div className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#145DA0]" />
+                      <span>3. Dokumentasi &amp; Validasi GPS</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(3)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#145DA0] hover:underline cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>Ubah</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">KOORDINAT GPS</span>
+                        <span className="font-mono font-bold text-slate-900 text-xs">
+                          {gpsData ? `${gpsData.latitude ?? gpsData.lat_petugas}, ${gpsData.longitude ?? gpsData.lng_petugas}` : 'Belum Ada'}
+                        </span>
+                      </div>
+
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">SUMBER KOORDINAT</span>
+                        <span className="font-bold text-xs text-slate-900">
+                          {gpsData?.sumberKoordinat || (gpsData?.isSimulated ? 'Titik Acuan RS' : (gpsData ? 'GPS Perangkat' : '—'))}
+                        </span>
+                      </div>
+
+                      <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">AKURASI LOKASI</span>
+                        <span className="font-bold text-xs text-slate-900">
+                          {gpsData?.akurasiLokasi ? `±${gpsData.akurasiLokasi} m` : (gpsData?.isSimulated ? 'N/A (Titik Acuan)' : '—')}
+                        </span>
+                      </div>
+                    </div>
+
+                    {photoData && (
+                      <div className="pt-2">
+                        <span className="text-[10px] text-slate-400 block font-semibold mb-1.5 uppercase">
+                          FOTO DOKUMENTASI TERKUNCI WATERMARK:
+                        </span>
+                        <div
+                          onClick={() => setSelectedPreviewPhoto(photoData)}
+                          className="relative w-28 h-20 rounded-lg overflow-hidden border border-slate-300 shadow-2xs cursor-pointer group"
+                          title="Klik untuk zoom foto watermark"
+                        >
+                          <img src={photoData} alt="Bukti Kunjungan" className="w-full h-full object-cover" />
+                          <div className="absolute inset-0 bg-black/30 group-hover:bg-transparent transition-colors flex items-center justify-center">
+                            <span className="text-[9px] font-bold text-white bg-black/60 px-1.5 py-0.5 rounded">
+                              Lihat Foto
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1263,6 +1511,34 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
             navigate(`/petugas/korban/${updated.id}`);
           }}
         />
+      )}
+
+      {/* Lightbox Zoom Foto Watermark */}
+      {selectedPreviewPhoto && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setSelectedPreviewPhoto(null)}
+        >
+          <div className="relative max-w-2xl w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-700">
+            <img
+              src={selectedPreviewPhoto}
+              alt="Foto Watermark Dokumentasi"
+              className="w-full h-auto max-h-[85vh] object-contain"
+            />
+            <div className="p-3 bg-slate-950/90 flex items-center justify-between text-white text-xs">
+              <span className="font-semibold text-emerald-400">
+                Dokumentasi Lapangan Terstempel Watermark Resmi
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedPreviewPhoto(null)}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

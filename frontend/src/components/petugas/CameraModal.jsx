@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Modal from '../common/Modal';
 import { Camera, RefreshCw, Check, X, AlertCircle, Upload } from 'lucide-react';
-import { compressImage, fileToSafeDataUrl, stampPhotoWatermark } from '../../services/photoUtils';
+import { compressImage, fileToSafeDataUrl, stampPhotoWatermark, canvasToWebpDataUrl } from '../../services/photoUtils';
 
 export default function CameraModal({ isOpen, onClose, onPhotoConfirmed, currentPhoto = null, metadata = {} }) {
   const [photoPreview, setPhotoPreview] = useState(currentPhoto);
@@ -114,7 +114,7 @@ export default function CameraModal({ isOpen, onClose, onPhotoConfirmed, current
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      const rawUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const rawUrl = canvasToWebpDataUrl(canvas, 0.85);
       const processed = await applyWatermarkOrCompress(rawUrl);
 
       setPhotoPreview(processed);

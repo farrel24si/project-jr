@@ -170,7 +170,10 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     tanggalPenolakan: '',
     keteranganPenolakan: '',
     // E. Catatan Tambahan
-    catatanTambahan: ''
+    catatanTambahan: '',
+    // Metode Pemantauan (Kunjungan Langsung vs Konfirmasi Telepon) & Alasan Belum Dikonfirmasi
+    metodePemantauan: 'Kunjungan Langsung',
+    alasanBelumKonfirmasi: ''
   });
 
   const previousDefaults = useMemo(() => {
@@ -500,6 +503,10 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
       // CATATAN: Informasi keluarga/pendamping, perkembangan luka, dan biaya perawatan adalah OPSIONAL.
       // Petugas dapat melanjutkan pengisian tanpa mengisinya.
 
+      if (formData.kondisi === 'Belum Dapat Dikonfirmasi' && !formData.alasanBelumKonfirmasi?.trim()) {
+        return { isValid: false, field: 'alasanBelumKonfirmasi', error: 'Alasan belum adanya konfirmasi wajib diisi (*).' };
+      }
+
       if (!Array.isArray(formData.checklistTindakan) || formData.checklistTindakan.length === 0) {
         return { isValid: false, field: 'checklistTindakan', error: 'Pilih minimal satu tindakan yang telah dilaksanakan pada pemantauan ini (*).' };
       }
@@ -663,12 +670,14 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         petugasNama: currentUser?.profile?.nama || victim.namaPetugas,
         nomorKunjungan: visitNumber,
         kunjunganKe: visitNumber,
-        jenisAktivitas: 'Kunjungan Selanjutnya',
+        jenisAktivitas: formData.metodePemantauan === 'Konfirmasi Telepon' ? 'Konfirmasi Kondisi via Telepon' : 'Kunjungan Selanjutnya',
+        metodePemantauan: formData.metodePemantauan || 'Kunjungan Langsung',
+        isNonVisitConfirmation: formData.metodePemantauan === 'Konfirmasi Telepon',
         rumahSakit: (victim.isRujukanMasuk && victim.rumahSakitTujuan) ? victim.rumahSakitTujuan : victim.rumahSakit,
         kondisi: formData.kondisi,
         kondisiKorban: formData.kondisi,
-        statusKonfirmasi: formData.kondisi === 'Meninggal Dunia' ? formData.statusKonfirmasi : 'Terkonfirmasi',
-        keteranganKonfirmasi: formData.keteranganKonfirmasi.trim() || null,
+        statusKonfirmasi: formData.kondisi === 'Meninggal Dunia' ? formData.statusKonfirmasi : (formData.kondisi === 'Belum Dapat Dikonfirmasi' ? 'Belum Dikonfirmasi' : 'Terkonfirmasi'),
+        keteranganKonfirmasi: formData.kondisi === 'Belum Dapat Dikonfirmasi' ? (formData.alasanBelumKonfirmasi?.trim() || formData.keteranganKonfirmasi.trim() || null) : (formData.keteranganKonfirmasi.trim() || null),
         tanggalMeninggal: formData.kondisi === 'Meninggal Dunia' ? formData.tanggalMeninggal : null,
         jamMeninggal: formData.kondisi === 'Meninggal Dunia' ? formData.jamMeninggal : null,
         waktuMeninggal: formData.kondisi === 'Meninggal Dunia' ? new Date(`${formData.tanggalMeninggal}T${formData.jamMeninggal}`).toISOString() : null,
@@ -958,6 +967,44 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   </p>
                 </div>
 
+                {/* Pilihan Metode Pemantauan: Kunjungan Langsung vs Konfirmasi Telepon */}
+                <div className="pt-2 border-t border-slate-200/80">
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    Metode Pemantauan <span className="text-red-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${formData.metodePemantauan === 'Kunjungan Langsung' ? 'border-[#145DA0] bg-blue-50/70 ring-1 ring-[#145DA0]' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                      <input
+                        type="radio"
+                        name="metodePemantauan"
+                        value="Kunjungan Langsung"
+                        checked={formData.metodePemantauan === 'Kunjungan Langsung'}
+                        onChange={() => updateFormField('metodePemantauan', 'Kunjungan Langsung')}
+                        className="mt-0.5 text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-900 block text-xs">Kunjungan Langsung ke RS</span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">Petugas datang langsung ke rumah sakit &amp; menemui korban/keluarga.</span>
+                      </div>
+                    </label>
+
+                    <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${formData.metodePemantauan === 'Konfirmasi Telepon' ? 'border-[#145DA0] bg-blue-50/70 ring-1 ring-[#145DA0]' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                      <input
+                        type="radio"
+                        name="metodePemantauan"
+                        value="Konfirmasi Telepon"
+                        checked={formData.metodePemantauan === 'Konfirmasi Telepon'}
+                        onChange={() => updateFormField('metodePemantauan', 'Konfirmasi Telepon')}
+                        className="mt-0.5 text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
+                      />
+                      <div>
+                        <span className="font-bold text-slate-900 block text-xs">Konfirmasi Melalui Telepon</span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">Misal korban pulang di hari yang sama sebelum sempat dikunjungi; tidak tercatat sebagai kunjungan langsung.</span>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
                 {/* Banner Peringatan Interval SLA 3 Hari */}
                 {previousVisitDate && (
                   <div>
@@ -1047,7 +1094,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     ] : []),
                     { val: 'Meninggal Dunia', label: 'Meninggal Dunia', desc: 'Dinyatakan meninggal dunia oleh medis' },
                     { val: 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja', label: 'Tidak Bersedia Jaminan JR', desc: 'Korban / keluarga menolak jaminan Jasa Raharja' },
-                    { val: 'Belum Dapat Dikonfirmasi', label: 'Belum Dapat Dikonfirmasi', desc: 'Kondisi belum dapat dipastikan' }
+                    { val: 'Belum Dapat Dikonfirmasi', label: 'Belum Dikonfirmasi', desc: 'Kondisi belum dapat dipastikan saat ini (wajib isi keterangan alasan)' }
                   ].map((opt) => {
                     const isSelected = formData.kondisi === opt.val;
                     return (
@@ -1078,6 +1125,21 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                 </div>
 
                 {/* Kolom Khusus: Jika Dirujuk */}
+                {formData.kondisi === 'Belum Dapat Dikonfirmasi' && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2 mt-2">
+                    <label className="block font-bold text-amber-950 text-xs">
+                      Alasan Belum Adanya Konfirmasi <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={formData.alasanBelumKonfirmasi}
+                      onChange={(e) => updateFormField('alasanBelumKonfirmasi', e.target.value)}
+                      placeholder="Contoh: Korban masih di ruang IGD/operasi atau keluarga belum dapat dihubungi..."
+                      className="w-full text-xs rounded-lg border border-amber-300 bg-white px-3 py-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+
                 {formData.kondisi === 'Dirujuk' && (
                   <div className="p-3.5 rounded-xl bg-violet-50 border border-violet-200 space-y-2.5 mt-2">
                     <div className="flex items-center gap-1.5 font-bold text-violet-900">
@@ -1374,30 +1436,20 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   })}
                 </div>
 
-                <div className="flex items-center justify-between p-2.5 bg-slate-50 hover:bg-slate-100/70 rounded-xl border border-slate-200 transition-colors mt-2">
-                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={isAllTindakanSelected}
-                      ref={(el) => {
-                        if (el) el.indeterminate = isSomeTindakanSelected;
-                      }}
-                      onChange={handleToggleAllTindakan}
-                      className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
-                    />
-                    <span className="text-xs font-bold text-slate-800">
-                      {isAllTindakanSelected ? 'Batalkan Centang Semua' : 'Centang Semua'}
-                    </span>
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleAllTindakan}
-                    className="text-xs font-semibold text-[#145DA0] hover:text-[#0b3c68] hover:underline cursor-pointer"
-                  >
+                <label className="flex items-center gap-2.5 p-2.5 bg-slate-50 hover:bg-slate-100/70 rounded-xl border border-slate-200 transition-colors mt-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={isAllTindakanSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = isSomeTindakanSelected;
+                    }}
+                    onChange={handleToggleAllTindakan}
+                    className="rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-slate-800">
                     {isAllTindakanSelected ? 'Batalkan Semua' : 'Pilih Semua'}
-                  </button>
-                </div>
+                  </span>
+                </label>
               </div>
 
               {/* BAGIAN D: STATUS TINDAK LANJUT */}

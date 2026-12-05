@@ -3,7 +3,7 @@ import Modal from '../common/Modal';
 import AuthenticatedImage from '../common/AuthenticatedImage';
 import { parseCatatanKondisi } from '../../services/backendMapper';
 import { getCachedPhoto } from '../../services/photoService';
-import { formatDateTimeIndo } from '../../utils/dateUtils';
+import { formatDateIndo, formatDateTimeIndo } from '../../utils/dateUtils';
 import {
   Calendar,
   Clock,
@@ -15,7 +15,8 @@ import {
   ExternalLink,
   Lock,
   X,
-  AlertTriangle
+  AlertTriangle,
+  Phone
 } from 'lucide-react';
 
 function formatDateTime(dateStr) {
@@ -60,6 +61,31 @@ export default function ModalDetailKunjunganReadOnly({
     activity.hasilKunjungan ||
     activity.hasilPemantauan;
 
+  const victimName =
+    victim?.namaKorban ||
+    victim?.nama ||
+    activity.victimName ||
+    activity.namaKorban ||
+    '—';
+
+  const accidentDate = formatDateIndo(
+    victim?.tanggalKecelakaan || activity.tanggalKecelakaan
+  );
+
+  const admissionDate = formatDateIndo(
+    victim?.tanggalMasukRs ||
+    victim?.tanggalInformasiDiterima ||
+    activity.tanggalMasukRs
+  );
+
+  const extraNote = (() => {
+    if (customNote && String(customNote).trim()) return String(customNote).trim();
+    const tindakanJoined = (tindakanList || []).join(', ').trim();
+    const ringkasan = ringkasanTeks ? String(ringkasanTeks).trim() : '';
+    if (ringkasan && ringkasan !== tindakanJoined) return ringkasan;
+    return '';
+  })();
+
   const hospitalName =
     activity.rumahSakit ||
     activity.rumahSakitRujukan ||
@@ -68,13 +94,113 @@ export default function ModalDetailKunjunganReadOnly({
 
   const officerName = activity.petugasNama || victim?.namaPetugas || 'Petugas Jasa Raharja';
 
-  const photoToDisplay =
-    activity.foto_bukti_url ||
-    (activity.fotoUrl && !activity.fotoUrl.startsWith('data:') ? activity.fotoUrl : null) ||
+  const monitoringMethod = (() => {
+    const raw = String(
+      activity.metodePemantauan ||
+      activity.metode ||
+      parsed.metodePemantauan ||
+      ''
+    ).trim();
+    if (raw) {
+      return raw.toLowerCase().includes('telepon') ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
+    }
+    const textHint = String(
+      activity.catatan_kondisi ||
+      activity.hasilKomunikasi ||
+      activity.hasilKunjungan ||
+      activity.jenisAktivitas ||
+      ''
+    ).toLowerCase();
+    return textHint.includes('telepon') ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
+  })();
+
+  const slaTimingInfo = (() => {
+    const actualMs = new Date(activity.waktuAktualKunjungan || actDate || 0).getTime();
+    const isMarkedLate =
+      Boolean(activity.terlambat || activity.wasLate) ||
+      String(activity.statusKunjungan || '').toLowerCase().includes('terlambat');
+
+    let deadlineMs = 0;
+    const rawDeadline = activity.scheduledDeadline || activity.deadline || activity.batasWaktu;
+    if (rawDeadline) {
+      deadlineMs = new Date(rawDeadline).getTime();
+    } else if (actualMs > 0) {
+      // Cari kunjungan sebelumnya atau tanggal informasi diterima untuk menghitung batas 3 hari (72 jam)
+      const allVisits = [];
+      if (victim?.kunjunganPertama) {
+        const kpDate = victim.kunjunganPertama.waktuAktualKunjungan || victim.kunjunganPertama.tanggalKunjungan || victim.kunjunganPertama.tanggal;
+        if (kpDate) allVisits.push(new Date(kpDate).getTime());
+      }
+      const list = Array.isArray(victim?.riwayatAktivitas) ? victim.riwayatAktivitas : (victim?.riwayatKunjungan || []);
+      list.forEach((item) => {
+        const d = item?.waktuAktualKunjungan || item?.tanggalKunjungan || item?.tanggal;
+        if (d) {
+          const t = new Date(d).getTime();
+          if (Number.isFinite(t) && t > 0) allVisits.push(t);
+        }
+      });
+      const prevTimes = allVisits.filter((t) => t > 0 && t < actualMs).sort((a, b) => b - a);
+      if (prevTimes.length > 0) {
+        deadlineMs = prevTimes[0] + 72 * 60 * 60 * 1000;
+      } else if (victim?.tanggalInformasiDiterima || victim?.tanggalMasukRs) {
+        const baseMs = new Date(victim.tanggalInformasiDiterima || victim.tanggalMasukRs).getTime();
+        if (Number.isFinite(baseMs) && baseMs > 0) {
+          deadlineMs = baseMs + 72 * 60 * 60 * 1000;
+        }
+      }
+    }
+
+    if (actualMs > 0 && deadlineMs > 0 && actualMs > deadlineMs) {
+      const diffHours = Math.max(1, Math.round((actualMs - deadlineMs) / (1000 * 60 * 60)));
+      if (diffHours >= 24) {
+        const days = Math.floor(diffHours / 24);
+        const remHours = diffHours % 24;
+        return {
+          isLate: true,
+          label: remHours > 0 ? `Terlambat ${days} hari ${remHours} jam` : `Terlambat ${days} hari`
+        };
+      }
+      return { isLate: true, label: `Terlambat ${diffHours} jam` };
+    }
+
+    if (isMarkedLate) {
+      const rawHours = Number(activity.selisihJam || activity.overdueHours || activity.keterlambatanJam);
+      if (Number.isFinite(rawHours) && rawHours > 0) {
+        if (rawHours >= 24) {
+          const days = Math.floor(rawHours / 24);
+          const remHours = Math.round(rawHours % 24);
+          return {
+            isLate: true,
+            label: remHours > 0 ? `Terlambat ${days} hari ${remHours} jam` : `Terlambat ${days} hari`
+          };
+        }
+        return { isLate: true, label: `Terlambat ${Math.round(rawHours)} jam` };
+      }
+      return { isLate: true, label: 'Terlambat (Lewat 72 Jam)' };
+    }
+
+    return { isLate: false, label: 'Tepat Waktu' };
+  })();
+
+  const directDataPhoto =
+    [activity.fotoUrl, activity.foto, activity.fotoKunjungan, activity.fotoDokumentasi].find(
+      (u) => typeof u === 'string' && u.startsWith('data:')
+    ) || null;
+
+  const fallbackPhoto =
+    directDataPhoto ||
     (activity.visitId ? getCachedPhoto(`VISIT-${activity.visitId}`) : null) ||
     (activity.id && !/^\d+$/.test(String(activity.id)) ? getCachedPhoto(activity.id) : null) ||
-    activity.fotoUrl ||
     null;
+
+  const nonDataPhoto =
+    activity.foto_bukti_url ||
+    [activity.fotoUrl, activity.foto, activity.fotoKunjungan, activity.fotoDokumentasi].find(
+      (u) => typeof u === 'string' && u.trim() && !u.startsWith('data:')
+    ) ||
+    null;
+
+  const photoToDisplay = nonDataPhoto || fallbackPhoto;
 
   return (
     <Modal
@@ -93,203 +219,147 @@ export default function ModalDetailKunjunganReadOnly({
           </span>
         </div>
 
-        {/* Ringkasan Header Kunjungan (Gaya Bersih, Selaras dengan Detail Pasien) */}
-        <div className="bg-slate-50/80 border border-slate-200/90 rounded-2xl p-4.5 space-y-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/70 pb-3">
+        {/* Ringkasan Header + Layout 2 Kolom: Kiri (Data Vertikal) | Kanan (Foto Dokumentasi & GPS) */}
+        <div className="bg-gradient-to-br from-blue-50/60 via-white to-slate-50/70 border border-blue-100/90 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2.5 flex-wrap pb-3 border-b border-blue-100/80">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="font-extrabold text-sm text-slate-900">
+              <span className="font-black text-base text-slate-900 tracking-tight">
                 {activity.jenisAktivitas || (activity.kunjunganKe === 1 ? 'Kunjungan Awal' : 'Kunjungan Pemantauan')}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 px-2.5 py-1 rounded-full shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-[#145DA0]"></span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#145DA0] bg-white border border-blue-200 px-2.5 py-1 rounded-full shadow-2xs">
+                <span className="w-2 h-2 rounded-full bg-[#145DA0]" />
                 <span>{activity.kondisiKorban || activity.kondisi || 'Masih Dirawat'}</span>
               </span>
-              {activity.statusKunjungan && (
-                <span className="text-[11px] font-semibold text-slate-500">
-                  • {activity.statusKunjungan}
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full border shadow-2xs ${
+                monitoringMethod === 'Konfirmasi Telepon'
+                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              }`}>
+                {monitoringMethod === 'Konfirmasi Telepon' ? (
+                  <Phone className="w-3 h-3 text-sky-600 shrink-0" />
+                ) : (
+                  <Building2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                )}
+                <span>{monitoringMethod}</span>
+              </span>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 px-2.5 py-1 rounded-full">
+              <User className="w-3 h-3 text-[#145DA0] shrink-0" />
+              <span>{officerName}</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Kolom Kiri: Data Urut Ke Bawah */}
+            <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl divide-y divide-slate-100">
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Nama Korban</span>
+                <span className="text-xs font-bold text-slate-900 sm:text-right">{victimName}</span>
+              </div>
+
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Tgl Kecelakaan</span>
+                <span className="text-xs font-semibold text-slate-800 sm:text-right">{accidentDate}</span>
+              </div>
+
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Rumah Sakit</span>
+                <span className="text-xs font-bold text-slate-800 sm:text-right">{hospitalName}</span>
+              </div>
+
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Tanggal Masuk Rumah Sakit</span>
+                <span className="text-xs font-semibold text-slate-800 sm:text-right">{admissionDate}</span>
+              </div>
+
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Waktu Kunjungan</span>
+                <span className="text-xs font-semibold text-slate-800 sm:text-right">
+                  {formatDateTime(activity.waktuAktualKunjungan || actDate)}
                 </span>
+              </div>
+
+              <div className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                <span className="text-[11px] font-semibold text-slate-500">Ketepatan SLA</span>
+                <span className={`text-xs font-bold sm:text-right ${slaTimingInfo.isLate ? 'text-orange-700' : 'text-emerald-700'}`}>
+                  {slaTimingInfo.label}
+                </span>
+              </div>
+
+              <div className="px-4 py-3 space-y-2">
+                <span className="text-[11px] font-semibold text-slate-500 block">Tindakan</span>
+                {tindakanList && tindakanList.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {tindakanList.map((item, i) => (
+                      <li
+                        key={i}
+                        className="flex items-start gap-2 text-xs text-slate-700 bg-slate-50/80 px-3 py-2 rounded-xl border border-slate-100"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span className="font-medium leading-snug">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-slate-600 italic text-xs">
+                    {ringkasanTeks || 'Pemeriksaan kondisi pasien fisik terlaksana.'}
+                  </p>
+                )}
+              </div>
+
+              {extraNote && (
+                <div className="px-4 py-3 space-y-1 bg-slate-50/50 rounded-b-2xl">
+                  <span className="text-[11px] font-semibold text-slate-500 block">Catatan</span>
+                  <p className="text-xs text-slate-700 leading-relaxed">{extraNote}</p>
+                </div>
               )}
             </div>
 
-            <span className="text-[11px] font-mono text-slate-400">
-              ID: {activity.id || `VISIT-${activity.visitId || Date.now()}`}
-            </span>
-          </div>
+            {/* Kolom Kanan: Foto Dokumentasi & GPS */}
+            <div className="lg:col-span-5 space-y-4">
+              {/* Foto Dokumentasi */}
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 space-y-2.5">
+                <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-[#145DA0]" />
+                  <span>Foto Dokumentasi Kunjungan</span>
+                </span>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Rumah Sakit Pelaksanaan
-              </span>
-              <div className="flex items-center gap-1.5 font-bold text-slate-800 mt-0.5">
-                <Building2 className="w-3.5 h-3.5 text-[#145DA0] shrink-0" />
-                <span>{hospitalName}</span>
-              </div>
-            </div>
-
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Petugas Pelaksana Kunjungan
-              </span>
-              <div className="flex items-center gap-1.5 font-bold text-slate-800 mt-0.5">
-                <User className="w-3.5 h-3.5 text-[#145DA0] shrink-0" />
-                <span>{officerName}</span>
-              </div>
-            </div>
-
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Waktu Aktual Kunjungan
-              </span>
-              <div className="flex items-center gap-1.5 text-slate-800 font-semibold mt-0.5">
-                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span>{formatDateTime(activity.waktuAktualKunjungan || actDate)}</span>
-              </div>
-            </div>
-
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200/70">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Waktu Pencatatan Sistem
-              </span>
-              <div className="flex items-center gap-1.5 text-slate-600 font-mono mt-0.5">
-                <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span>{formatDateTime(activity.waktuPencatatanSistem || actDate)}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Tindakan yang Dilaksanakan Petugas */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 space-y-2.5">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-            Tindakan Petugas yang Dilaksanakan:
-          </span>
-          {tindakanList && tindakanList.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {tindakanList.map((item, i) => (
-                <div
-                  key={i}
-                  className="inline-flex items-center gap-1.5 text-xs bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl font-medium"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>{item}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-slate-700 italic">
-              {ringkasanTeks || 'Pemeriksaan kondisi pasien fisik terlaksana.'}
-            </p>
-          )}
-        </div>
-
-        {/* Status & Kebutuhan Tindak Lanjut */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 space-y-2.5">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              Status Tindak Lanjut Pasca Kunjungan:
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full">
-              <span className={`w-2 h-2 rounded-full ${statusTL === 'Sudah Selesai' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span>{statusTL || 'Masih Perlu Ditindaklanjuti'}</span>
-            </span>
-          </div>
-
-          {kebutuhanTL && kebutuhanTL.length > 0 && (
-            <div className="space-y-1.5 pt-1">
-              <span className="text-[11px] font-semibold text-slate-600 block">Kebutuhan Lanjutan:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {kebutuhanTL.map((item, i) => (
-                  <span
-                    key={i}
-                    className="inline-flex items-center gap-1 text-[11px] bg-slate-50 text-slate-700 border border-slate-200 px-2.5 py-1 rounded-lg font-medium"
+                {photoToDisplay ? (
+                  <div
+                    onClick={() => {
+                      setZoomedPhotoUrl(photoToDisplay);
+                      setPhotoZoom(true);
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-200 overflow-hidden group relative shadow-2xs hover:shadow-md transition-shadow"
                   >
-                    <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                    <span>{item}</span>
-                  </span>
-                ))}
+                    <AuthenticatedImage
+                      src={photoToDisplay}
+                      fallbackSrc={fallbackPhoto}
+                      alt="Dokumentasi Kunjungan"
+                      className="w-full h-56 object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
+                      <span className="bg-black/75 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
+                        Klik untuk Perbesar
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 px-4 text-center text-slate-400">
+                    <Camera className="w-6 h-6 text-slate-300 mx-auto mb-1" />
+                    <span className="text-[11px] font-medium block">Tidak ada foto dokumentasi</span>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
 
-          {customNote && (
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-slate-700 mt-2">
-              <span className="font-bold text-slate-800 block mb-0.5">Catatan Tambahan Petugas:</span>
-              <p className="leading-relaxed">{customNote}</p>
-            </div>
-          )}
-        </div>
-
-        {/* Dokumentasi Foto & Koordinat Lokasi GPS */}
-        {(photoToDisplay || activity.latitude) && (
-          <div className="bg-white border border-slate-200/90 rounded-2xl p-4.5 space-y-3">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Bukti &amp; Verifikasi Kunjungan:
-            </span>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {photoToDisplay && (
-                <div className="space-y-1.5 sm:col-span-1">
-                  <span className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
-                    <Camera className="w-3.5 h-3.5 text-[#145DA0]" />
-                    <span>Foto Dokumentasi Kunjungan</span>
-                    {Array.isArray(activity.fotoUrls) && activity.fotoUrls.length > 1 && (
-                      <span className="text-[10px] text-slate-500 font-normal">({activity.fotoUrls.length} foto)</span>
-                    )}
-                  </span>
-
-                  {Array.isArray(activity.fotoUrls) && activity.fotoUrls.length > 1 ? (
-                    <div className="grid grid-cols-2 gap-2 max-w-[320px]">
-                      {activity.fotoUrls.map((pUrl, pIdx) => (
-                        <div
-                          key={pIdx}
-                          onClick={() => {
-                            setZoomedPhotoUrl(pUrl);
-                            setPhotoZoom(true);
-                          }}
-                          className="cursor-pointer rounded-xl border border-slate-200 overflow-hidden group relative shadow-2xs hover:shadow-md transition-shadow"
-                        >
-                          <AuthenticatedImage
-                            src={pUrl}
-                            alt={`Dokumentasi Kunjungan #${pIdx + 1}`}
-                            className="w-full h-24 object-cover group-hover:scale-105 transition-transform duration-200"
-                          />
-                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
-                            <span className="bg-black/75 text-white text-[9px] font-bold px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-                              Perbesar #{pIdx + 1}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div
-                      onClick={() => {
-                        setZoomedPhotoUrl(photoToDisplay);
-                        setPhotoZoom(true);
-                      }}
-                      className="cursor-pointer rounded-xl border border-slate-200 overflow-hidden group relative max-w-[260px] shadow-2xs hover:shadow-md transition-shadow"
-                    >
-                      <AuthenticatedImage
-                        src={photoToDisplay}
-                        alt="Dokumentasi Kunjungan"
-                        className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-200"
-                      />
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
-                        <span className="bg-black/75 text-white text-[10px] font-bold px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-                          Klik untuk Perbesar
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
+              {/* Koordinat GPS */}
               {(activity.latitude || activity.lat_petugas) && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-                    <span className="flex items-center gap-1">
-                      <Navigation className="w-3.5 h-3.5 text-[#145DA0]" /> Koordinat Lokasi GPS
+                <div className="bg-white border border-slate-200/90 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                    <span className="flex items-center gap-1.5">
+                      <Navigation className="w-3.5 h-3.5 text-[#145DA0]" />
+                      <span>Lokasi GPS Tervalidasi</span>
                     </span>
                     <a
                       href={`https://www.google.com/maps?q=${activity.latitude ?? activity.lat_petugas},${activity.longitude ?? activity.lng_petugas}`}
@@ -302,26 +372,28 @@ export default function ModalDetailKunjunganReadOnly({
                     </a>
                   </div>
 
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 font-mono text-[11px] space-y-1">
-                    <p>Latitude: <strong>{activity.latitude ?? activity.lat_petugas}</strong></p>
-                    <p>Longitude: <strong>{activity.longitude ?? activity.lng_petugas}</strong></p>
+                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 text-[11px] space-y-1.5">
+                    <div className="font-mono text-slate-800 flex items-center justify-between">
+                      <span className="text-slate-400 font-sans">Koordinat:</span>
+                      <strong>{activity.latitude ?? activity.lat_petugas}, {activity.longitude ?? activity.lng_petugas}</strong>
+                    </div>
                     {((activity.jarak_dari_rs_meter !== null && activity.jarak_dari_rs_meter !== undefined) ||
                       (activity.jarakDariRsMeter !== null && activity.jarakDariRsMeter !== undefined)) && (
-                      <div className="pt-0.5">
+                      <div className="pt-1 border-t border-slate-200/70">
                         {((activity.jarak_dari_rs_meter ?? activity.jarakDariRsMeter) > (victim?.hospital_radius || 200) || activity.is_outside_hospital_radius) ? (
-                          <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 font-sans font-bold text-[10px] flex items-center gap-1.5">
+                          <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 font-bold text-[10px] flex items-center gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                            <span>Lokasi di Luar Radius RS ({activity.jarak_dari_rs_meter ?? activity.jarakDariRsMeter} m, batas {victim?.hospital_radius || 200} m) - Perlu Verifikasi Manual</span>
+                            <span>Di Luar Radius RS ({activity.jarak_dari_rs_meter ?? activity.jarakDariRsMeter} m)</span>
                           </p>
                         ) : (
-                          <p className="text-emerald-700 font-sans font-bold flex items-center gap-1.5">
+                          <p className="text-emerald-700 font-bold flex items-center gap-1.5 text-[11px]">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                            <span>Jarak ke RS: {activity.jarak_dari_rs_meter ?? activity.jarakDariRsMeter} meter (Dalam Radius)</span>
+                            <span>Jarak ke RS: {activity.jarak_dari_rs_meter ?? activity.jarakDariRsMeter} m (Dalam Radius)</span>
                           </p>
                         )}
                       </div>
                     )}
-                    <p className="text-slate-400 font-sans">
+                    <p className="text-[10px] text-slate-400">
                       Akurasi Lokasi: ±{activity.akurasi_lokasi_meter || activity.akurasiLokasi || 10} meter
                     </p>
                   </div>
@@ -329,7 +401,7 @@ export default function ModalDetailKunjunganReadOnly({
               )}
             </div>
           </div>
-        )}
+        </div>
 
         {/* Modal Zoom Foto */}
         {photoZoom && photoToDisplay && (

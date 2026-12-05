@@ -34,9 +34,10 @@ export function clearAuthToken() {
 async function fetchWithFallback(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`;
   const token = getAuthToken();
+  const isLocalSessionToken = Boolean(token && token.startsWith('local-'));
 
   const headers = new Headers(options.headers || {});
-  if (token && !headers.has('Authorization')) {
+  if (token && !isLocalSessionToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
@@ -46,7 +47,7 @@ async function fetchWithFallback(endpoint, options = {}) {
   });
 
   // Jika unauthorized (401) dan bukan endpoint login, bersihkan token dan kirim sinyal sesi berakhir
-  if (res.status === 401 && !endpoint.includes('/api/auth/login')) {
+  if (res.status === 401 && !endpoint.includes('/api/auth/login') && !isLocalSessionToken) {
     clearAuthToken();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('jr_auth_expired', { detail: { endpoint } }));

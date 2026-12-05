@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { storageService } from '../../services/storageService';
 import ModalDetailKunjunganReadOnly from '../../components/petugas/ModalDetailKunjunganReadOnly';
+import SortableHeader from '../../components/common/SortableHeader';
+import { getOfficerInitials } from '../../components/OfficerAvatar';
 import { formatDateIndo, formatTimeIndo } from '../../utils/dateUtils';
 import {
   History,
@@ -13,11 +15,12 @@ import {
   Activity,
   Eye,
   RotateCcw,
-  User,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  CheckCheck
+  Users,
+  User,
+  TrendingUp
 } from 'lucide-react';
 
 function formatDateShort(dateStr) {
@@ -33,8 +36,21 @@ export default function PetugasHistoryPage() {
   const [victims, setVictims] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('ALL');
+  const [filterHospital, setFilterHospital] = useState('ALL');
   const [filterCondition, setFilterCondition] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
+  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+
+  const handleSort = (key) => {
+    setSortConfig((prev) => {
+      if (prev.key === key) {
+        if (prev.direction === 'asc') return { key, direction: 'desc' };
+        return { key: null, direction: 'asc' };
+      }
+      return { key, direction: 'asc' };
+    });
+    setCurrentPage(1);
+  };
 
   const [selectedVisitForDetail, setSelectedVisitForDetail] = useState(null);
 
@@ -130,6 +146,28 @@ export default function PetugasHistoryPage() {
     };
   }, [allActivities]);
 
+  const hospitals = useMemo(() => {
+    const prof = currentUser?.profile || {};
+    let assigned = [];
+    if (Array.isArray(prof.plottingRs) && prof.plottingRs.length > 0) {
+      assigned = prof.plottingRs;
+    } else if (Array.isArray(prof.hospitals) && prof.hospitals.length > 0) {
+      assigned = prof.hospitals.map((h) => h?.nama_rs || h).filter(Boolean);
+    } else {
+      const storedOfficer = storageService.getOfficerById(prof?.id || prof?.backendOfficerId || officerId);
+      if (Array.isArray(storedOfficer?.plottingRs) && storedOfficer.plottingRs.length > 0) {
+        assigned = storedOfficer.plottingRs;
+      } else if (Array.isArray(storedOfficer?.hospitals) && storedOfficer.hospitals.length > 0) {
+        assigned = storedOfficer.hospitals.map((h) => h?.nama_rs || h).filter(Boolean);
+      }
+    }
+    const cleanAssigned = Array.from(new Set(assigned.map((h) => String(h || '').trim()).filter(Boolean)));
+    if (cleanAssigned.length > 0) {
+      return cleanAssigned.sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+    }
+    return Array.from(new Set(allActivities.map((a) => a.rumahSakit).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+  }, [allActivities, currentUser, officerId]);
+
   const filtered = useMemo(() => {
     return allActivities.filter((act) => {
       const matchSearch =
@@ -140,6 +178,8 @@ export default function PetugasHistoryPage() {
         (act.hasilKomunikasi && act.hasilKomunikasi.toLowerCase().includes(searchTerm.toLowerCase()));
 
       if (!matchSearch) return false;
+
+      if (filterHospital !== 'ALL' && act.rumahSakit !== filterHospital) return false;
 
       if (filterType !== 'ALL') {
         if (filterType === 'Kunjungan Pertama') {
@@ -158,8 +198,28 @@ export default function PetugasHistoryPage() {
       }
 
       return true;
+    }).sort((a, b) => {
+      if (!sortConfig.key) return 0;
+      const dir = sortConfig.direction === 'asc' ? 1 : -1;
+      switch (sortConfig.key) {
+        case 'korban':
+          return dir * (a.korbanNama || '').localeCompare(b.korbanNama || '', 'id', { sensitivity: 'base' });
+        case 'rumahSakit':
+          return dir * (a.rumahSakit || '').localeCompare(b.rumahSakit || '', 'id', { sensitivity: 'base' });
+        case 'tanggal': {
+          const tA = new Date(a.waktuAktualKunjungan || a.tanggal || a.rawDate || 0).getTime();
+          const tB = new Date(b.waktuAktualKunjungan || b.tanggal || b.rawDate || 0).getTime();
+          return dir * (tA - tB);
+        }
+        case 'jenis':
+          return dir * (a.jenisAktivitas || '').localeCompare(b.jenisAktivitas || '', 'id', { sensitivity: 'base' });
+        case 'kondisi':
+          return dir * (a.kondisiKorban || '').localeCompare(b.kondisiKorban || '', 'id', { sensitivity: 'base' });
+        default:
+          return 0;
+      }
     });
-  }, [allActivities, searchTerm, filterType, filterCondition]);
+  }, [allActivities, searchTerm, filterType, filterHospital, filterCondition, sortConfig]);
 
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE) || 1;
   const paginated = useMemo(() => {
@@ -170,30 +230,30 @@ export default function PetugasHistoryPage() {
   const renderConditionPill = (kondisi) => {
     if (kondisi === 'Sudah Pulang' || kondisi === 'Pulang' || kondisi === 'Selesai') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-          <span>Selesai</span>
+          <span>Sudah Pulang</span>
         </span>
       );
     }
     if (typeof kondisi === 'string' && kondisi.startsWith('Dirujuk')) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200/80">
-          <span className="w-1.5 h-1.5 rounded-full bg-purple-500"></span>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/80 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
           <span>Dirujuk</span>
         </span>
       );
     }
     if (kondisi === 'Meninggal Dunia' || kondisi === 'Meninggal') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200/80">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200/80 whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-          <span>Meninggal</span>
+          <span>Meninggal Dunia</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#145DA0] border border-blue-200/80">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-[#145DA0] border border-blue-200/80 whitespace-nowrap">
         <span className="w-1.5 h-1.5 rounded-full bg-[#145DA0]"></span>
         <span>{kondisi || 'Masih Dirawat'}</span>
       </span>
@@ -201,83 +261,74 @@ export default function PetugasHistoryPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* ── 1. PAGE HEADER ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
-        <div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Riwayat Kunjungan
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Daftar lengkap rekam jejak kunjungan rumah sakit dan pemantauan berkala yang telah Anda laksanakan.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold px-3.5 py-1.5 rounded-xl bg-blue-50 text-[#145DA0] border border-blue-200/80 shadow-2xs">
-            Total {allActivities.length} Kunjungan Selesai
-          </span>
-        </div>
+      <div>
+        <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+          Riwayat Kunjungan
+        </h1>
+        <p className="text-xs text-slate-500 mt-1">
+          Telusuri kunjungan yang telah selesai • Total {allActivities.length} kunjungan tercatat
+        </p>
       </div>
 
-      {/* ── 2. SUMMARY KPI STAT CARDS (SERAGAM DENGAN DASHBOARD & DAFTAR KORBAN) ── */}
+      {/* ── 2. SUMMARY KPI STAT CARDS (IKON KIRI, ANGKA KANAN) ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Kunjungan</span>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#145DA0] flex items-center justify-center border border-blue-100 shrink-0">
-              <ClipboardCheck className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-sky-50 text-[#145DA0] flex items-center justify-center border border-sky-100 shrink-0">
+            <Users className="w-5 h-5" />
           </div>
-          <span className="text-3xl font-black font-mono tracking-tight text-slate-900 block mt-2">
-            {historyMetrics.total}
-          </span>
-          <span className="text-[11px] text-slate-400 block mt-0.5">Kunjungan terlaksana</span>
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-slate-500 block truncate">Total Kunjungan</span>
+            <span className="text-2xl font-black tracking-tight text-slate-900 block leading-tight mt-0.5">
+              {historyMetrics.total}
+            </span>
+            <span className="text-[11px] text-slate-400 block mt-0.5">Hanya kunjungan selesai</span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Kunjungan Pertama</span>
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 shrink-0">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#145DA0] flex items-center justify-center border border-blue-100 shrink-0">
+            <Calendar className="w-5 h-5" />
           </div>
-          <span className="text-3xl font-black font-mono tracking-tight text-indigo-600 block mt-2">
-            {historyMetrics.firstVisits}
-          </span>
-          <span className="text-[11px] text-slate-400 block mt-0.5">Kunjungan awal RS</span>
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-slate-500 block truncate">Kunjungan Pertama</span>
+            <span className="text-2xl font-black tracking-tight text-slate-900 block leading-tight mt-0.5">
+              {historyMetrics.firstVisits}
+            </span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Pemantauan Berkala</span>
-            <div className="w-9 h-9 rounded-xl bg-sky-50 text-[#145DA0] flex items-center justify-center border border-sky-100 shrink-0">
-              <Activity className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100 shrink-0">
+            <TrendingUp className="w-5 h-5" />
           </div>
-          <span className="text-3xl font-black font-mono tracking-tight text-[#145DA0] block mt-2">
-            {historyMetrics.monitoringVisits}
-          </span>
-          <span className="text-[11px] text-slate-400 block mt-0.5">Kunjungan rutin lanjutan</span>
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-slate-500 block truncate">Pemantauan Berkala</span>
+            <span className="text-2xl font-black tracking-tight text-slate-900 block leading-tight mt-0.5">
+              {historyMetrics.monitoringVisits}
+            </span>
+          </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Pasien Selesai Pulang</span>
-            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shrink-0">
-              <CheckCheck className="w-4 h-4" />
-            </div>
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 shrink-0">
+            <ClipboardCheck className="w-5 h-5" />
           </div>
-          <span className="text-3xl font-black font-mono tracking-tight text-emerald-600 block mt-2">
-            {historyMetrics.finishedPatients}
-          </span>
-          <span className="text-[11px] text-slate-400 block mt-0.5">Perawatan tuntas</span>
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-slate-500 block truncate">Selesai</span>
+            <span className="text-2xl font-black tracking-tight text-slate-900 block leading-tight mt-0.5">
+              {historyMetrics.finishedPatients}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* ── 3. FILTER BAR ── */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
+      {/* ── 3 & 4. FILTER BAR + TABEL UTAMA RIWAYAT KUNJUNGAN DALAM SATU KARTU ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+        {/* FILTER BAR */}
+        <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -286,23 +337,37 @@ export default function PetugasHistoryPage() {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Cari berdasarkan nama korban, NIK, ID berkas, rumah sakit, atau catatan..."
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] transition-colors"
+              placeholder="Cari nama korban..."
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] transition-colors"
             />
           </div>
 
-          <div className="flex items-center gap-2 flex-nowrap">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-2">
             <select
               value={filterType}
               onChange={(e) => {
                 setFilterType(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-2.5 sm:px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 min-w-0 sm:flex-initial"
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#145DA0] cursor-pointer"
             >
-              <option value="ALL">Semua Jenis Kunjungan</option>
+              <option value="ALL">Semua jenis kunjungan</option>
               <option value="Kunjungan Pertama">Kunjungan Pertama</option>
               <option value="Pemantauan">Pemantauan Berkala</option>
+            </select>
+
+            <select
+              value={filterHospital}
+              onChange={(e) => {
+                setFilterHospital(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#145DA0] cursor-pointer max-w-[190px]"
+            >
+              <option value="ALL">Semua rumah sakit</option>
+              {hospitals.map((rs) => (
+                <option key={rs} value={rs}>{rs}</option>
+              ))}
             </select>
 
             <select
@@ -311,11 +376,11 @@ export default function PetugasHistoryPage() {
                 setFilterCondition(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-2.5 sm:px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-slate-700 flex-1 min-w-0 sm:flex-initial"
+              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#145DA0] cursor-pointer"
             >
-              <option value="ALL">Semua Kondisi</option>
+              <option value="ALL">Semua status</option>
               <option value="Masih Dirawat">Masih Dirawat</option>
-              <option value="Selesai">Selesai / Pulang</option>
+              <option value="Selesai">Sudah Pulang</option>
               <option value="Dirujuk">Dirujuk</option>
               <option value="Meninggal Dunia">Meninggal Dunia</option>
             </select>
@@ -325,33 +390,31 @@ export default function PetugasHistoryPage() {
               onClick={() => {
                 setSearchTerm('');
                 setFilterType('ALL');
+                setFilterHospital('ALL');
                 setFilterCondition('ALL');
                 setCurrentPage(1);
               }}
-              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer shrink-0"
               title="Reset Filter"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <span>Reset</span>
             </button>
           </div>
         </div>
-      </div>
 
-      {/* ── 4. TABEL UTAMA RIWAYAT KUNJUNGAN (DUAL RESPONSIVE) ──
-          Kolom: NO. | KORBAN / ID BERKAS | RUMAH SAKIT | TANGGAL KUNJUNGAN | JENIS KUNJUNGAN | STATUS KORBAN | AKSI */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
         {/* DESKTOP TABLE VIEW */}
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200/90 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
-                <th className="py-3.5 px-4 w-12 text-center">NO.</th>
-                <th className="py-3.5 px-4">KORBAN / ID BERKAS</th>
-                <th className="py-3.5 px-4">RUMAH SAKIT</th>
-                <th className="py-3.5 px-4">TANGGAL KUNJUNGAN</th>
-                <th className="py-3.5 px-4">JENIS KUNJUNGAN</th>
-                <th className="py-3.5 px-4">STATUS KORBAN</th>
-                <th className="py-3.5 px-4 text-right">AKSI</th>
+              <tr className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
+                <th className="py-3 px-3 w-11 text-center">NO.</th>
+                <SortableHeader label="KORBAN / ID BERKAS" sortKey="korban" currentSortKey={sortConfig.key} currentSortDirection={sortConfig.direction} onSort={handleSort} />
+                <SortableHeader label="RUMAH SAKIT" sortKey="rumahSakit" currentSortKey={sortConfig.key} currentSortDirection={sortConfig.direction} onSort={handleSort} />
+                <SortableHeader label="KUNJUNGAN TERAKHIR" sortKey="tanggal" currentSortKey={sortConfig.key} currentSortDirection={sortConfig.direction} onSort={handleSort} align="center" />
+                <SortableHeader label="JENIS KUNJUNGAN" sortKey="jenis" currentSortKey={sortConfig.key} currentSortDirection={sortConfig.direction} onSort={handleSort} align="center" />
+                <SortableHeader label="STATUS KORBAN" sortKey="kondisi" currentSortKey={sortConfig.key} currentSortDirection={sortConfig.direction} onSort={handleSort} align="center" />
+                <th className="py-3 px-3 text-center">AKSI</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -367,24 +430,28 @@ export default function PetugasHistoryPage() {
                 paginated.map((act, idx) => {
                   const number = String((currentPage - 1) * PAGE_SIZE + idx + 1).padStart(2, '0');
                   const isFirstVisit = act.jenisAktivitas === 'Kunjungan Pertama';
+                  const shortTypeLabel =
+                    act.jenisAktivitas === 'Aktivasi Pemantauan Kembali (Rawat Lanjutan)'
+                      ? 'Rawat Lanjutan'
+                      : act.jenisAktivitas || 'Kunjungan';
 
                   return (
                     <tr key={act.id || idx} className="hover:bg-slate-50/70 transition-colors">
                       {/* NO. */}
-                      <td className="py-3.5 px-4 font-mono text-slate-400 text-center font-medium">
+                      <td className="py-3 px-3 font-mono text-slate-400 text-center font-medium">
                         {number}
                       </td>
 
                       {/* KORBAN / ID BERKAS */}
-                      <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-blue-50 text-[#145DA0] font-bold text-xs flex items-center justify-center shrink-0 border border-blue-100">
-                            <User className="w-4 h-4 text-[#145DA0]" />
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-full bg-blue-50 text-[#145DA0] font-bold text-[11px] flex items-center justify-center shrink-0 border border-blue-100">
+                            {getOfficerInitials(act.korbanNama)}
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <Link
                               to={`/petugas/korban/${act.victimId}`}
-                              className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs"
+                              className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs truncate max-w-[165px]"
                             >
                               {act.korbanNama}
                             </Link>
@@ -396,15 +463,15 @@ export default function PetugasHistoryPage() {
                       </td>
 
                       {/* RUMAH SAKIT */}
-                      <td className="py-3.5 px-4 text-slate-800 font-medium whitespace-nowrap">
-                        <div className="flex items-center gap-2">
+                      <td className="py-3 px-3 text-slate-700 font-medium">
+                        <div className="flex items-center gap-1.5 max-w-[200px]">
                           <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{act.rumahSakit}</span>
+                          <span className="leading-snug">{act.rumahSakit}</span>
                         </div>
                       </td>
 
-                      {/* TANGGAL KUNJUNGAN */}
-                      <td className="py-3.5 px-4 text-slate-700 whitespace-nowrap">
+                      {/* KUNJUNGAN TERAKHIR */}
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
                         <span className="font-semibold text-slate-800 block text-xs">
                           {formatDateShort(act.waktuAktualKunjungan || act.tanggal || act.rawDate)}
                         </span>
@@ -414,44 +481,42 @@ export default function PetugasHistoryPage() {
                       </td>
 
                       {/* JENIS KUNJUNGAN */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                            isFirstVisit
-                              ? 'bg-blue-50 text-[#145DA0] border-blue-200'
-                              : 'bg-slate-100 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          {isFirstVisit ? <CheckCircle2 className="w-3 h-3 text-[#145DA0]" /> : <Activity className="w-3 h-3 text-slate-500" />}
-                          <span>{act.jenisAktivitas || 'Kunjungan'}</span>
-                        </span>
+                      <td className="py-3 px-3 text-center">
+                        <div className="inline-flex flex-col items-center gap-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap ${
+                              isFirstVisit
+                                ? 'bg-sky-50 text-[#145DA0] border-sky-200/80'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                            }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${isFirstVisit ? 'bg-[#145DA0]' : 'bg-emerald-500'}`} />
+                            <span>{shortTypeLabel}</span>
+                          </span>
+                          {act.metodePemantauan && (
+                            <span className="text-[10px] text-slate-400 font-medium">
+                              {act.metodePemantauan}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
-                      {/* STATUS KORBAN (Single Dot Pill) */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
+                      {/* STATUS KORBAN */}
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
                         {renderConditionPill(act.kondisiKorban)}
                       </td>
 
                       {/* AKSI */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedVisitForDetail(act)}
-                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                            title="Lihat Bukti & Detail Kunjungan (Read-Only)"
-                          >
-                            <Eye className="w-4 h-4 text-slate-600" />
-                          </button>
-
-                          <Link
-                            to={`/petugas/korban/${act.victimId}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
-                            title="Buka Halaman Detail Korban"
-                          >
-                            <span>Detail</span>
-                          </Link>
-                        </div>
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVisitForDetail(act)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200/80 text-slate-700 border border-slate-200/80 transition-colors cursor-pointer"
+                          title="Lihat Bukti & Detail Kunjungan"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Detail</span>
+                        </button>
                       </td>
                     </tr>
                   );

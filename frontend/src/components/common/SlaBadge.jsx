@@ -6,22 +6,26 @@ export default function SlaBadge({ slaInfo, size = 'md' }) {
 
   const { status, isOverdue, isWarning, isCompleted, wasLate } = slaInfo;
 
+  const sizeClasses = size === 'xs'
+    ? 'text-[10px] px-2 py-0.5'
+    : 'text-[11px] px-2.5 py-0.5';
+
   // TERLAMBAT: Merah tegas
   if (status === 'TERLAMBAT' || isOverdue) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded border border-rose-200 bg-rose-50 text-rose-800 font-semibold text-[11px] px-2 py-0.5">
-        <AlertCircle className="w-3 h-3 text-rose-600 shrink-0" />
+      <span className={`inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 text-red-700 font-bold ${sizeClasses}`}>
+        <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
         <span>Terlambat</span>
       </span>
     );
   }
 
-  // MENDEKATI TENGGAT: Kuning/amber
+  // MENDEKATI SLA: Kuning
   if (status === 'MENDEKATI_TENGGAT' || isWarning) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800 font-semibold text-[11px] px-2 py-0.5">
-        <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-        <span>Mendekati Tenggat</span>
+      <span className={`inline-flex items-center gap-1.5 rounded-full border border-yellow-300 bg-yellow-50 text-yellow-800 font-bold ${sizeClasses}`}>
+        <AlertTriangle className="w-3.5 h-3.5 text-yellow-600 shrink-0" />
+        <span>Mendekati SLA</span>
       </span>
     );
   }

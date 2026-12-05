@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { storageService } from '../../services/storageService';
+import { useAuth } from '../../context/AuthContext';
 import {
   calculateFirstVisitSla,
   calculateMonitoringSla,
@@ -16,9 +17,11 @@ import {
   isDeceasedVictim
 } from '../../utils/monitoringStatus';
 import MonitoringStatusBadge from '../../components/common/MonitoringStatusBadge';
-import { formatDateIndo as formatDateShort } from '../../utils/dateUtils';
+import SlaBadge from '../../components/common/SlaBadge';
+import SortableHeader from '../../components/common/SortableHeader';
+import { formatDateIndo as formatDateShort, parseDateSafe } from '../../utils/dateUtils';
 import { getReferralPerspectiveInfo, matchesHospitalFilter } from '../../utils/referralUtils';
-import { exportVictimsExcelByOfficer } from '../../services/excelReportService';
+import { exportVictimsExcelByOfficer, exportVictimsExcelByHospital } from '../../services/excelReportService';
 import VictimDetailDrawer from '../../components/kabag/VictimDetailDrawer';
 import {
   Search,
@@ -42,14 +45,111 @@ import {
 
 const PAGE_SIZE = 8;
 
+function DateInputIndo({ value, onChange, placeholder = 'hh/bb/tttt' }) {
+  const pickerRef = useRef(null);
+  const toDisplay = (iso) => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+    const [y, m, d] = iso.split('-');
+    return `${d}/${m}/${y}`;
+  };
+
+  const [text, setText] = useState(() => toDisplay(value));
+
+  useEffect(() => {
+    setText(toDisplay(value));
+  }, [value]);
+
+  const handleTextChange = (e) => {
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
+    let formatted = digits;
+    if (digits.length > 4) {
+      formatted = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+    } else if (digits.length > 2) {
+      formatted = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+    }
+    setText(formatted);
+
+    if (!digits) {
+      onChange('');
+      return;
+    }
+    if (digits.length === 8) {
+      const dd = Number(digits.slice(0, 2));
+      const mm = Number(digits.slice(2, 4));
+      const yyyy = Number(digits.slice(4, 8));
+      const testDate = new Date(yyyy, mm - 1, dd);
+      if (
+        testDate.getFullYear() === yyyy &&
+        testDate.getMonth() === mm - 1 &&
+        testDate.getDate() === dd
+      ) {
+        onChange(`${String(yyyy).padStart(4, '0')}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`);
+      }
+    }
+  };
+
+  return (
+    <div className="relative flex items-center">
+      <input
+        type="text"
+        inputMode="numeric"
+        value={text}
+        onChange={handleTextChange}
+        placeholder={placeholder}
+        maxLength={10}
+        className="w-full pl-2.5 pr-8 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] font-mono text-xs"
+      />
+      <button
+        type="button"
+        onClick={() => {
+          if (pickerRef.current?.showPicker) {
+            pickerRef.current.showPicker();
+          } else {
+            pickerRef.current?.click();
+          }
+        }}
+        className="absolute right-2 p-0.5 text-slate-400 hover:text-[#145DA0] cursor-pointer"
+        title="Pilih Tanggal"
+      >
+        <Calendar className="w-3.5 h-3.5" />
+      </button>
+      <input
+        ref={pickerRef}
+        type="date"
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
+      />
+    </div>
+  );
+}
+
 export default function KabagVictimList() {
+  const { currentUser, isPelayanan } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [victims, setVictims] = useState([]);
   const [search, setSearch] = useState('');
-  const [officerFilter, setOfficerFilter] = useState('ALL');
+  const [officerFilter, setOfficerFilter] = useState(() => searchParams.get('officerId') || 'ALL');
   const [hospitalFilter, setHospitalFilter] = useState('ALL');
   const [conditionFilter, setConditionFilter] = useState('ALL');
   const [monitoringStatusFilter, setMonitoringStatusFilter] = useState('ALL');
-  const [sortBy, setSortBy] = useState('SLA_PRIORITY'); // SLA_PRIORITY, NEWEST, OLDEST, NAME
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [sortBy, setSortBy] = useState(isPelayanan ? 'NEWEST' : 'SLA_PRIORITY'); // SLA_PRIORITY, NEWEST, OLDEST, NAME
+  const [tableSort, setTableSort] = useState({ key: null, direction: 'asc' });
+
+  const handleTableSort = (key) => {
+    setTableSort((prev) => {
+      if (prev.key === key) {
+        if (prev.direction === 'asc') return { key, direction: 'desc' };
+        return { key: null, direction: 'asc' };
+      }
+      return { key, direction: 'asc' };
+    });
+    setCurrentPage(1);
+  };
 
   const [currentPage, setCurrentPage] = useState(1);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
@@ -163,12 +263,57 @@ export default function KabagVictimList() {
         }
       }
 
+      if (startDate || endDate) {
+        const rawDate = v.tanggalMasukRs || v.tanggalInformasiDiterima || v.tanggalKecelakaan;
+        const parsed = parseDateSafe(rawDate);
+        if (!parsed) return false;
+        const t = parsed.getTime();
+        if (startDate) {
+          const s = new Date(`${startDate}T00:00:00`).getTime();
+          if (t < s) return false;
+        }
+        if (endDate) {
+          const e = new Date(`${endDate}T23:59:59.999`).getTime();
+          if (t > e) return false;
+        }
+      }
+
       return true;
     });
 
-    // PENGURUTAN: Default adalah SLA_PRIORITY (Terlambat & Mendekati Tenggat langsung teratas)
+    // PENGURUTAN: Default adalah SLA_PRIORITY (Korban aktif di atas, dirujuk di bawah, Terlambat & Mendekati Tenggat teratas)
+    const isReferredOut = (v) => {
+      const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
+      const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
+      return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+    };
     result.sort((a, b) => {
+      if (tableSort.key) {
+        const dir = tableSort.direction === 'asc' ? 1 : -1;
+        switch (tableSort.key) {
+          case 'nama':
+            return dir * (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+          case 'rumahSakit':
+            return dir * (a.rumahSakit || '').localeCompare(b.rumahSakit || '', 'id', { sensitivity: 'base' });
+          case 'petugas':
+            return dir * (a.namaPetugas || '').localeCompare(b.namaPetugas || '', 'id', { sensitivity: 'base' });
+          case 'tglMasuk': {
+            const tA = new Date(a.tanggalMasukRs || a.tanggalInformasiDiterima || 0).getTime();
+            const tB = new Date(b.tanggalMasukRs || b.tanggalInformasiDiterima || 0).getTime();
+            return dir * (tA - tB);
+          }
+          case 'kondisi':
+            return dir * (a.kondisiTerakhir || '').localeCompare(b.kondisiTerakhir || '', 'id', { sensitivity: 'base' });
+          case 'status':
+            return dir * compareVictimsBySlaPriority(a, b, now);
+          default:
+            break;
+        }
+      }
       if (sortBy === 'SLA_PRIORITY') {
+        const refA = isReferredOut(a) ? 1 : 0;
+        const refB = isReferredOut(b) ? 1 : 0;
+        if (refA !== refB) return refA - refB;
         return compareVictimsBySlaPriority(a, b, now);
       }
       if (sortBy === 'NEWEST') {
@@ -188,7 +333,7 @@ export default function KabagVictimList() {
     });
 
     return result;
-  }, [victims, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy]);
+  }, [victims, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy, startDate, endDate]);
 
   // Pagination
   const totalPages = Math.ceil(filteredAndSorted.length / PAGE_SIZE) || 1;
@@ -203,8 +348,13 @@ export default function KabagVictimList() {
     setHospitalFilter('ALL');
     setConditionFilter('ALL');
     setMonitoringStatusFilter('ALL');
-    setSortBy('SLA_PRIORITY');
+    setStartDate('');
+    setEndDate('');
+    setSortBy(isPelayanan ? 'NEWEST' : 'SLA_PRIORITY');
     setCurrentPage(1);
+    if (searchParams.get('officerId')) {
+      setSearchParams({});
+    }
   };
 
   const getOfficerInfo = (v) => {
@@ -300,27 +450,26 @@ export default function KabagVictimList() {
   const renderMonitoringStatus = (v) => {
     const now = new Date();
     const completionReason = getCompletionReason(v);
-    const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama, now);
-    const mSla = calculateMonitoringSla(v, now);
+    if (!isPelayanan) {
+      const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama, now);
+      const mSla = calculateMonitoringSla(v, now);
+
+      if (!completionReason && (fSla.isOverdue || mSla.isOverdue)) {
+        return <SlaBadge slaInfo={{ isOverdue: true, status: 'TERLAMBAT' }} size="xs" />;
+      }
+      if (!completionReason && (fSla.isWarning || mSla.isWarning)) {
+        return <SlaBadge slaInfo={{ isWarning: true, status: 'MENDEKATI_TENGGAT' }} size="xs" />;
+      }
+    }
 
     return (
       <div className="space-y-1">
         <MonitoringStatusBadge victim={v} size="xs" />
-        {completionReason ? (
+        {completionReason && (
           <span className="block text-[10px] text-slate-500 max-w-[200px] whitespace-normal leading-snug">
             {completionReason.detail}
           </span>
-        ) : (fSla.isOverdue || mSla.isOverdue) ? (
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700">
-            <AlertTriangle className="w-3 h-3 text-rose-600" />
-            <span>SLA Terlambat</span>
-          </span>
-        ) : (fSla.isWarning || mSla.isWarning) ? (
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700">
-            <Clock className="w-3 h-3 text-amber-600" />
-            <span>Mendekati Tenggat SLA</span>
-          </span>
-        ) : null}
+        )}
       </div>
     );
   };
@@ -343,14 +492,23 @@ export default function KabagVictimList() {
             type="button"
             onClick={async () => {
               try {
-                await exportVictimsExcelByOfficer({
-                  victims: filteredAndSorted,
-                  officers:
-                    officerFilter === 'ALL'
-                      ? officers
-                      : officers.filter((o) => String(o.id) === String(officerFilter)),
-                  fileNamePrefix: 'Laporan_Daftar_Korban_Kabag'
-                });
+                if (isPelayanan) {
+                  await exportVictimsExcelByHospital({
+                    victims: filteredAndSorted,
+                    officerHospitals: [],
+                    currentUser,
+                    fileNamePrefix: 'Laporan_Daftar_Korban_Pelayanan'
+                  });
+                } else {
+                  await exportVictimsExcelByOfficer({
+                    victims: filteredAndSorted,
+                    officers:
+                      officerFilter === 'ALL'
+                        ? officers
+                        : officers.filter((o) => String(o.id) === String(officerFilter)),
+                    fileNamePrefix: 'Laporan_Daftar_Korban_Kabag'
+                  });
+                }
               } catch (err) {
                 console.error('Gagal download Excel Kabag:', err);
                 alert(err?.message || 'Gagal mengunduh laporan Excel.');
@@ -438,14 +596,16 @@ export default function KabagVictimList() {
           (hospitalFilter !== 'ALL' ? 1 : 0) +
           (officerFilter !== 'ALL' ? 1 : 0) +
           (conditionFilter !== 'ALL' ? 1 : 0) +
-          (sortBy !== 'SLA_PRIORITY' ? 1 : 0);
+          (startDate ? 1 : 0) +
+          (endDate ? 1 : 0) +
+          (sortBy !== (isPelayanan ? 'NEWEST' : 'SLA_PRIORITY') ? 1 : 0);
 
         return (
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3">
-            {/* Baris Pencarian + Toggle Filter Khusus Mobile */}
-            <div className="flex sm:hidden items-center gap-2">
+            {/* Baris 1 (Paling Atas): Pencarian Korban + Reset Filter */}
+            <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={search}
@@ -453,14 +613,25 @@ export default function KabagVictimList() {
                     setSearch(e.target.value);
                     setCurrentPage(1);
                   }}
-                  placeholder="Cari nama, RS, NIK..."
+                  placeholder="Cari nama korban, rumah sakit, atau NIK..."
                   className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                title="Reset semua filter"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                <span className="hidden sm:inline">Reset Filter</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowMobileFilters((prev) => !prev)}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                className={`sm:hidden inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                   showMobileFilters || activeFilterCount > 0
                     ? 'border-[#145DA0] bg-blue-50 text-[#145DA0]'
                     : 'border-slate-200 bg-white text-slate-600'
@@ -476,115 +647,125 @@ export default function KabagVictimList() {
               </button>
             </div>
 
-            <div className={`${showMobileFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3 text-xs pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100`}>
-              {/* Pencarian (Desktop) */}
-              <div className="relative hidden sm:block">
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Pencarian Korban
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder="Cari nama, RS, NIK..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
-              />
+            {/* Baris 2 (Di Bawah Search): Filter Dropdown & Rentang Tanggal */}
+            <div className={`${showMobileFilters ? 'grid' : 'hidden'} sm:grid grid-cols-2 sm:grid-cols-2 ${isPelayanan ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-2.5 sm:gap-3 text-xs pt-2 border-t border-slate-100`}>
+              {/* Filter Rumah Sakit */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Rumah Sakit
+                </label>
+                <select
+                  value={hospitalFilter}
+                  onChange={(e) => {
+                    setHospitalFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                >
+                  <option value="ALL">Semua Rumah Sakit</option>
+                  {hospitals.map((h) => (
+                    <option key={h} value={h}>{h}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filter Petugas */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Petugas Penanggung Jawab
+                </label>
+                <select
+                  value={officerFilter}
+                  onChange={(e) => {
+                    setOfficerFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                >
+                  <option value="ALL">Semua Petugas Penanggung Jawab</option>
+                  {officers.map((off) => (
+                    <option key={off.id} value={off.id}>{off.nama}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filter Kondisi Pasien */}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Kondisi Terakhir
+                </label>
+                <select
+                  value={conditionFilter}
+                  onChange={(e) => {
+                    setConditionFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                >
+                  <option value="ALL">Semua Kondisi</option>
+                  <option value="Dirawat">Masih Dirawat</option>
+                  <option value="Pulang">Sudah Pulang</option>
+                  <option value="Dirujuk">Dirujuk</option>
+                  <option value="Meninggal">Meninggal Dunia</option>
+                </select>
+              </div>
+
+              {/* Filter Rentang Tanggal Khusus Pelayanan (Sesuai Filter Excel per RS) */}
+              {isPelayanan ? (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Dari Tanggal (Masuk RS)
+                    </label>
+                    <DateInputIndo
+                      value={startDate}
+                      onChange={(val) => {
+                        setStartDate(val);
+                        setCurrentPage(1);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Sampai Tanggal (Masuk RS)
+                    </label>
+                    <DateInputIndo
+                      value={endDate}
+                      onChange={(val) => {
+                        setEndDate(val);
+                        setCurrentPage(1);
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Urutan Prioritas
+                  </label>
+                  <select
+                    value={sortBy}
+                    onChange={(e) => {
+                      setSortBy(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-semibold focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                  >
+                    <option value="SLA_PRIORITY">Mendekati Tenggat SLA Teratas</option>
+                    <option value="NEWEST">Tanggal Masuk Terbaru</option>
+                    <option value="OLDEST">Tanggal Masuk Terlama</option>
+                    <option value="NAME">Nama Korban (A-Z)</option>
+                  </select>
+                </div>
+              )}
             </div>
-          </div>
-
-          {/* Filter Rumah Sakit */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Rumah Sakit
-            </label>
-            <select
-              value={hospitalFilter}
-              onChange={(e) => {
-                setHospitalFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
-            >
-              <option value="ALL">Semua Rumah Sakit</option>
-              {hospitals.map((h) => (
-                <option key={h} value={h}>{h}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter Petugas */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Petugas Penanggung Jawab
-            </label>
-            <select
-              value={officerFilter}
-              onChange={(e) => {
-                setOfficerFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
-            >
-              <option value="ALL">Semua Petugas Lapangan</option>
-              {officers.map((off) => (
-                <option key={off.id} value={off.id}>{off.nama}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter Kondisi Pasien */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Kondisi Terakhir
-            </label>
-            <select
-              value={conditionFilter}
-              onChange={(e) => {
-                setConditionFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
-            >
-              <option value="ALL">Semua Kondisi</option>
-              <option value="Dirawat">Masih Dirawat</option>
-              <option value="Pulang">Sudah Pulang</option>
-              <option value="Dirujuk">Dirujuk</option>
-              <option value="Meninggal">Meninggal Dunia</option>
-            </select>
-          </div>
-
-          {/* Urutkan */}
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-              Urutan Prioritas
-            </label>
-            <select
-              value={sortBy}
-              onChange={(e) => {
-                setSortBy(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 font-semibold focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
-            >
-              <option value="SLA_PRIORITY">Mendekati Tenggat SLA Teratas</option>
-              <option value="NEWEST">Tanggal Masuk Terbaru</option>
-              <option value="OLDEST">Tanggal Masuk Terlama</option>
-              <option value="NAME">Nama Korban (A-Z)</option>
-            </select>
-          </div>
-        </div>
 
         {/* Filter Summary & Reset */}
         <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
           <span>
             Menampilkan <strong>{filteredAndSorted.length}</strong> dari <strong>{victims.length}</strong> data korban
           </span>
-          {(search || officerFilter !== 'ALL' || hospitalFilter !== 'ALL' || conditionFilter !== 'ALL' || monitoringStatusFilter !== 'ALL' || sortBy !== 'SLA_PRIORITY') && (
+          {(search || officerFilter !== 'ALL' || hospitalFilter !== 'ALL' || conditionFilter !== 'ALL' || monitoringStatusFilter !== 'ALL' || startDate || endDate || sortBy !== (isPelayanan ? 'NEWEST' : 'SLA_PRIORITY')) && (
             <button
               type="button"
               onClick={handleResetFilters}
@@ -606,19 +787,23 @@ export default function KabagVictimList() {
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200/90 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                 <th className="py-3.5 px-4 w-12 text-center">NO.</th>
-                <th className="py-3.5 px-4">KORBAN & IDENTITAS</th>
-                <th className="py-3.5 px-4">RUMAH SAKIT</th>
-                <th className="py-3.5 px-4">PETUGAS PENANGGUNG JAWAB</th>
-                <th className="py-3.5 px-4">TANGGAL MASUK RS</th>
-                <th className="py-3.5 px-4">KONDISI TERAKHIR</th>
-                <th className="py-3.5 px-4">STATUS PEMANTAUAN</th>
-                <th className="py-3.5 px-4 text-right">AKSI</th>
+                <SortableHeader label="KORBAN & IDENTITAS" sortKey="nama" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="RUMAH SAKIT" sortKey="rumahSakit" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="PETUGAS PENANGGUNG JAWAB" sortKey="petugas" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="TANGGAL MASUK RS" sortKey="tglMasuk" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="KONDISI TERAKHIR" sortKey="kondisi" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                {!isPelayanan && (
+                  <SortableHeader label="STATUS PEMANTAUAN" sortKey="status" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                )}
+                {!isPelayanan && (
+                  <th className="py-3.5 px-4 text-right">AKSI</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {paginatedData.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-16 text-center text-slate-400">
+                  <td colSpan={isPelayanan ? 6 : 8} className="py-16 text-center text-slate-400">
                     <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="font-semibold text-slate-600">Tidak ada data korban yang sesuai.</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Ubah kata kunci atau reset filter pencarian di atas.</p>
@@ -644,13 +829,19 @@ export default function KabagVictimList() {
                             <User className="w-4 h-4 text-[#145DA0]" />
                           </div>
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedVictim(v)}
-                              className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs text-left cursor-pointer"
-                            >
-                              {v.nama}
-                            </button>
+                            {isPelayanan ? (
+                              <span className="font-bold text-slate-900 block text-xs text-left">
+                                {v.nama}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedVictim(v)}
+                                className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs text-left cursor-pointer"
+                              >
+                                {v.nama}
+                              </button>
+                            )}
                             <span className="text-[10px] text-slate-400 font-mono font-normal block">
                               {v.nik ? `NIK: ${v.nik}` : (v.nomorLaporan || `ID: ${v.id}`)}
                             </span>
@@ -679,21 +870,30 @@ export default function KabagVictimList() {
                             <span>Belum ada Petugas</span>
                           </span>
                         ) : officerInfo.id ? (
-                          <Link
-                            to={`/kabag/kinerja?tab=detail&officerId=${officerInfo.id}`}
-                            className="font-semibold text-slate-800 hover:text-[#145DA0] hover:underline block text-xs"
-                            title="Buka Evaluasi Kinerja Petugas Ini"
-                          >
-                            {officerInfo.name}
-                          </Link>
+                          isPelayanan ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOfficerFilter(officerInfo.id);
+                                setCurrentPage(1);
+                              }}
+                              className="font-semibold text-slate-800 hover:text-[#145DA0] hover:underline block text-xs text-left cursor-pointer"
+                              title="Filter Daftar Korban Petugas Ini"
+                            >
+                              {officerInfo.name}
+                            </button>
+                          ) : (
+                            <Link
+                              to={`/kabag/kinerja?tab=detail&officerId=${officerInfo.id}`}
+                              className="font-semibold text-slate-800 hover:text-[#145DA0] hover:underline block text-xs"
+                              title="Buka Evaluasi Kinerja Petugas Ini"
+                            >
+                              {officerInfo.name}
+                            </Link>
+                          )
                         ) : (
                           <span className="font-semibold text-slate-800 block text-xs">
                             {officerInfo.name}
-                          </span>
-                        )}
-                        {officerInfo.name !== 'Belum ada Petugas' && (
-                          <span className="text-[10px] text-slate-400 block">
-                            Petugas Lapangan
                           </span>
                         )}
                       </td>
@@ -711,22 +911,26 @@ export default function KabagVictimList() {
                         {renderStatusBadge(v)}
                       </td>
 
-                      {/* STATUS PEMANTAUAN */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        {renderMonitoringStatus(v)}
-                      </td>
+                      {/* STATUS PEMANTAUAN (Hanya Kabag) */}
+                      {!isPelayanan && (
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {renderMonitoringStatus(v)}
+                        </td>
+                      )}
 
-                      {/* AKSI */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedVictim(v)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#145DA0] bg-blue-50/80 hover:bg-blue-100 hover:text-[#0A3981] transition-colors cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Detail</span>
-                        </button>
-                      </td>
+                      {/* AKSI (Hanya Kabag) */}
+                      {!isPelayanan && (
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedVictim(v)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#145DA0] bg-blue-50/80 hover:bg-blue-100 hover:text-[#0A3981] transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Detail</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -778,12 +982,25 @@ export default function KabagVictimList() {
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Petugas Penanggung Jawab:</span>
                       {officerInfo.id ? (
-                        <Link
-                          to={`/kabag/kinerja?tab=detail&officerId=${officerInfo.id}`}
-                          className="font-semibold text-[#145DA0] hover:underline"
-                        >
-                          {officerInfo.name}
-                        </Link>
+                        isPelayanan ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOfficerFilter(officerInfo.id);
+                              setCurrentPage(1);
+                            }}
+                            className="font-semibold text-[#145DA0] hover:underline cursor-pointer"
+                          >
+                            {officerInfo.name}
+                          </button>
+                        ) : (
+                          <Link
+                            to={`/kabag/kinerja?tab=detail&officerId=${officerInfo.id}`}
+                            className="font-semibold text-[#145DA0] hover:underline"
+                          >
+                            {officerInfo.name}
+                          </Link>
+                        )
                       ) : (
                         <span className="font-semibold text-slate-700">{officerInfo.name}</span>
                       )}
@@ -792,22 +1009,26 @@ export default function KabagVictimList() {
                       <span className="text-slate-400">Tgl Masuk RS:</span>
                       <span className="text-slate-600">{formatDateShort(v.tanggalMasukRs || v.tanggalInformasiDiterima)}</span>
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
-                      <span className="text-slate-400">Status Pemantauan:</span>
-                      <div>{renderMonitoringStatus(v)}</div>
-                    </div>
+                    {!isPelayanan && (
+                      <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
+                        <span className="text-slate-400">Status Pemantauan:</span>
+                        <div>{renderMonitoringStatus(v)}</div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedVictim(v)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#145DA0] bg-blue-50 hover:bg-blue-100 transition-colors"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Lihat Detail Korban</span>
-                    </button>
-                  </div>
+                  {!isPelayanan && (
+                    <div className="flex items-center justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVictim(v)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#145DA0] bg-blue-50 hover:bg-blue-100 transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Lihat Detail Korban</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })

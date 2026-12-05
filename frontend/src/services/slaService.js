@@ -506,8 +506,7 @@ export function getVictimSlaUrgencyTier(victim, referenceDate = new Date()) {
     victim.kondisiTerakhir === 'Pulang' ||
     victim.kondisiTerakhir === 'Selesai' ||
     victim.kondisiTerakhir === 'Meninggal Dunia' ||
-    victim.statusPemantauan === 'Selesai Dipantau' ||
-    victim.statusTindakLanjut === 'Sudah Selesai';
+    victim.statusPemantauan === 'Selesai Dipantau';
 
   if (isDone) {
     const closedTime = new Date(
@@ -567,13 +566,13 @@ export function getVictimSlaUrgencyTier(victim, referenceDate = new Date()) {
     };
   }
 
-  // ── PRIORITAS 3: TEPAT WAKTU (MASIH AMAN > 24 JAM) ──
+  // ── PRIORITAS 3 & 4: TEPAT WAKTU (Dalam Pemantauan di atas Belum Dipantau, keduanya di atas Selesai) ──
   const deadline = (!hasFirstVisit && fSla.deadline) || mSla.deadline || mSla.dueDate || (victim.batasWaktu ? new Date(victim.batasWaktu) : null);
   const deadlineTime = deadline ? new Date(deadline).getTime() : Infinity;
   const remaining = !hasFirstVisit ? (fSla.diffHours || 72) : (mSla.hoursRemaining || 72);
 
   return {
-    tier: 3, // TEPAT WAKTU = TIER 3
+    tier: hasFirstVisit ? 3 : 4, // 3 = Dalam Pemantauan, 4 = Belum Dipantau
     remainingHours: remaining,
     status: 'TEPAT_WAKTU',
     deadline,
@@ -619,9 +618,9 @@ export function compareVictimsBySlaPriority(victimA, victimB, referenceDate = ne
     return (pA.remainingHours || 0) - (pB.remainingHours || 0);
   }
 
-  // 4. Jika sama-sama Tepat Waktu (Tier 3):
+  // 4. Jika sama-sama Tepat Waktu (Tier 3 Dalam Pemantauan / Tier 4 Belum Dipantau):
   // Diurutkan dari tenggat terdekat
-  if (pA.tier === 3) {
+  if (pA.tier === 3 || pA.tier === 4) {
     const timeA = pA.time != null && !isNaN(pA.time) ? pA.time : Infinity;
     const timeB = pB.time != null && !isNaN(pB.time) ? pB.time : Infinity;
     if (timeA !== timeB) {

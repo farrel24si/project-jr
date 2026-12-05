@@ -70,7 +70,7 @@ if (typeof window !== 'undefined') {
           const stripped = k.replace(SESSION_CACHE_PREFIX, '').replace(LOCAL_CACHE_PREFIX, '');
           if (/^\d+$/.test(stripped)) {
             store.removeItem(k);
-          } else if (k.includes('VISIT') || k.includes('uploads') || k.includes('visit_')) {
+          } else if (k.includes('uploads')) {
             const val = store.getItem(k);
             if (val && val.startsWith('data:')) {
               store.removeItem(k);
@@ -92,7 +92,7 @@ if (typeof window !== 'undefined') {
               if (
                 /^\d+$/.test(kStr) ||
                 (typeof row.data === 'string' && row.data.startsWith('blob:')) ||
-                ((kStr.includes('VISIT') || kStr.includes('uploads') || kStr.includes('visit_')) &&
+                (kStr.includes('uploads') &&
                   typeof row.data === 'string' &&
                   row.data.startsWith('data:'))
               ) {
@@ -202,7 +202,7 @@ export function getCachedPhoto(key) {
       const stored =
         sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${normalizedKey}`) ||
         sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${rawKey}`);
-      if (stored) {
+      if (stored && !stored.startsWith('blob:')) {
         memoryPhotoCache.set(normalizedKey, stored);
         memoryPhotoCache.set(rawKey, stored);
         return stored;
@@ -216,7 +216,7 @@ export function getCachedPhoto(key) {
       const stored =
         localStorage.getItem(`${LOCAL_CACHE_PREFIX}${normalizedKey}`) ||
         localStorage.getItem(`${LOCAL_CACHE_PREFIX}${rawKey}`);
-      if (stored) {
+      if (stored && !stored.startsWith('blob:')) {
         memoryPhotoCache.set(normalizedKey, stored);
         memoryPhotoCache.set(rawKey, stored);
         return stored;
@@ -327,13 +327,50 @@ export async function loadAuthenticatedPhoto(src) {
       cachePhoto(targetPath, objectUrl);
       if (filename) cachePhoto(filename, objectUrl);
 
+      // Simpan versi data: URL ke IndexedDB/localStorage sebagai fallback persisten
+      if (blob.size < 1500000 && typeof FileReader !== 'undefined') {
+        try {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const dataUrl = typeof reader.result === 'string' ? reader.result : null;
+            if (dataUrl && dataUrl.startsWith('data:')) {
+              cachePhoto(src, dataUrl);
+              cachePhoto(targetPath, dataUrl);
+              if (filename) cachePhoto(filename, dataUrl);
+            }
+          };
+          reader.readAsDataURL(blob);
+        } catch (_) {}
+      }
+
       return objectUrl;
     } catch (err) {
       console.warn(`[photoService] Error fetching authenticated photo ${baseUrl}:`, err.message);
     }
   }
 
-  return getCachedPhoto(src) || getCachedPhoto(filename) || null;
+  // Fallback ke cache sinkron maupun IndexedDB jika server offline / file belum tersedia
+  const syncFallback = getCachedPhoto(src) || getCachedPhoto(filename);
+  if (syncFallback) return syncFallback;
+
+  const db = await getDb();
+  if (db) {
+    const dbFallback = await new Promise((res) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const keyToTry = filename || src;
+        const req = store.get(keyToTry);
+        req.onsuccess = () => res(req.result?.data || null);
+        req.onerror = () => res(null);
+      } catch (_) {
+        res(null);
+      }
+    });
+    if (dbFallback) return dbFallback;
+  }
+
+  return null;
 }
 
 export default {

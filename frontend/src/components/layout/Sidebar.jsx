@@ -10,11 +10,12 @@ import {
   History,
   LogOut,
   FileText,
-  User
+  User,
+  Activity
 } from 'lucide-react';
 
 export default function Sidebar({ isOpen, onClose }) {
-  const { isPetugas, isKabag, currentUser, logout } = useAuth();
+  const { isPetugas, isKabag, isPelayanan, currentUser, logout } = useAuth();
   const navigate = useNavigate();
 
   const kabagLinks = [
@@ -80,7 +81,33 @@ export default function Sidebar({ isOpen, onClose }) {
     }
   ];
 
-  const links = isKabag ? kabagLinks : petugasLinks;
+  const pelayananLinks = [
+    {
+      to: '/pelayanan',
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      end: true
+    },
+    {
+      to: '/pelayanan/korban',
+      label: 'Daftar Korban',
+      icon: Users
+    },
+    {
+      to: '/pelayanan/petugas',
+      label: 'Data Petugas',
+      icon: UserCheck
+    },
+    {
+      to: '/pelayanan/profil',
+      label: 'Akun Saya',
+      icon: User
+    }
+  ];
+
+  const isPelayananRole = isPelayanan || currentUser?.role === 'admin_pelayanan';
+  const isManagementRole = isKabag || currentUser?.role === 'super_admin';
+  const links = isPelayananRole ? pelayananLinks : isManagementRole ? kabagLinks : petugasLinks;
 
   const handleLogout = async () => {
     await logout();
@@ -104,13 +131,13 @@ export default function Sidebar({ isOpen, onClose }) {
           isOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        {/* Top: Pure Logo Header (No Extra Text) */}
+        {/* Top: Logo Aplikasi SIMKOR-LAKA */}
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="h-16 sm:h-20 px-6 border-b border-slate-100 flex items-center justify-start shrink-0 overflow-hidden">
+          <div className="h-16 sm:h-20 px-5 border-b border-slate-100 flex items-center shrink-0 overflow-hidden">
             <img
-              src="/img/logo-SIMKORP.png"
-              alt="Logo SIMKORP"
-              className="h-20 sm:h-22 w-auto max-w-[180px] object-contain object-left"
+              src="/img/logo-SIMKOR-Laka.png"
+              alt="SIMKOR-LAKA"
+              className="w-28 sm:w-32 h-auto object-contain"
             />
           </div>
 

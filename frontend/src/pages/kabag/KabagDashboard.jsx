@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import {
   Users,
   CheckCircle2,
@@ -21,6 +22,8 @@ import {
   AlertCircle
 } from 'lucide-react';
 import {
+  AreaChart,
+  Area,
   LineChart,
   Line,
   BarChart,
@@ -46,7 +49,7 @@ import {
   evaluateOfficerKpi
 } from '../../services/slaService';
 import { isVictimFinished } from '../../utils/monitoringStatus';
-import { formatDateTimeIndo as formatDateTime } from '../../utils/dateUtils';
+import { formatDateIndo, formatDateTimeIndo as formatDateTime, parseDateSafe } from '../../utils/dateUtils';
 
 const MONTH_NAMES_INDO = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -55,6 +58,8 @@ const MONTH_NAMES_INDO = [
 
 export default function KabagDashboard() {
   const navigate = useNavigate();
+  const { isPelayanan } = useAuth();
+  const basePath = isPelayanan ? '/pelayanan' : '/kabag';
 
   // ── 1. STATE DATA & FILTER ──
   const now = new Date();
@@ -63,7 +68,7 @@ export default function KabagDashboard() {
 
   const [victims, setVictims] = useState(() => storageService.getVictims());
   const [selectedYear, setSelectedYear] = useState(() => String(currentYearNum));
-  const [filterPeriod, setFilterPeriod] = useState('THIS_YEAR'); // THIS_YEAR, THIS_MONTH, LAST_MONTH, SIX_MONTHS, ALL, CUSTOM
+  const [filterPeriod, setFilterPeriod] = useState('ALL'); // THIS_YEAR, THIS_MONTH, LAST_MONTH, SIX_MONTHS, ALL, CUSTOM
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [selectedOfficerFilter, setSelectedOfficerFilter] = useState('ALL');
@@ -154,8 +159,8 @@ export default function KabagDashboard() {
       if (datesToCheck.length === 0) return false;
 
       return datesToCheck.some((dateStr) => {
-        const d = new Date(dateStr);
-        if (isNaN(d.getTime())) return false;
+        const d = parseDateSafe(dateStr);
+        if (!d) return false;
         const year = d.getFullYear();
         const month = d.getMonth();
 
@@ -192,12 +197,31 @@ export default function KabagDashboard() {
   const summaryKpis = useMemo(() => {
     let totalTepat = 0;
     let totalTerlambat = 0;
+    const tepatItems = [];
+    const terlambatItems = [];
+    const dalamPemantauanItems = [];
+    const selesaiItems = [];
+    const perluTindakLanjutItems = [];
     const seenVisits = new Set();
     const targetYearNum = Number(selectedYear);
     const nowRef = new Date();
 
     periodFilteredVictims.forEach((v) => {
       if (v.statusPemantauan === 'Diarsipkan' || v.status_pemantauan === 'Diarsipkan') return;
+
+      const finished = isVictimFinished(v);
+      const itemBase = {
+        victim: v,
+        victimId: v.id,
+        namaKorban: v.nama || '—',
+        rumahSakit: v.rumahSakit || '—',
+        petugasNama: v.namaPetugas || v.petugasNama || 'Belum Ditugaskan'
+      };
+      if (finished) {
+        selesaiItems.push({ ...itemBase, detail: v.statusPemantauan || v.kondisiTerakhir || 'Selesai' });
+      } else {
+        dalamPemantauanItems.push({ ...itemBase, detail: v.statusPemantauan || 'Dalam Pemantauan' });
+      }
 
       const hasFirstDone = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
 
@@ -220,8 +244,21 @@ export default function KabagDashboard() {
               if (!seenVisits.has(kId)) {
                 seenVisits.add(kId);
                 const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama, d);
-                if (fSla.wasLate) totalTerlambat++;
-                else totalTepat++;
+                const visitEntry = {
+                  victim: v,
+                  victimId: v.id,
+                  namaKorban: v.nama || '—',
+                  rumahSakit: v.kunjunganPertama.rumahSakit || v.rumahSakit || '—',
+                  petugasNama: v.kunjunganPertama.petugasNama || v.namaPetugas || 'Belum Ditugaskan',
+                  detail: `Kunjungan Pertama • ${formatDateIndo(d)}`
+                };
+                if (fSla.wasLate) {
+                  totalTerlambat++;
+                  terlambatItems.push(visitEntry);
+                } else {
+                  totalTepat++;
+                  tepatItems.push(visitEntry);
+                }
               }
             }
           }
@@ -251,10 +288,20 @@ export default function KabagDashboard() {
             const aId = act.id || `${v.id}-${act.tanggalKunjungan || act.tanggal || ''}-${act.nomorKunjungan || ''}`;
             if (!seenVisits.has(aId)) {
               seenVisits.add(aId);
+              const visitEntry = {
+                victim: v,
+                victimId: v.id,
+                namaKorban: v.nama || '—',
+                rumahSakit: act.rumahSakit || v.rumahSakit || '—',
+                petugasNama: act.petugasNama || v.namaPetugas || 'Belum Ditugaskan',
+                detail: `${act.jenisAktivitas || 'Pemantauan Berkala'} • ${formatDateIndo(d)}`
+              };
               if (act.wasLate || act.terlambat || (typeof act.statusKunjungan === 'string' && act.statusKunjungan.toLowerCase().includes('terlambat'))) {
                 totalTerlambat++;
+                terlambatItems.push(visitEntry);
               } else {
                 totalTepat++;
+                tepatItems.push(visitEntry);
               }
             }
           }
@@ -271,6 +318,25 @@ export default function KabagDashboard() {
           Boolean(v.activePendingVisit?.isOverdue3Days);
         if (isPendingOverdue) {
           totalTerlambat++;
+          terlambatItems.push({
+            victim: v,
+            victimId: v.id,
+            namaKorban: v.nama || '—',
+            rumahSakit: v.rumahSakit || '—',
+            petugasNama: v.namaPetugas || v.petugasNama || 'Belum Ditugaskan',
+            detail: 'Menunggu Kunjungan (Melewati Batas SLA 72 Jam)'
+          });
+        }
+        const needsFollowUp = isPendingOverdue || (!hasFirstDone && fSla.isApproaching) || (hasFirstDone && mSla?.isApproaching);
+        if (needsFollowUp) {
+          perluTindakLanjutItems.push({
+            victim: v,
+            victimId: v.id,
+            namaKorban: v.nama || '—',
+            rumahSakit: v.rumahSakit || '—',
+            petugasNama: v.namaPetugas || v.petugasNama || 'Belum Ditugaskan',
+            detail: isPendingOverdue ? 'Melewati Batas SLA (> 72 Jam)' : 'Mendekati Batas SLA'
+          });
         }
       }
     });
@@ -283,11 +349,96 @@ export default function KabagDashboard() {
     return {
       totalKorban: periodFilteredVictims.length,
       totalPetugas: officers.length,
-      kepatuhanSla: kepatuhanSlaPct,
+      totalKunjungan: totalTepat + totalTerlambat,
       totalTepat,
-      kunjunganTerlambat: totalTerlambat
+      kepatuhanSla: kepatuhanSlaPct,
+      kunjunganTerlambat: totalTerlambat,
+      dalamPemantauan: dalamPemantauanItems.length,
+      selesaiDipantau: selesaiItems.length,
+      perluTindakLanjut: perluTindakLanjutItems.length,
+      tepatItems,
+      terlambatItems,
+      dalamPemantauanItems,
+      selesaiItems,
+      perluTindakLanjutItems
     };
   }, [periodFilteredVictims, officers, filterPeriod, selectedYear]);
+
+  const pelayananVictimStats = useMemo(() => {
+    let dirawat = 0;
+    let selesai = 0;
+    let dirujuk = 0;
+    let meninggal = 0;
+    const byHospitalMap = new Map();
+
+    periodFilteredVictims.forEach((v) => {
+      const k = String(v.kondisiTerakhir || '').trim().toLowerCase();
+      const finished = isVictimFinished(v);
+      const isMd = k === 'meninggal dunia' || Boolean(v.tanggalMeninggal);
+      const isRef =
+        !v.isRawatLanjutan &&
+        !v.rawatLanjutanDariPulang &&
+        v.statusPerawatan !== 'Rawat Lanjutan' &&
+        (k.startsWith('dirujuk') ||
+          String(v.statusPemantauan || '').trim().toLowerCase().startsWith('dirujuk') ||
+          v.statusPerawatan === 'Rujukan' ||
+          (Array.isArray(v.riwayatRujukan) && v.riwayatRujukan.length > 0));
+
+      if (isMd) meninggal++;
+      else if (finished) selesai++;
+      else if (isRef) dirujuk++;
+      else dirawat++;
+
+      const rsName = String(v.rumahSakit || v.rumah_sakit || 'Tanpa Nama RS').trim();
+      const key = rsName.toLowerCase();
+      if (!byHospitalMap.has(key)) {
+        byHospitalMap.set(key, {
+          rumahSakit: rsName,
+          dirawat: 0,
+          selesai: 0,
+          dirujuk: 0,
+          meninggal: 0,
+          total: 0
+        });
+      }
+      const entry = byHospitalMap.get(key);
+      entry.total += 1;
+      if (isMd) entry.meninggal += 1;
+      else if (finished) entry.selesai += 1;
+      else if (isRef) entry.dirujuk += 1;
+      else entry.dirawat += 1;
+    });
+
+    const hospitalRows = Array.from(byHospitalMap.values()).sort((a, b) => b.total - a.total);
+    return {
+      total: periodFilteredVictims.length,
+      dirawat,
+      selesai,
+      dirujuk,
+      meninggal,
+      hospitalRows
+    };
+  }, [periodFilteredVictims]);
+
+  const pelayananMonthlyTrend = useMemo(() => {
+    const targetYear = Number(selectedYear) || new Date().getFullYear();
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const counts = Array(12).fill(0);
+
+    periodFilteredVictims.forEach((v) => {
+      const raw = v.tanggalMasukRs || v.tanggalInformasiDiterima || v.tanggalKecelakaan;
+      const d = parseDateSafe(raw);
+      if (!d) return;
+      if (filterPeriod === 'ALL' || d.getFullYear() === targetYear) {
+        counts[d.getMonth()] += 1;
+      }
+    });
+
+    return shortMonths.map((bulan, idx) => ({
+      bulan,
+      totalKorban: counts[idx]
+    }));
+  }, [periodFilteredVictims, selectedYear, filterPeriod]);
 
   // ── 4. SECTION 2: GRAFIK PERBANDINGAN KINERJA PETUGAS ──
   const officerComparisonData = useMemo(() => {
@@ -353,16 +504,43 @@ export default function KabagDashboard() {
     const total = tepat + terlambat;
     const pctNum = total > 0 ? (tepat / total) * 100 : 100;
     const pctFormatted = total > 0 ? pctNum.toFixed(1).replace('.', ',') : '0,0';
+    const tepatPct = total > 0 ? Math.round((tepat / total) * 100) : 0;
+    const terlambatPct = total > 0 ? Math.round((terlambat / total) * 100) : 0;
+
+    const sortedTepat = officerComparisonData
+      .filter((o) => (o.kunjunganTepat || 0) > 0)
+      .sort((a, b) => b.kunjunganTepat - a.kunjunganTepat || (b.persentaseSla ?? 0) - (a.persentaseSla ?? 0));
+    const sortedTerlambat = officerComparisonData
+      .filter((o) => (o.kunjunganTerlambat || 0) > 0)
+      .sort((a, b) => b.kunjunganTerlambat - a.kunjunganTerlambat || (a.persentaseSla ?? 100) - (b.persentaseSla ?? 100));
 
     const pieData = total > 0
       ? [
-          { name: 'Tepat Waktu', value: tepat, color: '#0B4B9C' },
-          { name: 'Terlambat', value: terlambat, color: '#B45309' }
+          {
+            name: 'Tepat Waktu',
+            value: tepat,
+            pct: tepatPct,
+            color: '#0B4B9C',
+            dotColor: '#3B82F6',
+            topOfficers: sortedTepat.slice(0, 5),
+            extraCount: Math.max(0, sortedTepat.length - 5),
+            extraVisits: sortedTepat.slice(5).reduce((s, o) => s + (o.kunjunganTepat || 0), 0)
+          },
+          {
+            name: 'Terlambat',
+            value: terlambat,
+            pct: terlambatPct,
+            color: '#B45309',
+            dotColor: '#EA580C',
+            topOfficers: sortedTerlambat.slice(0, 5),
+            extraCount: Math.max(0, sortedTerlambat.length - 5),
+            extraVisits: sortedTerlambat.slice(5).reduce((s, o) => s + (o.kunjunganTerlambat || 0), 0)
+          }
         ]
-      : [{ name: 'Belum Ada Data', value: 1, color: '#E2E8F0' }];
+      : [{ name: 'Belum Ada Data', value: 1, pct: 0, color: '#E2E8F0', dotColor: '#94A3B8', topOfficers: [], extraCount: 0, extraVisits: 0 }];
 
     return { tepat, terlambat, total, pctFormatted, pieData };
-  }, [summaryKpis]);
+  }, [summaryKpis, officerComparisonData]);
 
   const workloadDistribution = useMemo(() => {
     let totalSelesai = 0;
@@ -525,6 +703,20 @@ export default function KabagDashboard() {
     return monthlyTrends.some((m) => m.total > 0);
   }, [monthlyTrends]);
 
+  // Arah tren Kepatuhan SLA (naik = hijau ▲, turun = merah ▼)
+  const slaTrendDirection = useMemo(() => {
+    const validMonths = monthlyTrends.filter((m) => m.kepatuhanSla !== null && m.kepatuhanSla !== undefined);
+    if (validMonths.length >= 2) {
+      const latest = validMonths[validMonths.length - 1].kepatuhanSla;
+      const prev = validMonths[validMonths.length - 2].kepatuhanSla;
+      return latest >= prev ? 'up' : 'down';
+    }
+    if (summaryKpis.kepatuhanSla !== null && summaryKpis.kepatuhanSla !== undefined) {
+      return summaryKpis.kepatuhanSla >= 95 ? 'up' : 'down';
+    }
+    return null;
+  }, [monthlyTrends, summaryKpis.kepatuhanSla]);
+
   // ── 6. SECTION 4: RANKING KINERJA PETUGAS (MURNI BERDASARKAN KEPATUHAN SLA & KETEPATAN WAKTU) ──
   const officerRankings = useMemo(() => {
     return [...officerComparisonData].sort((a, b) => {
@@ -652,10 +844,12 @@ export default function KabagDashboard() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-            Dashboard Kepala Bagian
+            {isPelayanan ? 'Dashboard Bagian Pelayanan' : 'Dashboard Kepala Bagian'}
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Monitoring &amp; Evaluasi Kinerja Petugas Jasa Raharja
+            {isPelayanan
+              ? 'Rekapitulasi Jumlah Korban & Rumah Sakit Penanganan Jasa Raharja'
+              : 'Monitoring & Evaluasi Kinerja Petugas Jasa Raharja'}
           </p>
         </div>
 
@@ -722,24 +916,232 @@ export default function KabagDashboard() {
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
-
-          {/* Export Laporan */}
-          <button
-            type="button"
-            onClick={() => alert(`Mengekspor Laporan Evaluasi Kinerja Petugas Kabag (${filterPeriod} ${selectedYear})...`)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#145DA0] hover:bg-[#0A3981] text-white shadow-2xs transition-colors shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export</span>
-          </button>
         </div>
       </div>
 
+      {/* ── 1. RINGKASAN DASHBOARD ── */}
+      {isPelayanan ? (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            {/* Card 1: Total Korban */}
+            <Link
+              to={`${basePath}/korban`}
+              className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-blue-300 transition-all cursor-pointer block group"
+            >
+              <div className="flex items-start sm:items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-[#145DA0] transition-colors leading-tight">
+                  Total Korban
+                </span>
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-50 text-[#145DA0] flex items-center justify-center shrink-0 border border-blue-100 group-hover:bg-[#145DA0] group-hover:text-white transition-colors">
+                  <Users className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+                <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight">
+                  {pelayananVictimStats.total}
+                </span>
+                <span className="text-[10px] text-slate-400 group-hover:text-[#145DA0] font-semibold flex items-center gap-0.5">
+                  <span>Daftar Korban</span>
+                  <ChevronRight className="w-3 h-3" />
+                </span>
+              </div>
+            </Link>
+
+            {/* Card 2: Masih Dirawat */}
+            <Link
+              to={`${basePath}/korban`}
+              className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-sky-300 transition-all cursor-pointer block group"
+            >
+              <div className="flex items-start sm:items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-sky-700 transition-colors leading-tight">
+                  Masih Dirawat
+                </span>
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0 border border-sky-100 group-hover:bg-sky-600 group-hover:text-white transition-colors">
+                  <Building2 className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+                <span className="text-2xl sm:text-3xl font-black text-sky-700 font-mono tracking-tight">
+                  {pelayananVictimStats.dirawat}
+                </span>
+                <span className="text-[10px] text-slate-400 font-semibold">Pasien Aktif</span>
+              </div>
+            </Link>
+
+            {/* Card 3: Selesai / Pulang */}
+            <Link
+              to={`${basePath}/korban`}
+              className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-emerald-300 transition-all cursor-pointer block group"
+            >
+              <div className="flex items-start sm:items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-emerald-700 transition-colors leading-tight">
+                  Selesai / Pulang
+                </span>
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+                <span className="text-2xl sm:text-3xl font-black text-emerald-600 font-mono tracking-tight">
+                  {pelayananVictimStats.selesai}
+                </span>
+                <span className="text-[10px] text-slate-400 font-semibold">Sudah Pulang</span>
+              </div>
+            </Link>
+
+            {/* Card 4: Total Petugas */}
+            <Link
+              to={`${basePath}/petugas`}
+              className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-purple-300 transition-all cursor-pointer block group"
+            >
+              <div className="flex items-start sm:items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-purple-700 transition-colors leading-tight">
+                  Total Petugas
+                </span>
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100 group-hover:bg-purple-600 group-hover:text-white transition-colors">
+                  <UserCheck className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
+                <span className="text-2xl sm:text-3xl font-black text-slate-900 font-mono tracking-tight">
+                  {summaryKpis.totalPetugas}
+                </span>
+                <span className="text-[10px] text-slate-400 group-hover:text-purple-600 font-semibold flex items-center gap-0.5">
+                  <span>Data Petugas</span>
+                  <ChevronRight className="w-3 h-3" />
+                </span>
+              </div>
+            </Link>
+          </div>
+
+          {/* Grafik Gelombang: Total Korban per Bulan */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-[#145DA0]" />
+                  <span>Grafik Total Korban per Bulan</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tren jumlah korban kecelakaan yang masuk rumah sakit sepanjang tahun {selectedYear}
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-600 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
+                Tahun {selectedYear}
+              </span>
+            </div>
+
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={pelayananMonthlyTrend} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="pelayananKorbanGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#145DA0" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#145DA0" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="bulan"
+                    tick={{ fontSize: 11, fill: '#64748B', fontWeight: 600 }}
+                    axisLine={{ stroke: '#CBD5E1' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: '#64748B' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '12px',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '12px',
+                      boxShadow: '0 4px 12px rgba(15,23,42,0.08)'
+                    }}
+                    formatter={(value) => [`${value} Korban`, 'Total Korban']}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="totalKorban"
+                    name="Total Korban"
+                    stroke="#145DA0"
+                    strokeWidth={2.5}
+                    fillOpacity={1}
+                    fill="url(#pelayananKorbanGradient)"
+                    activeDot={{ r: 5, fill: '#145DA0', stroke: '#ffffff', strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Ringkasan Jumlah Korban per Rumah Sakit */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-[#145DA0]" />
+                  <span>Jumlah Korban per Rumah Sakit</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Rekapitulasi jumlah korban kecelakaan berdasarkan rumah sakit penanganan.
+                </p>
+              </div>
+              <Link
+                to={`${basePath}/korban`}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#145DA0] hover:text-[#0A3981]"
+              >
+                <span>Lihat Daftar Korban</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50/90 text-slate-600 font-bold border-b border-slate-200 uppercase text-[10px] tracking-wider">
+                  <tr>
+                    <th className="py-3 px-4 text-center w-12">No</th>
+                    <th className="py-3 px-4">Rumah Sakit</th>
+                    <th className="py-3 px-4 text-center">Masih Dirawat</th>
+                    <th className="py-3 px-4 text-center">Selesai Pulang</th>
+                    <th className="py-3 px-4 text-center">Dirujuk</th>
+                    <th className="py-3 px-4 text-center">Meninggal Dunia</th>
+                    <th className="py-3 px-4 text-center">Total Korban</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pelayananVictimStats.hospitalRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        Belum ada data korban pada periode yang dipilih.
+                      </td>
+                    </tr>
+                  ) : (
+                    pelayananVictimStats.hospitalRows.map((row, idx) => (
+                      <tr key={row.rumahSakit} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 text-center font-mono text-slate-400">{idx + 1}</td>
+                        <td className="py-3 px-4 font-bold text-slate-900">{row.rumahSakit}</td>
+                        <td className="py-3 px-4 text-center font-mono font-semibold text-sky-700">{row.dirawat}</td>
+                        <td className="py-3 px-4 text-center font-mono font-semibold text-emerald-700">{row.selesai}</td>
+                        <td className="py-3 px-4 text-center font-mono font-semibold text-purple-700">{row.dirujuk}</td>
+                        <td className="py-3 px-4 text-center font-mono font-semibold text-rose-700">{row.meninggal}</td>
+                        <td className="py-3 px-4 text-center font-mono font-black text-slate-900">{row.total}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
       {/* ── 1. RINGKASAN DASHBOARD (4 CARD UTAMA - ANGKA BESAR & MINIMALIS, TERHUBUNG LANGSUNG) ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Total Korban -> Link ke /kabag/korban */}
         <Link
-          to="/kabag/korban"
+          to={`${basePath}/korban`}
           className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-blue-300 transition-all cursor-pointer block group"
           title="Buka Daftar Korban"
         >
@@ -764,7 +1166,7 @@ export default function KabagDashboard() {
 
         {/* Card 2: Total Petugas -> Link ke /kabag/petugas */}
         <Link
-          to="/kabag/petugas"
+          to={`${basePath}/petugas`}
           className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-purple-300 transition-all cursor-pointer block group"
           title="Buka Direktori Petugas"
         >
@@ -789,7 +1191,7 @@ export default function KabagDashboard() {
 
         {/* Card 3: Kepatuhan SLA -> Link ke /kabag/kinerja?tab=ringkasan */}
         <Link
-          to="/kabag/kinerja?tab=ringkasan"
+          to={`${basePath}/kinerja?tab=ringkasan`}
           className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-emerald-300 transition-all cursor-pointer block group"
           title="Buka Ringkasan Kinerja Petugas"
         >
@@ -802,13 +1204,27 @@ export default function KabagDashboard() {
             </div>
           </div>
           <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
-            <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight ${
-              summaryKpis.kepatuhanSla === null
-                ? 'text-slate-400'
-                : (summaryKpis.kepatuhanSla >= 90 ? 'text-emerald-600' : (summaryKpis.kepatuhanSla >= 80 ? 'text-amber-600' : 'text-rose-600'))
-            }`}>
-              {summaryKpis.kepatuhanSla === null ? 'N/A' : `${summaryKpis.kepatuhanSla}%`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight ${
+                summaryKpis.kepatuhanSla === null
+                  ? 'text-slate-400'
+                  : (summaryKpis.kepatuhanSla >= 95 ? 'text-emerald-600' : (summaryKpis.kepatuhanSla >= 85 ? 'text-amber-600' : 'text-orange-600'))
+              }`}>
+                {summaryKpis.kepatuhanSla === null ? 'N/A' : `${summaryKpis.kepatuhanSla}%`}
+              </span>
+              {summaryKpis.kepatuhanSla !== null && slaTrendDirection && (
+                <svg
+                  viewBox="0 0 16 12"
+                  className={`w-3.5 h-3 shrink-0 ${
+                    slaTrendDirection === 'up' ? 'text-emerald-600' : 'text-rose-600 rotate-180'
+                  }`}
+                  fill="currentColor"
+                  aria-label={slaTrendDirection === 'up' ? 'Naik' : 'Turun'}
+                >
+                  <path d="M7.15 1.2a1 1 0 0 1 1.7 0l5.9 9.2A1 1 0 0 1 13.9 12H2.1a1 1 0 0 1-.85-1.6l5.9-9.2z" />
+                </svg>
+              )}
+            </div>
             <span className="text-[10px] text-slate-400 group-hover:text-emerald-600 font-semibold flex items-center gap-0.5">
               <span>Evaluasi</span>
               <ChevronRight className="w-3 h-3" />
@@ -816,28 +1232,27 @@ export default function KabagDashboard() {
           </div>
         </Link>
 
-        {/* Card 4: Kunjungan Terlambat -> Link ke /kabag/monitoring */}
+        {/* Card 4: Kunjungan Terlambat -> Link ke /kabag/kinerja?tab=ringkasan */}
         <Link
-          to="/kabag/monitoring"
-          className="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-rose-300 transition-all cursor-pointer block group"
-          title="Buka Monitoring Kunjungan"
+          to={`${basePath}/kinerja?tab=ringkasan`}
+          className="w-full text-left bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-5 shadow-2xs hover:shadow-xs hover:border-orange-300 transition-all cursor-pointer block group"
         >
           <div className="flex items-start sm:items-center justify-between gap-2">
-            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-rose-700 transition-colors leading-tight">
+            <span className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider group-hover:text-orange-700 transition-colors leading-tight">
               Kunjungan Terlambat
             </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 border border-rose-100 group-hover:bg-rose-600 group-hover:text-white transition-colors">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0 border border-orange-100 group-hover:bg-orange-600 group-hover:text-white transition-colors">
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2.5 sm:mt-3 flex items-baseline justify-between">
             <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight ${
-              summaryKpis.kunjunganTerlambat > 0 ? 'text-rose-600' : 'text-slate-900'
+              summaryKpis.kunjunganTerlambat > 0 ? 'text-orange-600' : 'text-slate-900'
             }`}>
               {summaryKpis.kunjunganTerlambat}
             </span>
-            <span className="text-[10px] text-slate-400 group-hover:text-rose-600 font-semibold flex items-center gap-0.5">
-              <span>Monitoring</span>
+            <span className="text-[10px] text-slate-400 group-hover:text-orange-600 font-semibold flex items-center gap-0.5">
+              <span>Lihat Detail</span>
               <ChevronRight className="w-3 h-3" />
             </span>
           </div>
@@ -888,10 +1303,10 @@ export default function KabagDashboard() {
                   tickLine={{ stroke: '#CBD5E1' }}
                 />
                 <ReferenceLine
-                  y={90}
+                  y={95}
                   stroke="#10B981"
                   strokeDasharray="4 4"
-                  label={{ value: 'Target 90%', fill: '#059669', fontSize: 10, position: 'insideTopRight' }}
+                  label={{ value: 'Target 95%', fill: '#059669', fontSize: 10, position: 'insideTopRight' }}
                 />
                 <Tooltip
                   content={({ active, payload, label }) => {
@@ -1027,7 +1442,7 @@ export default function KabagDashboard() {
                       maxBarSize={42}
                       cursor="pointer"
                       onClick={(data) => {
-                        if (data && data.id) navigate(`/kabag/kinerja?tab=detail&officerId=${data.id}`);
+                        if (data && data.id) navigate(`${basePath}/kinerja?tab=detail&officerId=${data.id}`);
                       }}
                     >
                       {productivityData.rows.map((entry) => (
@@ -1075,12 +1490,52 @@ export default function KabagDashboard() {
                       ))}
                     </Pie>
                     <Tooltip
+                      wrapperStyle={{ zIndex: 50, pointerEvents: 'none' }}
                       content={({ active, payload }) => {
                         if (active && payload && payload.length && slaDonutSummary.total > 0) {
-                          const p = payload[0];
+                          const p = payload[0]?.payload;
+                          if (!p) return null;
+                          const isLateSlice = p.name === 'Terlambat';
+                          const list = p.topOfficers || [];
                           return (
-                            <div className="bg-slate-900 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-semibold shadow-lg">
-                              {p.name}: <span className="font-mono font-bold">{p.value}</span>
+                            <div className="bg-slate-900/95 text-white px-3.5 py-2.5 rounded-xl text-[11px] shadow-xl border border-slate-700/80 min-w-[235px]">
+                              <div className="flex items-center justify-center gap-1.5 font-bold text-xs">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: p.dotColor }}
+                                />
+                                <span>{p.name}</span>
+                              </div>
+                              <div className="text-center text-slate-300 text-[11px] mt-0.5">
+                                <span className="font-mono font-bold text-white">{p.value}</span> ({p.pct}%)
+                              </div>
+
+                              {list.length > 0 && (
+                                <div className="border-t border-slate-700/70 mt-2 pt-2 space-y-1.5">
+                                  {list.map((off) => (
+                                    <div key={off.id} className="flex items-center justify-between gap-3">
+                                      <span className="text-slate-100 font-medium truncate max-w-[115px]">
+                                        {off.nama}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-slate-300 shrink-0">
+                                        <strong className="text-white">
+                                          {isLateSlice ? off.kunjunganTerlambat : off.kunjunganTepat}
+                                        </strong>
+                                        {' · '}
+                                        <span className={off.persentaseSla != null && off.persentaseSla < 95 ? 'text-amber-300' : 'text-emerald-300'}>
+                                          SLA {off.persentaseSla != null ? `${off.persentaseSla}%` : '—'}
+                                        </span>
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {p.extraCount > 0 && (
+                                    <div className="pt-1 border-t border-slate-800 text-[10px] text-slate-400 flex items-center justify-between">
+                                      <span>dan {p.extraCount} petugas lainnya...</span>
+                                      <span className="font-mono">{p.extraVisits}</span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         }
@@ -1103,22 +1558,22 @@ export default function KabagDashboard() {
 
               {/* Right Legend Summary */}
               <div className="flex-1 w-full space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
+                <div className="w-full flex items-center justify-between px-2 py-1">
                   <span className="flex items-center gap-2 text-slate-600 font-medium">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#0B4B9C] shrink-0" />
                     <span>Tepat Waktu</span>
                   </span>
-                  <span className="font-bold font-mono text-slate-900">
+                  <span className="font-bold font-mono text-[#145DA0]">
                     {slaDonutSummary.tepat}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="w-full flex items-center justify-between px-2 py-1">
                   <span className="flex items-center gap-2 text-slate-600 font-medium">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#B45309] shrink-0" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#EA580C] shrink-0" />
                     <span>Terlambat</span>
                   </span>
-                  <span className="font-bold font-mono text-[#B45309]">
+                  <span className="font-bold font-mono text-orange-600">
                     {slaDonutSummary.terlambat}
                   </span>
                 </div>
@@ -1134,9 +1589,9 @@ export default function KabagDashboard() {
           </div>
 
           <div className="border-t border-slate-100 pt-2.5 mt-2 flex items-center justify-between text-[11px]">
-            <span className="text-slate-400 font-medium">Target minimum 85%</span>
+            <span className="text-slate-400 font-medium">Target minimum 95%</span>
             <Link
-              to="/kabag/kinerja"
+              to={`${basePath}/kinerja`}
               className="font-bold text-[#145DA0] hover:text-[#0A3981] inline-flex items-center gap-0.5"
             >
               <span>Detail SLA</span>
@@ -1189,7 +1644,7 @@ export default function KabagDashboard() {
               return (
                 <div
                   key={row.id}
-                  onClick={() => navigate(`/kabag/kinerja?tab=detail&officerId=${row.id}`)}
+                  onClick={() => navigate(`${basePath}/kinerja?tab=detail&officerId=${row.id}`)}
                   className="flex items-center gap-3 group cursor-pointer"
                   title="Klik untuk membuka detail kinerja petugas"
                 >
@@ -1279,7 +1734,7 @@ export default function KabagDashboard() {
                   {officerRankings.map((off, idx) => (
                     <tr
                       key={off.id}
-                      onClick={() => navigate(`/kabag/kinerja?tab=detail&officerId=${off.id}`)}
+                      onClick={() => navigate(`${basePath}/kinerja?tab=detail&officerId=${off.id}`)}
                       className="hover:bg-slate-50/70 transition-colors cursor-pointer group"
                     >
                       {/* Peringkat */}
@@ -1310,10 +1765,22 @@ export default function KabagDashboard() {
                             N/A
                           </span>
                         ) : (
-                          <span 
-                            className={off.persentaseSla >= 90 ? 'text-emerald-600' : (off.persentaseSla >= 80 ? 'text-amber-600' : 'text-rose-600')}
-                          >
-                            {off.persentaseSla}%
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className={off.persentaseSla >= 95 ? 'text-emerald-600' : (off.persentaseSla >= 85 ? 'text-amber-600' : 'text-rose-600')}
+                            >
+                              {off.persentaseSla}%
+                            </span>
+                            <svg
+                              viewBox="0 0 16 12"
+                              className={`w-2.5 h-2 shrink-0 ${
+                                off.persentaseSla >= 95 ? 'text-emerald-600' : 'text-rose-600 rotate-180'
+                              }`}
+                              fill="currentColor"
+                              aria-label={off.persentaseSla >= 95 ? 'Naik' : 'Turun'}
+                            >
+                              <path d="M7.15 1.2a1 1 0 0 1 1.7 0l5.9 9.2A1 1 0 0 1 13.9 12H2.1a1 1 0 0 1-.85-1.6l5.9-9.2z" />
+                            </svg>
                           </span>
                         )}
                       </td>
@@ -1358,7 +1825,7 @@ export default function KabagDashboard() {
           <div className="p-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <span className="text-[11px] text-slate-400 italic">Pilih baris untuk membuka detail rapor kinerja</span>
             <Link
-              to="/kabag/petugas"
+              to={`${basePath}/petugas`}
               className="font-bold text-[#145DA0] hover:text-[#0A3981] inline-flex items-center gap-1"
             >
               <span>Lihat Semua</span>
@@ -1463,7 +1930,7 @@ export default function KabagDashboard() {
           <div className="p-3 border-t border-slate-100 flex items-center justify-between text-xs">
             <span className="text-[11px] text-slate-400 italic">Klik baris korban untuk audit detail pemantauan</span>
             <Link
-              to="/kabag/monitoring"
+              to={`${basePath}/monitoring`}
               className="font-bold text-[#145DA0] hover:text-[#0A3981] inline-flex items-center gap-1"
             >
               <span>Daftar Monitoring Lengkap</span>
@@ -1472,6 +1939,8 @@ export default function KabagDashboard() {
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* ── DRAWER DETAIL KORBAN UNTUK AUDIT LANGSUNG KABAG ── */}
       {selectedVictimForDrawer && (

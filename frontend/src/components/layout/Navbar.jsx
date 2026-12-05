@@ -39,7 +39,8 @@ function formatRelativeTime(dateStr) {
 }
 
 export default function Navbar({ onToggleSidebar }) {
-  const { currentUser, isKabag, logout } = useAuth();
+  const { currentUser, isKabag: isKabagRole, isPelayanan, logout } = useAuth();
+  const isKabag = isKabagRole || isPelayanan;
   const navigate = useNavigate();
 
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
@@ -289,13 +290,15 @@ export default function Navbar({ onToggleSidebar }) {
     setNotifDropdownOpen(false);
 
     if (notif.victimId) {
-      if (isKabag) {
+      if (isPelayanan) {
+        navigate(`/pelayanan/korban/${notif.victimId}`);
+      } else if (isKabag) {
         navigate(`/kabag/monitoring?search=${encodeURIComponent(notif.victimName || notif.victimId)}`);
       } else {
         navigate(`/petugas/korban/${notif.victimId}`);
       }
     } else if (notif.officerId && isKabag) {
-      navigate(`/kabag/kinerja-petugas/${notif.officerId}`);
+      navigate(isPelayanan ? `/pelayanan/korban?officerId=${notif.officerId}` : `/kabag/kinerja-petugas/${notif.officerId}`);
     }
   };
 
@@ -370,8 +373,9 @@ export default function Navbar({ onToggleSidebar }) {
 
       {/* Right: Notifications & Profile */}
       <div className="flex items-center gap-2 sm:gap-3">
-        {/* Notification Bell with Dropdown */}
-        <div className="relative" ref={notifRef}>
+        {/* Notification Bell with Dropdown (Disembunyikan untuk Pelayanan) */}
+        {!isPelayanan && (
+          <div className="relative" ref={notifRef}>
           <button
             type="button"
             onClick={() => setNotifDropdownOpen((prev) => !prev)}
@@ -540,7 +544,7 @@ export default function Navbar({ onToggleSidebar }) {
                 <span className="text-[10px] text-slate-400">
                   Klik notifikasi untuk membuka rincian korban
                 </span>
-                {isKabag && (
+                {isKabagRole && (
                   <Link
                     to="/kabag/monitoring"
                     onClick={() => setNotifDropdownOpen(false)}
@@ -553,11 +557,12 @@ export default function Navbar({ onToggleSidebar }) {
             </div>
           )}
         </div>
+        )}
 
         {/* User Info - Menampilkan Sapaan Waktu & Nama Pengguna */}
-        <div className="flex items-center gap-1.5 sm:gap-2 pl-2 border-l border-slate-200">
+        <div className={`flex items-center gap-1.5 sm:gap-2 ${!isPelayanan ? 'pl-2 border-l border-slate-200' : ''}`}>
           <Link
-            to={isKabag ? '/kabag/profil' : '/petugas/profil'}
+            to={isPelayanan ? '/pelayanan/profil' : isKabagRole ? '/kabag/profil' : '/petugas/profil'}
             className="flex items-center px-2 sm:px-2.5 py-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer group"
             title="Akun Saya"
           >

@@ -1,92 +1,78 @@
-# Alur Kerja & Catatan Pembaruan Web (Frontend)
-**Sistem Monitoring Kunjungan Korban & Kinerja Petugas Lapangan**  
-**PT Jasa Raharja Kantor Wilayah Riau**
+# Catatan Update Frontend (SIMKOR-LAKA Jasa Raharja)
 
-Dokumen ini menjelaskan alur kerja aplikasi web sisi frontend secara menyeluruh sesuai pembaruan terbaru, mulai dari penerimaan data korban, 5 status pemantauan resmi, konsep **Episode Perawatan**, alur rujukan vs berobat ulang tanpa rujukan, pengecekan NIK anti-duplikasi, hingga tampilan laporan Kabag.
-
----
-
-## 1. Struktur 5 Status Pemantauan Resmi
-
-Status pemantauan korban dievaluasi secara konsisten di halaman Petugas, Dashboard Kabag, Detail Korban, dan Laporan berdasarkan 5 kategori berikut (`frontend/src/utils/monitoringStatus.js`, `MonitoringStatusBadge.jsx`):
-
-1. **`Belum Dipantau`**
-   - Korban baru masuk ke sistem (dari WhatsApp Bot atau input form) dan belum memiliki kunjungan fisik aktual dari petugas.
-   - Korban tetap muncul di daftar pemantauan petugas.
-2. **`Dalam Pemantauan`**
-   - Petugas sudah melakukan minimal 1 kunjungan fisik aktual dan korban masih menjalani perawatan.
-   - Setelah kunjungan pertama dilakukan dan korban masih dirawat, status menjadi `Dalam Pemantauan` (bukan `Selesai`).
-   - Status ini tetap terpisah dari indikator keterlambatan SLA (`Terlambat` / `Mendekati Tenggat` / `Tepat Waktu` pada `SlaBadge`).
-3. **`Selesai Pulang`**
-   - Korban telah diperbolehkan pulang oleh rumah sakit dan tidak memerlukan pemantauan lanjutan.
-   - Menyimpan tanggal pulang dari rumah sakit (`tanggalPulang`) serta tetap menyimpan seluruh riwayat kunjungan.
-   - Dapat diaktifkan kembali apabila korban kembali berobat dengan membuat Episode Perawatan baru.
-4. **`Selesai MD`**
-   - Korban dinyatakan meninggal dunia, lengkap dengan pencatatan tanggal dan jam meninggal dunia (WIB).
-   - Pemantauan dihentikan permanen dan seluruh riwayat sebelumnya tetap tersimpan.
-5. **`Selesai Tidak Bersedia`**
-   - Korban atau keluarga menyatakan tidak bersedia menggunakan jaminan Jasa Raharja.
-   - Menyimpan tanggal penolakan dan keterangan hasil konfirmasi, lalu korban keluar dari daftar pemantauan aktif.
-
-> **Ketentuan KPI & SLA (`slaService.js`):** Perhitungan KPI dan SLA hanya menghitung kunjungan fisik aktual (`isActualPhysicalVisit`), bukan perubahan status atau log aktivasi ulang pemantauan.
+**Tanggal**: 5 Desember 2026  
+**Cakupan**: Perubahan murni pada sisi **Frontend** (`frontend/src/`). Tidak ada perubahan pada `backend/` maupun `bot/`.
 
 ---
 
-## 2. Alur Episode Perawatan & Riwayat Korban
+## 1. Peran & Halaman Baru: Bagian Pelayanan (`admin_pelayanan`)
 
-Satu identitas korban (berdasarkan NIK) dapat memiliki lebih dari satu **Episode Perawatan** tanpa membuat data korban duplikat (`frontend/src/services/careHistoryService.js`, `RiwayatPerawatanTimeline.jsx`):
-
-### A. Alur Perawatan Normal & Kunjungan
-- Saat korban pertama kali masuk rumah sakit, sistem membentuk **Episode Perawatan 1** dengan status awal `Belum Dipantau` (`0 Kunjungan`).
-- Petugas mencatat kunjungan mulai dari **Kunjungan ke-1**, **Kunjungan ke-2**, dst. dalam episode yang sama.
-
-### B. Alur Rujukan Antar Rumah Sakit
-- Jika korban dirujuk ke rumah sakit lain, petugas RS asal memilih kondisi **Dirujuk** dan memilih rumah sakit tujuan.
-- Rujukan tetap berada di dalam **Episode Perawatan yang sama**:
-  - Nomor kunjungan **tetap berlanjut** (tidak reset ke 1).
-  - Riwayat kunjungan petugas RS asal (nama RS asal, nama petugas asal, tanggal, jam, hasil pemantauan) tetap tersimpan dan terlihat oleh petugas RS tujuan maupun Kabag.
-  - Penugasan aktif berpindah ke petugas RS tujuan.
-
-### C. Alur Korban Pulang & Kembali Berobat (RS Sama atau RS Berbeda)
-- Jika korban berstatus `Selesai Pulang` kemudian kembali berobat (baik di rumah sakit yang sama maupun rumah sakit berbeda **tanpa proses rujukan**):
-  - Data tetap berada pada **satu identitas korban yang sama** berdasarkan NIK.
-  - Sistem membentuk **Episode Perawatan baru** (Episode 2, dst.) dengan penugasan petugas mengikuti rumah sakit episode terbaru.
-  - Status episode baru dimulai dari **`Belum Dipantau`** (`0 Kunjungan`), dan kunjungan pada episode baru dimulai kembali dari **Kunjungan ke-1**.
-  - Episode baru **tidak** ditandai sebagai rujukan (`isNonReferralReadmission` pada `referralUtils.js`) apabila memang bukan rujukan resmi, serta tidak mengubah status episode sebelumnya menjadi `Dirujuk`.
-
-### D. Tampilan Riwayat Penanganan (Timeline & Tabel Kunjungan)
-- **Episode terbaru** selalu ditampilkan di posisi paling atas (terbuka otomatis), sedangkan **episode sebelumnya** berada di bawahnya secara kronologis dan dapat dibuka/tutup (*collapsible*).
-- Baik mode **Timeline (Bead Line)** maupun **Tabel Kunjungan** menggunakan sumber data episode yang sama (`groupCareEpisodes`):
-  - Pada mode **Tabel Kunjungan**, setiap episode memiliki baris header dengan tombol panah lipat di kolom **NO.** untuk membuka atau menutup daftar kunjungan episode tersebut.
-  - Setiap episode menampilkan nomor episode, tanggal mulai & selesai, status episode, rumah sakit, petugas penanggung jawab, daftar kunjungan beserta nomor urut per episode, riwayat rujukan (jika ada), dan keterangan penutupan episode.
+- **Akun & Autentikasi Lokal**:
+  - Email: `pelayanan@jasaraharja.co.id` | Sandi awal: `pelayanan123` (`frontend/src/context/AuthContext.jsx`, `frontend/src/pages/LoginPage.jsx`).
+  - Dukungan sesi lokal (`local-pelayanan-token`) serta pengecualian event `jr_auth_expired` untuk token lokal `local-*` agar sesi tidak ter-logout saat API backend merespons `401` (`frontend/src/services/api.js`, `frontend/src/context/AuthContext.jsx`).
+  - Mendukung pembaruan nomor HP dan kata sandi melalui menu **Akun Saya** (`frontend/src/pages/kabag/KabagProfilePage.jsx`).
+- **Routing & Navigasi**:
+  - Rute khusus `/pelayanan`, `/pelayanan/korban`, `/pelayanan/petugas`, dan `/pelayanan/profil` dengan menu sidebar **Dashboard**, **Daftar Korban**, **Data Petugas**, dan **Akun Saya** (`frontend/src/App.jsx`, `frontend/src/components/layout/Sidebar.jsx`).
+  - Rute `/pelayanan/kinerja` dan `/pelayanan/kinerja-petugas/:id` dialihkan ke `/pelayanan/korban` agar akun Pelayanan tidak diarahkan ke halaman evaluasi SLA.
+  - Ikon dan dropdown notifikasi di `Navbar.jsx` disembunyikan untuk akun Pelayanan.
 
 ---
 
+## 2. Dashboard Pelayanan & Kabag (`frontend/src/pages/kabag/KabagDashboard.jsx`)
 
-## 3. Alur Tambah Korban & Pengecekan NIK Anti-Duplikasi
-
-Pada modal **Tambah Korban** (`frontend/src/components/petugas/FormInputKorbanModal.jsx`):
-1. Petugas dapat mencari / mengecek NIK (16 digit) ke database melalui tombol **Cek NIK** maupun otomatis saat mengetik.
-2. **Jika NIK belum terdaftar:** petugas melanjutkan pengisian form dan menyimpan sebagai data korban baru.
-3. **Jika NIK sudah terdaftar:**
-   - Sistem menampilkan pemberitahuan bahwa korban sudah terdaftar dan **mengisi otomatis** (*auto-fill*) identitas korban sebelumnya (Nama, Usia, No. Telepon, Alamat, TKP, Tanggal Kecelakaan).
-   - Petugas tetap dapat mengisi form (RS saat ini, tanggal masuk, kunjungan awal) tanpa diblokir.
-   - Saat klik **Simpan**, dilakukan pengecekan ulang NIK sebelum penyimpanan; sistem **tidak** membuat data korban baru, melainkan menggabungkannya ke identitas korban yang sudah ada sebagai **Episode Perawatan baru** (atau melanjutkan pemantauan).
+- **Dashboard Pelayanan (`isPelayanan`)**:
+  - Menampilkan 4 kartu ringkasan jumlah korban (**Total Korban**, **Masih Dirawat**, **Selesai / Pulang**, **Total Petugas**) tanpa kartu/tabel/grafik SLA.
+  - Menambahkan grafik gelombang (**AreaChart** `type="monotone"`) untuk **Grafik Total Korban per Bulan** menggunakan `parseDateSafe` berdasarkan `periodFilteredVictims`.
+  - Menambahkan tabel rekap **Jumlah Korban per Rumah Sakit**.
+- **Dashboard Kabag**:
+  - Menambahkan indikator segitiga tren (`▲` hijau saat naik / `>= 95%`, `▼` merah saat turun) pada kartu **Kepatuhan SLA** dan kolom **SLA (%)** di tabel **Ranking Kinerja Petugas**.
+- **Sinkronisasi Data**:
+  - Filter periode default dashboard diset ke `ALL` dan parsing tanggal diseragamkan memakai `parseDateSafe` agar angka **Total Korban** sinkron dengan halaman Daftar Korban dan Data Petugas.
 
 ---
 
-## 4. Ringkasan Pembaruan UI & Laporan Terbaru
+## 3. Daftar Korban Pelayanan & Kabag (`frontend/src/pages/kabag/KabagVictimList.jsx`)
 
-1. **Navbar & Notifikasi Real-Time (`Navbar.jsx`):**
-   - Lonceng notifikasi aktif untuk korban baru (`Belum Dipantau`), pasien mendekati tenggat / terlambat SLA, serta rujukan masuk.
-   - Pill tanggal dan jam **WIB** real-time terintegrasi langsung di navbar.
-2. **Identitas & Halaman Profil (`index.html`, `Sidebar.jsx`, `KabagProfilePage.jsx`, `PetugasProfilePage.jsx`):**
-   - Open Graph & favicon memakai logo bulat resmi SIMKORP berlatar putih (`/img/logo-SIMKORP-bulat.png`).
-   - Halaman profil menggunakan judul bersih **Akun Saya** tanpa ikon/emoji berlebihan.
-3. **Detail Korban Lebih Ringkas (`PetugasVictimDetail.jsx`, `VictimDetailDrawer.jsx`):**
-   - Menghilangkan baris *Sumber Informasi* dan *Jenis Kelamin* (menampilkan *Usia*) agar kartu informasi lebih bersih.
-   - Pada korban `Selesai Pulang`, tersedia tombol **Aktifkan Pemantauan Kembali** / **Kembali Berobat (Buat Episode Baru)** untuk memulai episode baru.
-4. **Cetak Laporan Kabag Ukuran A4 (`KabagReportPage.jsx`, `tailwind.css`, `MainLayout.jsx`, `KabagOfficerPerformance.jsx`):**
-   - Toolbar aksi berfokus pada tombol **Cetak** (tanpa unduh PDF terpisah).
-   - Menambahkan grafik batang perbandingan kinerja petugas (Tepat Waktu vs Terlambat) beserta label angka di atas batang.
-   - Tata letak cetak disesuaikan ukuran **A4 Portrait** (`@page { size: A4 portrait; margin: 12mm; }`), menyembunyikan sidebar/navbar/header tab (`print:hidden`), menghilangkan scrollbar saat pratinjau cetak, dan menjaga tabel serta grafik tidak terpotong ke samping.
+- **Tata Letak Filter**:
+  - Kolom pencarian (`Pencarian Korban`) dan tombol **Reset Filter** ditempatkan di baris paling atas, diikuti filter dropdown di baris bawahnya.
+- **Khusus Halaman Pelayanan**:
+  - Menambahkan filter rentang tanggal (**Dari Tanggal** – **Sampai Tanggal**) dengan format input Indonesia `hh/bb/tttt` (`DD/MM/YYYY`) via komponen `DateInputIndo`.
+  - Menghapus opsi **Urutkan / Urutan Prioritas SLA**, badge SLA, kolom **Status Pemantauan**, dan kolom **Aksi (`Detail`)**.
+  - Klik nama petugas langsung memfilter daftar korban petugas tersebut (`officerFilter`), bukan membuka halaman Kinerja Petugas.
+  - Tombol **Download Excel** mengekspor data sesuai seluruh filter aktif (termasuk rentang tanggal) dan dikelompokkan **per Rumah Sakit** melalui `exportVictimsExcelByHospital` (`frontend/src/services/excelReportService.js`).
+
+---
+
+## 4. Data Petugas & Direktori Rumah Sakit (`frontend/src/pages/kabag/KabagOfficerDirectory.jsx`)
+
+- **Pemisahan Hak Akses**:
+  - **Kabag**: Bersifat **read-only** (hanya dapat melihat data petugas dan rumah sakit).
+  - **Pelayanan**: Memiliki tombol **Tambah Petugas**, **Tambah RS / Tambah Rumah Sakit**, edit/hapus petugas, serta atur/lepas penugasan rumah sakit.
+- **Tampilan & Urutan Kolom**:
+  - Tab **Kartu Profil** dihapus.
+  - Pada akun Pelayanan, kolom `STATUS` disembunyikan sehingga susunan tabel menjadi `NO | NAMA PETUGAS | WILAYAH TUGAS | RUMAH SAKIT DITANGANI | TOTAL KORBAN | AKSI`, dengan `whitespace-nowrap` agar header dan wilayah tidak turun baris.
+  - Klik nama petugas atau tombol **Daftar Korban** mengarah langsung ke `/pelayanan/korban?officerId=...`.
+- **Fallback 70 Rumah Sakit Riau & Petugas Lokal**:
+  - `INITIAL_HOSPITALS` pada `frontend/src/services/initialDataset.js` diisi lengkap dengan 70 rumah sakit/klinik Provinsi Riau agar direktori RS tetap tampil penuh pada sesi lokal.
+  - Petugas yang ditambahkan secara lokal oleh Pelayanan menyimpan `localPassword` dan `isLocalOfficer` di `frontend/src/services/storageService.js` sehingga dapat login melalui `AuthContext.jsx`.
+- **Sinkronisasi Jumlah Korban**:
+  - `officerWorkloads` diseragamkan memakai `storageService.isOfficerAssignedToVictim(off, v, officers)` untuk Kabag dan Pelayanan, serta kartu ke-4 menampilkan **Total Korban** (`victims.length`).
+
+---
+
+## 5. Kinerja Petugas Kabag (`KabagOfficerPerformance.jsx` & `KabagOfficerDetail.jsx`)
+
+- Menghapus kolom **Status** pada tabel daftar korban yang ditangani petugas di halaman detail kinerja petugas Kabag (`frontend/src/pages/kabag/KabagOfficerPerformance.jsx`, `frontend/src/pages/kabag/KabagOfficerDetail.jsx`).
+
+---
+
+## 6. Portal Petugas, Filter, Pengurutan, & Detail Kunjungan
+
+- **Filter Dropdown & RS Tanggung Jawab** (`PetugasVictimList.jsx`, `PetugasMonitoringList.jsx`, `PetugasHistoryPage.jsx`):
+  - Memperbaiki filter `Kondisi Korban` dan `Batas Waktu Kunjungan` (`SLA`) agar bekerja akurat, serta membatasi opsi dropdown **Rumah Sakit** hanya pada rumah sakit tanggung jawab (`plottingRs` / `hospitals`) milik petugas terkait.
+  - Daftar korban petugas (`getOfficerVictimsForPortal` di `storageService.js`) hanya memuat korban aktif tanggung jawab saat ini (`CURRENT_HOLDER`) dan korban yang dirujuk (`ORIGIN_OFFICER` rujukan).
+  - Ekspor Excel petugas (`exportVictimsExcelByHospital` di `excelReportService.js`) hanya menyertakan sheet rumah sakit yang menjadi tanggung jawab petugas.
+- **Pengurutan Prioritas SLA** (`slaService.js`, `PetugasDashboard.jsx`, `PetugasMonitoringList.jsx`, `PetugasVictimList.jsx`):
+  - Menghapus `victim.statusTindakLanjut === 'Sudah Selesai'` dari pengecekan `isDone` di `getVictimSlaUrgencyTier`, sehingga urutan default konsisten: **Terlambat** → **Mendekati Tenggat** → **Dalam Pemantauan** → **Belum Dipantau** → **Selesai / Dirujuk**.
+- **Detail Riwayat Kunjungan Pasien** (`frontend/src/components/petugas/ModalDetailKunjunganReadOnly.jsx`):
+  - Menampilkan metode pemantauan (**Kunjungan Langsung** / **Konfirmasi Telepon**), menyusun data pasien secara vertikal di kolom kiri (`Nama Korban`, `Tgl Kecelakaan`, `Rumah Sakit`, `Tanggal Masuk Rumah Sakit`, `Waktu Kunjungan`, `Ketepatan SLA`, `Tindakan`, `Catatan`), menghapus kartu `Status Tindak Lanjut`, dan menempatkan foto dokumentasi di kolom kanan.

@@ -106,6 +106,8 @@ export default function AuthenticatedImage({
             const fallbackCached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
             if (fallbackCached && fallbackCached !== activeSrc) {
               setResolvedSrc(fallbackCached);
+            } else if (fallbackSrc && fallbackSrc !== activeSrc) {
+              setResolvedSrc(fallbackSrc);
             } else {
               setHasError(true);
             }

@@ -8,9 +8,15 @@ import {
 } from './backendMapper.js';
 import { cachePhoto, getCachedPhoto } from './photoService.js';
 import { getMonitoringStatus, isVictimFinished as isVictimFinishedUtil, MONITORING_STATUS } from '../utils/monitoringStatus.js';
+import {
+  INITIAL_OFFICERS,
+  INITIAL_VICTIMS,
+  INITIAL_KABAG,
+  INITIAL_HOSPITALS
+} from './initialDataset.js';
 
 const STORAGE_KEY_VICTIMS = 'jr_monitoring_victims_v6';
-const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v5';
+const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v4';
 const STORAGE_KEY_CURRENT_USER = 'jr_monitoring_current_user_v2';
 const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
 const STORAGE_KEY_DELETED_VICTIM_IDS = 'jr_monitoring_deleted_victim_ids_v1';
@@ -50,35 +56,32 @@ export function isDummyVictim(v) {
   return false;
 }
 
-// Baseline legacy cleanup: Hapus semua data dummy & cache lama dari localStorage browser
+// Baseline initialization and legacy cleanup: Hapus semua data dummy dari localStorage browser
 if (typeof localStorage !== 'undefined') {
   try {
+    const rawOfficers = localStorage.getItem(STORAGE_KEY_OFFICERS);
+    if (!rawOfficers || rawOfficers === '[]') {
+      localStorage.setItem(STORAGE_KEY_OFFICERS, JSON.stringify(INITIAL_OFFICERS));
+    }
     const rawVictims = localStorage.getItem(STORAGE_KEY_VICTIMS);
-    if (rawVictims) {
+    if (!rawVictims || rawVictims === '[]') {
+      localStorage.setItem(STORAGE_KEY_VICTIMS, JSON.stringify([]));
+    } else {
       try {
         const parsed = JSON.parse(rawVictims);
         if (Array.isArray(parsed)) {
           const cleaned = parsed.filter((v) => !isDummyVictim(v));
-          if (cleaned.length !== parsed.length) {
-            localStorage.setItem(STORAGE_KEY_VICTIMS, JSON.stringify(cleaned));
-          }
+          localStorage.setItem(STORAGE_KEY_VICTIMS, JSON.stringify(cleaned));
         }
       } catch (_) { }
     }
     const rawUser = localStorage.getItem(STORAGE_KEY_CURRENT_USER);
-    if (rawUser) {
-      try {
-        const parsedUser = JSON.parse(rawUser);
-        if (!parsedUser || !parsedUser.role) {
-          localStorage.removeItem(STORAGE_KEY_CURRENT_USER);
-        }
-      } catch (_) {
-        localStorage.removeItem(STORAGE_KEY_CURRENT_USER);
-      }
+    if (!rawUser) {
+      localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify(INITIAL_KABAG));
     }
 
     ['jr_monitoring_victims_v1', 'jr_monitoring_victims_v2', 'jr_monitoring_victims_v3', 'jr_monitoring_victims_v4', 'jr_monitoring_victims_v5',
-      'jr_monitoring_officers_v1', 'jr_monitoring_officers_v2', 'jr_monitoring_officers_v3', 'jr_monitoring_officers_v4',
+      'jr_monitoring_officers_v1', 'jr_monitoring_officers_v2', 'jr_monitoring_officers_v3',
       'jr_monitoring_mock_data', 'jr_user_credentials_v1'].forEach((k) => {
         try { localStorage.removeItem(k); } catch (_) { }
       });
@@ -186,27 +189,13 @@ function sanitizePhotoUrl(url) {
 }
 
 /**
- * Konversi nama rumah sakit ke nama resmi canonical dari cache RS backend (MySQL)
+ * Konversi nama rumah sakit ke nama resmi canonical dari daftar 69 RS
  */
 export function toCanonicalHospitalName(rsName) {
   if (!rsName) return '';
   const clean = String(rsName).trim().toLowerCase().replace(/[\s\-_.]+/g, '');
-  try {
-    const raw = safeGetItem('jr_monitoring_hospitals_v1');
-    if (raw) {
-      const hospitals = JSON.parse(raw);
-      if (Array.isArray(hospitals)) {
-        const matched = hospitals.find((h) => {
-          const name = typeof h === 'string' ? h : (h?.nama_rs || h?.nama || '');
-          return name && name.toLowerCase().replace(/[\s\-_.]+/g, '') === clean;
-        });
-        if (matched) {
-          return typeof matched === 'string' ? matched : (matched.nama_rs || matched.nama);
-        }
-      }
-    }
-  } catch (_) { }
-  return String(rsName).trim();
+  const matched = (INITIAL_HOSPITALS || []).find((h) => h.toLowerCase().replace(/[\s\-_.]+/g, '') === clean);
+  return matched || String(rsName).trim();
 }
 
 /**
@@ -267,11 +256,10 @@ export function isHospitalNameMatch(hospA, hospB) {
 function normalizeVictim(rawVictim) {
   if (!rawVictim) return null;
   const v = { ...rawVictim };
-  const isArchived = v.statusPemantauan === 'Diarsipkan' || v.status_pemantauan === 'Diarsipkan';
 
   // Sinkronkan petugas penanggung jawab korban dengan petugas aktif yang memegang rumah sakit tersebut (Plotting RS)
   const caseRs = v.rumahSakit || v.rumahSakitTujuan || '';
-  if (caseRs && !isArchived) {
+  if (caseRs) {
     const officers = storageService.getOfficers();
     const matched = officers.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs))
@@ -345,8 +333,8 @@ function normalizeVictim(rawVictim) {
     v.tanggalMasukRs = v.tanggalInformasiDiterima || v.tanggalKecelakaan || new Date().toISOString();
   }
 
-  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis (pertahankan status Diarsipkan)
-  v.statusPemantauan = isArchived ? 'Diarsipkan' : getMonitoringStatus(v);
+  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis
+  v.statusPemantauan = getMonitoringStatus(v);
 
   const isVictimFinished = isVictimFinishedUtil(v);
 
@@ -522,7 +510,8 @@ function normalizeVictim(rawVictim) {
     if (!v.rumahSakitAsal || v.rumahSakitAsal === v.rumahSakitTujuan) {
       const refItem = Array.isArray(v.riwayatRujukan) && v.riwayatRujukan.find((r) => r.dariRs && r.dariRs !== v.rumahSakitTujuan);
       const careInit = Array.isArray(v.riwayatPerawatan) && v.riwayatPerawatan.find((c) => (c.jenisPerawatan === 'Rawat Pertama' || c.id?.includes('INIT')) && c.rumahSakit && c.rumahSakit !== v.rumahSakitTujuan);
-      const realOrigin = refItem?.dariRs || careInit?.rumahSakit || null;
+      const initMatch = INITIAL_VICTIMS.find((iv) => iv.id === v.id || (iv.nik && v.nik && iv.nik === v.nik));
+      const realOrigin = refItem?.dariRs || careInit?.rumahSakit || (initMatch?.rumahSakit && initMatch.rumahSakit !== v.rumahSakitTujuan ? initMatch.rumahSakit : null);
       if (realOrigin) {
         v.rumahSakitAsal = realOrigin;
       }
@@ -1036,7 +1025,7 @@ export const storageService = {
       // 1. Sinkronkan data master petugas dan plotting RS murni dari backend MySQL
       try {
         const backendOfficers = await api.getOfficers(true);
-        if (Array.isArray(backendOfficers)) {
+        if (Array.isArray(backendOfficers) && backendOfficers.length > 0) {
           const freshOfficers = [];
 
           for (const bo of backendOfficers) {
@@ -1094,14 +1083,20 @@ export const storageService = {
             });
           }
 
+          // Pertahankan petugas yang ditambahkan secara lokal (belum ada di backend)
+          const existingList = this.getOfficers();
+          existingList.forEach((lo) => {
+            const hasBackend = Boolean(lo.backendOfficerId || lo.backendId);
+            if (!hasBackend && !freshOfficers.some((fo) => String(fo.id) === String(lo.id))) {
+              freshOfficers.push(lo);
+            }
+          });
+
           this.saveOfficers(freshOfficers);
         }
       } catch (offSyncErr) {
         console.warn('[storageService] Officers sync skipped:', offSyncErr.message);
       }
-
-      // 1b. Sinkronkan master rumah sakit murni dari backend MySQL
-      await this.getOrFetchHospitals().catch(() => {});
 
       // 2. Ambil data kasus terbaru murni dari backend MySQL
       const backendCases = await api.getCases();
@@ -1113,16 +1108,7 @@ export const storageService = {
           backendCases.map(async (c) => {
             try {
               const detail = await api.getCaseById(c.id);
-              const baseCase = detail?.case
-                ? {
-                    ...c,
-                    ...detail.case,
-                    hospital_lat: detail.case.hospital_lat ?? detail.hospital?.latitude ?? c.hospital_lat ?? null,
-                    hospital_lng: detail.case.hospital_lng ?? detail.hospital?.longitude ?? c.hospital_lng ?? null,
-                    hospital_radius: detail.case.hospital_radius ?? detail.hospital?.radius_meter ?? c.hospital_radius ?? null
-                  }
-                : c;
-              return mapBackendCaseToVictim(baseCase, detail?.visits || [], officers, detail?.referrals || []);
+              return mapBackendCaseToVictim(detail?.case || c, detail?.visits || [], officers, detail?.referrals || []);
             } catch {
               return mapBackendCaseToVictim(c, [], officers, []);
             }
@@ -1891,7 +1877,22 @@ export const storageService = {
    */
   getOfficerVictimsForPortal(officerIdentifier) {
     const all = this.getVictims();
-    return all.filter((v) => this.canOfficerAccessVictim(officerIdentifier, v));
+    return all.filter((v) => {
+      const role = this.getOfficerVictimRole(officerIdentifier, v);
+      if (role === 'CURRENT_HOLDER') return true;
+      if (role === 'ORIGIN_OFFICER') {
+        const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
+        const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
+        return Boolean(
+          v?.isRujukanMasuk ||
+          (Array.isArray(v?.riwayatRujukan) && v.riwayatRujukan.length > 0) ||
+          kondisi.startsWith('dirujuk') ||
+          statusP.startsWith('dirujuk') ||
+          v?.statusPerawatan === 'Rujukan'
+        );
+      }
+      return false;
+    });
   },
 
   /**
@@ -1992,36 +1993,57 @@ export const storageService = {
   },
 
   /**
-   * Helper untuk mengambil data master rumah sakit aktif murni dari backend MySQL
+   * Helper untuk mengambil data master rumah sakit aktif dari backend / cache
    */
   async getOrFetchHospitals() {
+    let live = [];
     try {
-      const live = await api.getHospitals(true);
-      if (Array.isArray(live)) {
-        const hospitals = live
-          .filter((bh) => bh && bh.nama_rs)
-          .map((bh) => ({
+      live = await api.getHospitals(true);
+    } catch (_) { }
+
+    const canonicalMap = new Map();
+    (INITIAL_HOSPITALS || []).forEach((hName, idx) => {
+      const key = hName.toLowerCase().replace(/[\s\-_.]+/g, '');
+      canonicalMap.set(key, {
+        id: idx + 1,
+        nama_rs: hName,
+        alamat: 'Provinsi Riau',
+        latitude: 0.5071,
+        longitude: 101.4478,
+        radius_meter: 200
+      });
+    });
+
+    if (Array.isArray(live) && live.length > 0) {
+      live.forEach((bh) => {
+        if (!bh.nama_rs) return;
+        const key = bh.nama_rs.toLowerCase().replace(/[\s\-_.]+/g, '');
+        if (canonicalMap.has(key)) {
+          const existing = canonicalMap.get(key);
+          canonicalMap.set(key, {
+            ...existing,
+            id: bh.id || existing.id,
+            alamat: bh.alamat && bh.alamat !== 'Provinsi Riau' ? bh.alamat : existing.alamat,
+            latitude: bh.latitude || existing.latitude,
+            longitude: bh.longitude || existing.longitude,
+            radius_meter: bh.radius_meter || existing.radius_meter
+          });
+        } else {
+          canonicalMap.set(key, {
             id: bh.id,
             nama_rs: bh.nama_rs,
-            alamat: bh.alamat || '—',
-            latitude: bh.latitude ?? null,
-            longitude: bh.longitude ?? null,
+            alamat: bh.alamat || 'Provinsi Riau',
+            latitude: bh.latitude || 0.5071,
+            longitude: bh.longitude || 101.4478,
             radius_meter: bh.radius_meter || 200
-          }));
-        safeSetItem('jr_monitoring_hospitals_v1', JSON.stringify(hospitals));
-        return hospitals;
-      }
-    } catch (_) { }
+          });
+        }
+      });
+    }
 
-    try {
-      const cached = safeGetItem('jr_monitoring_hospitals_v1');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) { }
-
-    return [];
+    const merged = Array.from(canonicalMap.values());
+    safeSetItem('jr_monitoring_hospitals_v1', JSON.stringify(merged));
+    return merged;
   },
 
   /**
@@ -2074,6 +2096,12 @@ export const storageService = {
               let fotoFile = null;
               if (initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
                 fotoFile = dataUrlToFile(initialVisitData.fotoUrl, `visit_${caseId}_${Date.now()}.jpg`);
+                cachePhoto(caseId, initialVisitData.fotoUrl);
+                cachePhoto(res.visit.id, initialVisitData.fotoUrl);
+                cachePhoto(`VISIT-${res.visit.id}`, initialVisitData.fotoUrl);
+                if (fotoFile?.name) {
+                  cachePhoto(fotoFile.name, initialVisitData.fotoUrl);
+                }
               } else if (initialVisitData.fotoFile instanceof File) {
                 fotoFile = initialVisitData.fotoFile;
               }
@@ -2091,7 +2119,10 @@ export const storageService = {
                 formData.append('foto_bukti', fotoFile);
               }
 
-              await api.submitVisit(res.visit.id, formData);
+              const submitRes = await api.submitVisit(res.visit.id, formData);
+              if (submitRes?.visit?.foto_bukti_url && initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
+                cachePhoto(submitRes.visit.foto_bukti_url, initialVisitData.fotoUrl);
+              }
             } catch (vErr) {
               console.warn('[storageService] Gagal submit initial visit ke backend:', vErr.message);
             }
@@ -2985,7 +3016,8 @@ export const storageService = {
         : (vCopy.rumahSakit && vCopy.rumahSakit !== destHospital ? vCopy.rumahSakit : null);
 
       if (!originHospital) {
-        originHospital = vCopy.riwayatPerawatan?.[0]?.rumahSakit || vCopy.rumahSakit || 'Rumah Sakit';
+        const initMatch = INITIAL_VICTIMS.find((iv) => iv.id === vCopy.id || iv.nik === vCopy.nik);
+        originHospital = initMatch?.rumahSakit || vCopy.riwayatPerawatan?.[0]?.rumahSakit || vCopy.rumahSakit || 'Rumah Sakit';
       }
 
       // 1. Data pasien dialihkan ke faskes tujuan dengan tetap menyimpan faskes asal
@@ -3908,7 +3940,7 @@ export const storageService = {
       const data = safeGetItem(STORAGE_KEY_OFFICERS);
       if (data !== null) {
         const parsed = JSON.parse(data);
-        if (Array.isArray(parsed)) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           const cleanOfficers = parsed.filter((o) => {
             const lowerName = (o.nama || '').toLowerCase().trim();
             if (!lowerName) return false;
@@ -3925,7 +3957,8 @@ export const storageService = {
       console.error('[storageService] Error parsing officers:', e);
     }
 
-    return [];
+    safeSetItem(STORAGE_KEY_OFFICERS, JSON.stringify(INITIAL_OFFICERS));
+    return [...INITIAL_OFFICERS];
   },
 
   /**
@@ -3972,6 +4005,8 @@ export const storageService = {
       backendId: officerData.backendId || null,
       backendOfficerId: officerData.backendId || null,
       username: officerData.username || null,
+      localPassword: officerData.password || 'petugasjasaraharja',
+      isLocalOfficer: !officerData.backendId,
       nama: officerData.nama.trim(),
       nip: officerData.nip ? officerData.nip.trim() : '—',
       jabatan: officerData.jabatan ? officerData.jabatan.trim() : 'Mobile Service Officer',

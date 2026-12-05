@@ -9,6 +9,7 @@ import { exportVictimsExcelByHospital } from '../../services/excelReportService'
 import FormInputKorbanModal from '../../components/petugas/FormInputKorbanModal';
 import FormPemantauanModal from '../../components/petugas/FormPemantauanModal';
 import MonitoringStatusBadge from '../../components/common/MonitoringStatusBadge';
+import SlaBadge from '../../components/common/SlaBadge';
 import SortableHeader from '../../components/common/SortableHeader';
 import {
   MONITORING_STATUS,
@@ -165,13 +166,31 @@ export default function PetugasVictimList() {
   const tabCounts = metrics;
 
   const hospitals = useMemo(() => {
+    const prof = currentUser?.profile || {};
+    let assigned = [];
+    if (Array.isArray(prof.plottingRs) && prof.plottingRs.length > 0) {
+      assigned = prof.plottingRs;
+    } else if (Array.isArray(prof.hospitals) && prof.hospitals.length > 0) {
+      assigned = prof.hospitals.map((h) => h?.nama_rs || h).filter(Boolean);
+    } else {
+      const storedOfficer = storageService.getOfficerById(prof?.id || prof?.backendOfficerId || officerId);
+      if (Array.isArray(storedOfficer?.plottingRs) && storedOfficer.plottingRs.length > 0) {
+        assigned = storedOfficer.plottingRs;
+      } else if (Array.isArray(storedOfficer?.hospitals) && storedOfficer.hospitals.length > 0) {
+        assigned = storedOfficer.hospitals.map((h) => h?.nama_rs || h).filter(Boolean);
+      }
+    }
+    const cleanAssigned = Array.from(new Set(assigned.map((h) => String(h || '').trim()).filter(Boolean)));
+    if (cleanAssigned.length > 0) {
+      return cleanAssigned.sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+    }
     const list = [];
     victims.forEach((v) => {
       if (v.rumahSakit) list.push(v.rumahSakit);
       if (v.rumahSakitAsal) list.push(v.rumahSakitAsal);
     });
-    return Array.from(new Set(list)).filter(Boolean);
-  }, [victims]);
+    return Array.from(new Set(list)).filter(Boolean).sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+  }, [victims, currentUser, officerId]);
 
   // Filtered dataset: otomatis diurutkan agar korban Terlambat (lewat) & Mendekati Tenggat berada paling atas
   const filtered = useMemo(() => {
@@ -212,8 +231,19 @@ export default function PetugasVictimList() {
 
       // 3. Filter Kondisi Korban
       if (filterCondition !== 'ALL') {
-        if (filterCondition === 'Sudah Pulang' && !isFinished) return false;
-        else if (filterCondition !== 'Sudah Pulang' && v.kondisiTerakhir !== filterCondition) return false;
+        const condLow = String(v.kondisiTerakhir || '').toLowerCase();
+        const refFilterInfo = getReferralPerspectiveInfo(v, filterHospital, currentUser);
+        if (filterCondition === 'Masih Dirawat') {
+          if (isFinished || condLow.startsWith('dirujuk') || refFilterInfo?.isReferred) return false;
+        } else if (filterCondition === 'Sudah Pulang') {
+          if (!isFinished || condLow.includes('meninggal')) return false;
+        } else if (filterCondition === 'Dirujuk') {
+          if (!condLow.startsWith('dirujuk') && !refFilterInfo?.isReferred) return false;
+        } else if (filterCondition === 'Meninggal Dunia') {
+          if (!condLow.includes('meninggal') && !v.tanggalMeninggal) return false;
+        } else if (v.kondisiTerakhir !== filterCondition) {
+          return false;
+        }
       }
 
       // 4. Filter Status Pemantauan (4 Kategori)
@@ -224,17 +254,34 @@ export default function PetugasVictimList() {
       // 5. Filter Keterlambatan
       if (filterLateness !== 'ALL') {
         const activeSla = !isVisited ? fSla : mSla;
-        if (filterLateness === 'TERLAMBAT' && !activeSla.isOverdue && activeSla.status !== 'SELESAI_TERLAMBAT') return false;
-        if (filterLateness === 'MENDEKATI' && activeSla.status !== 'MENDEKATI_TENGGAT') return false;
-        if (filterLateness === 'TEPAT_WAKTU' && (activeSla.isOverdue || activeSla.status === 'SELESAI_TERLAMBAT')) return false;
+        const isLate = !isFinished && Boolean(activeSla.isOverdue || activeSla.status === 'TERLAMBAT' || v.isOverdue || v.is_overdue);
+        const isNear = !isFinished && !isLate && Boolean(activeSla.isWarning || activeSla.status === 'MENDEKATI_TENGGAT');
+        if (filterLateness === 'TERLAMBAT' && !isLate && activeSla.status !== 'SELESAI_TERLAMBAT') return false;
+        if (filterLateness === 'MENDEKATI' && !isNear) return false;
+        if (filterLateness === 'TEPAT_WAKTU' && (isLate || isNear || activeSla.status === 'SELESAI_TERLAMBAT')) return false;
       }
 
       return true;
     });
 
     const now = new Date();
+    const isReferredOutForOfficer = (v) => {
+      const role = storageService.getOfficerVictimRole(activeOfficerIdent, v);
+      if (role === 'ORIGIN_OFFICER') return true;
+      const refInfo = getReferralPerspectiveInfo(v, filterHospital, currentUser);
+      if (refInfo?.isReferred && refInfo?.isOriginView) return true;
+      const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
+      const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
+      return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+    };
+
     if (!sortConfig.key) {
-      return list.sort((a, b) => compareVictimsBySlaPriority(a, b, now));
+      return list.sort((a, b) => {
+        const refA = isReferredOutForOfficer(a) ? 1 : 0;
+        const refB = isReferredOutForOfficer(b) ? 1 : 0;
+        if (refA !== refB) return refA - refB;
+        return compareVictimsBySlaPriority(a, b, now);
+      });
     }
 
     return [...list].sort((a, b) => {
@@ -272,10 +319,10 @@ export default function PetugasVictimList() {
           valB = new Date(db).getTime();
           break;
         }
-        case 'status':
-          valA = String(getMonitoringStatus(a));
-          valB = String(getMonitoringStatus(b));
-          break;
+        case 'status': {
+          const cmp = compareVictimsBySlaPriority(a, b, now);
+          return sortConfig.direction === 'asc' ? cmp : -cmp;
+        }
         default:
           return 0;
       }
@@ -331,8 +378,16 @@ export default function PetugasVictimList() {
                     officerHospitals = storedOfficer.plottingRs;
                   }
                 }
+                const activeVictimsForExcel = victims.filter((v) => {
+                  const refInfo = getReferralPerspectiveInfo(v, null, currentUser);
+                  if (refInfo?.isReferred && refInfo?.isOriginView) return false;
+                  const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
+                  const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
+                  if (kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ')) return false;
+                  return true;
+                });
                 await exportVictimsExcelByHospital({
-                  victims,
+                  victims: activeVictimsForExcel,
                   officerHospitals,
                   currentUser,
                   fileNamePrefix: 'Laporan_Daftar_Korban'
@@ -707,7 +762,20 @@ export default function PetugasVictimList() {
                       </div>
                     </div>
                     <div className="shrink-0">
-                      <MonitoringStatusBadge victim={v} size="sm" />
+                      {(() => {
+                        const originView = refInfo?.isReferred && refInfo?.isOriginView ? 'Selesai (Dirujuk)' : isOrigin ? 'Selesai Pulang' : false;
+                        if (!isFinished && !originView) {
+                          const activeSla = !v.kunjunganPertama
+                            ? calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama)
+                            : calculateMonitoringSla(v);
+                          const isLate = Boolean(activeSla?.isOverdue || activeSla?.status === 'TERLAMBAT' || v.isOverdue || v.is_overdue);
+                          const isNear = !isLate && Boolean(activeSla?.isWarning || activeSla?.status === 'MENDEKATI_TENGGAT');
+                          if (isLate || isNear) {
+                            return <SlaBadge slaInfo={{ isOverdue: isLate, isWarning: isNear, status: isLate ? 'TERLAMBAT' : 'MENDEKATI_TENGGAT' }} />;
+                          }
+                        }
+                        return <MonitoringStatusBadge victim={v} size="sm" isOriginView={originView} />;
+                      })()}
                     </div>
                   </div>
 
@@ -921,9 +989,22 @@ export default function PetugasVictimList() {
                         </span>
                       </td>
 
-                      {/* Status (4 Kategori Resmi: Selesai jika pulang/MD) */}
+                      {/* Status: jika terlambat/mendekati SLA tampilkan badge SLA tunggal, selain itu status pemantauan */}
                       <td className="py-3.5 px-3.5 text-center whitespace-nowrap">
-                        <MonitoringStatusBadge victim={v} size="sm" />
+                        {(() => {
+                          const originView = refInfo?.isReferred && refInfo?.isOriginView ? 'Selesai (Dirujuk)' : isOrigin ? 'Selesai Pulang' : false;
+                          if (!isFinished && !originView) {
+                            const activeSla = !v.kunjunganPertama
+                              ? calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama)
+                              : calculateMonitoringSla(v);
+                            const isLate = Boolean(activeSla?.isOverdue || activeSla?.status === 'TERLAMBAT' || v.isOverdue || v.is_overdue);
+                            const isNear = !isLate && Boolean(activeSla?.isWarning || activeSla?.status === 'MENDEKATI_TENGGAT');
+                            if (isLate || isNear) {
+                              return <SlaBadge slaInfo={{ isOverdue: isLate, isWarning: isNear, status: isLate ? 'TERLAMBAT' : 'MENDEKATI_TENGGAT' }} />;
+                            }
+                          }
+                          return <MonitoringStatusBadge victim={v} size="sm" isOriginView={originView} />;
+                        })()}
                       </td>
 
                       {/* Aksi: Jika korban Pulang/Selesai, tidak bisa catat pemantauan lagi */}

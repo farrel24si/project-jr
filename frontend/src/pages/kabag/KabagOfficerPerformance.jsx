@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
+import OfficerAvatar from '../../components/OfficerAvatar';
 import {
   Users,
   CheckCircle2,
@@ -24,6 +25,10 @@ import {
 import {
   BarChart,
   Bar,
+  PieChart,
+  Pie,
+  Cell,
+  LabelList,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -34,8 +39,10 @@ import {
 import { storageService } from '../../services/storageService';
 import {
   calculateFirstVisitSla,
+  calculateMonitoringSla,
   evaluateOfficerKpi
 } from '../../services/slaService';
+import { isVictimFinished } from '../../utils/monitoringStatus';
 import AuthenticatedImage from '../../components/common/AuthenticatedImage';
 import SortableHeader from '../../components/common/SortableHeader';
 import KabagReportPage from './KabagReportPage';
@@ -164,7 +171,7 @@ export default function KabagOfficerPerformance() {
         return isCurrent || isOrigin || hasOfficerVisit;
       });
 
-      const kpi = evaluateOfficerKpi(assignedVictims, new Date(), 90, 30, officer);
+      const kpi = evaluateOfficerKpi(assignedVictims, new Date(), 95, 30, officer);
 
       return {
         ...officer,
@@ -257,8 +264,10 @@ export default function KabagOfficerPerformance() {
   // Data Perbandingan Grafik Tab 1
   const comparisonChartData = useMemo(() => {
     return evaluatedOfficers.map((o) => ({
+      id: o.id,
       nama: o.nama.split(' ')[0],
       fullName: o.nama,
+      korban: o.jumlahKorbanDitangani,
       tepat: o.tepatWaktu,
       terlambat: o.terlambat,
       sla: o.persentaseKetepatan || 0
@@ -338,7 +347,7 @@ export default function KabagOfficerPerformance() {
         kepatuhanSla: found.persentaseKetepatan
       };
     }
-    const kpi = evaluateOfficerKpi(activeOfficerVictims, new Date(), 90, 30, activeOfficer);
+    const kpi = evaluateOfficerKpi(activeOfficerVictims, new Date(), 95, 30, activeOfficer);
     return {
       totalKunjungan: kpi.totalKunjungan,
       kunjunganTepat: kpi.kunjunganTepat,
@@ -394,6 +403,31 @@ export default function KabagOfficerPerformance() {
           else data[monthIdx].tepat += 1;
         }
       });
+
+      // Sertakan tugas aktif yang sedang melewati batas waktu SLA 72 jam agar sinkron dengan Donut & KPI
+      const isCurrentHolder = activeOfficer ? storageService.getOfficerVictimRole(activeOfficer, v) === 'CURRENT_HOLDER' : true;
+      if (isCurrentHolder && !isVictimFinished(v)) {
+        const hasFirstDone = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
+        const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, hasFirstDone ? v.kunjunganPertama : null);
+        const mSla = hasFirstDone ? calculateMonitoringSla(v) : null;
+        const isPendingOverdue =
+          (!hasFirstDone && fSla.isOverdue) ||
+          (hasFirstDone && mSla?.isOverdue) ||
+          Boolean(v.isOverdue) ||
+          Boolean(v.activePendingVisit?.isOverdue3Days);
+        if (isPendingOverdue) {
+          const refDate = new Date(
+            v.activePendingVisit?.jadwalKunjungan ||
+            v.jadwalPemantauanBerikutnya ||
+            v.tanggalInformasiDiterima ||
+            Date.now()
+          );
+          const mIdx = !isNaN(refDate.getTime()) ? refDate.getMonth() : new Date().getMonth();
+          if (mIdx >= 0 && mIdx < 12) {
+            data[mIdx].terlambat += 1;
+          }
+        }
+      }
     });
 
     return data;
@@ -425,15 +459,24 @@ export default function KabagOfficerPerformance() {
       return false;
     };
 
-    return activeOfficerVictims.map((v) => {
-      const visitsList = [];
+    // Hanya tampilkan korban yang saat ini menjadi tanggung jawab aktif petugas ini (bukan yang sudah dirujuk keluar ke RS lain)
+    const currentHandledVictims = activeOfficerVictims.filter((v) => {
+      if (!activeOfficer) return true;
+      const role = storageService.getOfficerVictimRole(activeOfficer, v);
+      return role === 'CURRENT_HOLDER';
+    });
 
-      if (v.kunjunganPertama && isVisitByActiveOfficer(v.kunjunganPertama, v.rumahSakitAsal || v.rumahSakit)) {
+    return currentHandledVictims.map((v) => {
+      const visitsList = [];
+      const seenVisitIds = new Set();
+
+      if (v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu' && isVisitByActiveOfficer(v.kunjunganPertama, v.rumahSakitAsal || v.rumahSakit)) {
         const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama);
         const deadlineDate = v.tanggalInformasiDiterima
           ? new Date(new Date(v.tanggalInformasiDiterima).getTime() + 72 * 60 * 60 * 1000)
           : null;
 
+        if (v.kunjunganPertama.id) seenVisitIds.add(String(v.kunjunganPertama.id));
         visitsList.push({
           ke: 1,
           label: 'Kunjungan Pertama (Awal)',
@@ -456,9 +499,14 @@ export default function KabagOfficerPerformance() {
         });
       }
 
-      const riwayat = (v.riwayatAktivitas || []).filter(
-        (a) => (a.jenisAktivitas === 'Pemantauan Lanjutan' || a.kunjunganKe > 1) && isVisitByActiveOfficer(a, v.rumahSakit)
-      );
+      const riwayat = (v.riwayatAktivitas || []).filter((a) => {
+        if (!a || a.statusKunjungan === 'Menunggu') return false;
+        if (a.id && seenVisitIds.has(String(a.id))) return false;
+        if (typeof a.jenisAktivitas === 'string' && a.jenisAktivitas.startsWith('Aktivasi')) return false;
+        // Jika kunjungan pertama sudah masuk dari v.kunjunganPertama, hindari duplikasi
+        if (visitsList.length > 0 && a.jenisAktivitas === 'Kunjungan Pertama') return false;
+        return isVisitByActiveOfficer(a, v.rumahSakit);
+      });
 
       riwayat.forEach((a, idx) => {
         const prevVisit = idx === 0 ? v.kunjunganPertama : riwayat[idx - 1];
@@ -467,9 +515,10 @@ export default function KabagOfficerPerformance() {
           ? new Date(new Date(prevDate).getTime() + 72 * 60 * 60 * 1000).toISOString()
           : null;
 
+        const visitNumber = visitsList.length + 1;
         visitsList.push({
-          ke: idx + 2,
-          label: `Kunjungan Lanjutan Ke-${idx + 2}`,
+          ke: visitNumber,
+          label: a.jenisAktivitas || `Kunjungan Lanjutan Ke-${visitNumber}`,
           infoReceivedDate: v.tanggalInformasiDiterima,
           scheduledDeadline,
           actualDate: a.tanggalKunjungan || a.tanggal || a.waktuSelesai || a.waktuInput,
@@ -489,18 +538,38 @@ export default function KabagOfficerPerformance() {
       });
 
       const totalKunjungan = visitsList.length;
-      const terlambatCount = visitsList.filter((vis) => vis.isLate).length;
-      const tepatCount = totalKunjungan - terlambatCount;
+      const completedLateCount = visitsList.filter((vis) => vis.isLate).length;
+      const isCurrentHolder = activeOfficer ? storageService.getOfficerVictimRole(activeOfficer, v) === 'CURRENT_HOLDER' : true;
+      let isPendingOverdue = false;
+      if (isCurrentHolder && !isVictimFinished(v)) {
+        const hasFirstDone = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
+        const fSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, hasFirstDone ? v.kunjunganPertama : null);
+        const mSla = hasFirstDone ? calculateMonitoringSla(v) : null;
+        isPendingOverdue =
+          (!hasFirstDone && fSla.isOverdue) ||
+          (hasFirstDone && mSla?.isOverdue) ||
+          Boolean(v.isOverdue) ||
+          Boolean(v.activePendingVisit?.isOverdue3Days);
+      }
+      const terlambatCount = completedLateCount + (isPendingOverdue ? 1 : 0);
+      const tepatCount = Math.max(0, totalKunjungan - completedLateCount);
       const hasLate = terlambatCount > 0;
 
       let slaSummary = 'Tepat Waktu';
       let slaBadgeColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
-      if (totalKunjungan === 0) {
-        slaSummary = 'Belum Ada Kunjungan';
-        slaBadgeColor = 'text-blue-700 bg-blue-50 border-blue-200';
-      } else if (hasLate) {
-        slaSummary = `Pernah Terlambat (${terlambatCount}x)`;
-        slaBadgeColor = 'text-rose-700 bg-rose-50 border-rose-200 font-bold';
+      if (hasLate) {
+        slaSummary = isPendingOverdue && completedLateCount === 0
+          ? 'Terlambat (Lewat SLA)'
+          : `Terlambat (${terlambatCount}x)`;
+        slaBadgeColor = 'text-orange-700 bg-orange-50 border-orange-200 font-bold';
+      } else if (totalKunjungan === 0) {
+        if (isVictimFinished(v)) {
+          slaSummary = 'Selesai';
+          slaBadgeColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
+        } else {
+          slaSummary = 'Belum Ada Kunjungan';
+          slaBadgeColor = 'text-blue-700 bg-blue-50 border-blue-200';
+        }
       }
 
       const refInfo = getReferralPerspectiveInfo(v, null, activeOfficer);
@@ -546,7 +615,23 @@ export default function KabagOfficerPerformance() {
       return true;
     });
 
-    if (!detailSortConfig.key) return filtered;
+    const isDoneRow = (row) => {
+      const k = String(row.kondisiTerakhir || '').toLowerCase();
+      return k.includes('pulang') || k.includes('meninggal') || k.includes('selesai') || k.includes('tidak bersedia') || k.startsWith('dirujuk ke');
+    };
+    const getSlaPriority = (row) => {
+      const done = isDoneRow(row);
+      const isLate = (row.terlambatCount || 0) > 0 || String(row.slaSummary || '').toLowerCase().includes('terlambat');
+      if (!done && isLate) return 1;
+      if (!done && (row.totalKunjungan || 0) > 0) return 2;
+      if (!done) return 3;
+      if (done && isLate) return 4;
+      return 5;
+    };
+
+    if (!detailSortConfig.key) {
+      return [...filtered].sort((a, b) => getSlaPriority(a) - getSlaPriority(b));
+    }
 
     const dir = detailSortConfig.direction === 'asc' ? 1 : -1;
     const toTime = (val) => {
@@ -567,7 +652,7 @@ export default function KabagOfficerPerformance() {
         case 'totalKunjungan':
           return dir * ((a.totalKunjungan || 0) - (b.totalKunjungan || 0));
         case 'slaSummary':
-          return dir * (a.slaSummary || '').trim().localeCompare((b.slaSummary || '').trim(), 'id', { sensitivity: 'base', numeric: true });
+          return dir * (getSlaPriority(a) - getSlaPriority(b));
         case 'kondisiTerakhir':
           return dir * (a.kondisiTerakhir || '').trim().localeCompare((b.kondisiTerakhir || '').trim(), 'id', { sensitivity: 'base', numeric: true });
         default:
@@ -674,7 +759,7 @@ export default function KabagOfficerPerformance() {
                   {tab1Summary.avgSla === null ? 'N/A' : `${tab1Summary.avgSla}%`}
                 </span>
               </div>
-              <span className="text-[11px] text-slate-400 block mt-0.5">Target kepatuhan SLA &ge; 90%</span>
+              <span className="text-[11px] text-slate-400 block mt-0.5">Target kepatuhan SLA &ge; 95%</span>
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-shadow">
@@ -755,7 +840,18 @@ export default function KabagOfficerPerformance() {
 
             <div className="h-[230px] w-full pt-2">
               <ResponsiveContainer width="100%" height={220} minHeight={200} minWidth={0}>
-                <BarChart data={comparisonChartData} margin={{ top: 10, right: 15, left: -20, bottom: 0 }} barGap={4}>
+                <BarChart
+                  data={comparisonChartData}
+                  margin={{ top: 10, right: 15, left: -20, bottom: 0 }}
+                  barGap={4}
+                  onClick={(state) => {
+                    const clicked = state?.activePayload?.[0]?.payload;
+                    if (clicked?.id) {
+                      setSelectedDetailOfficerId(clicked.id);
+                      setTab('detail', { officerId: clicked.id });
+                    }
+                  }}
+                >
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                   <XAxis
                     dataKey="nama"
@@ -791,8 +887,8 @@ export default function KabagOfficerPerformance() {
                     }}
                   />
                   <Legend verticalAlign="top" align="right" iconSize={8} wrapperStyle={{ fontSize: '11px', paddingBottom: '10px' }} />
-                  <Bar dataKey="tepat" name="Tepat Waktu" fill="#10B981" radius={[4, 4, 0, 0]} barSize={16} />
-                  <Bar dataKey="terlambat" name="Terlambat" fill="#EF4444" radius={[4, 4, 0, 0]} barSize={16} />
+                  <Bar dataKey="tepat" name="Tepat Waktu" fill="#3B82F6" radius={[4, 4, 0, 0]} barSize={16} />
+                  <Bar dataKey="terlambat" name="Terlambat" fill="#EA580C" radius={[4, 4, 0, 0]} barSize={16} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -956,9 +1052,7 @@ export default function KabagOfficerPerformance() {
 
               {activeOfficer && (
                 <div className="flex items-center gap-3 bg-blue-50/60 p-3 rounded-xl border border-blue-100 text-xs">
-                  <div className="w-9 h-9 rounded-full bg-[#145DA0] text-white font-bold flex items-center justify-center shrink-0">
-                    <User className="w-5 h-5 text-white" />
-                  </div>
+                  <OfficerAvatar officer={activeOfficer} sizeClass="w-10 h-10" textClass="text-xs" />
                   <div>
                     <strong className="text-slate-900 block">{activeOfficer.nama}</strong>
                     <span className="text-slate-500 block text-[11px]">
@@ -1040,7 +1134,7 @@ export default function KabagOfficerPerformance() {
                 </span>
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                   activeOfficerMetrics.kunjunganTerlambat > 0
-                    ? 'bg-rose-50 text-rose-600 border-rose-100'
+                    ? 'bg-orange-50 text-orange-600 border-orange-100'
                     : 'bg-slate-50 text-slate-500 border-slate-200'
                 }`}>
                   <Clock className="w-4 h-4" />
@@ -1048,7 +1142,7 @@ export default function KabagOfficerPerformance() {
               </div>
               <div className="mt-2">
                 <span className={`text-3xl font-black font-mono tracking-tight ${
-                  activeOfficerMetrics.kunjunganTerlambat > 0 ? 'text-rose-600' : 'text-slate-900'
+                  activeOfficerMetrics.kunjunganTerlambat > 0 ? 'text-orange-600' : 'text-slate-900'
                 }`}>
                   {activeOfficerMetrics.kunjunganTerlambat}
                 </span>
@@ -1057,40 +1151,126 @@ export default function KabagOfficerPerformance() {
             </div>
           </div>
 
-          {/* Grafik Aktivitas Kunjungan Petugas */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-[#145DA0]" />
-                  <span>Grafik Aktivitas Kunjungan {activeOfficer?.nama}</span>
-                </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Perbandingan kunjungan tepat waktu vs terlambat per bulan (Maksimal 3 Hari)
-                </p>
+          {/* Grafik Tren Kunjungan Bulanan + Proporsi Kepatuhan SLA (100% Data Aktual) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Kiri: Tren Kunjungan Bulanan */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 space-y-3 flex flex-col justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <TrendingUp className="w-4 h-4 text-[#145DA0]" />
+                    <span>Tren Kunjungan Bulanan</span>
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Perbandingan kunjungan tepat waktu dan terlambat {activeOfficer?.nama} ({selectedYear})
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200 self-start sm:self-auto">
+                  SLA ≤ 3 Hari
+                </span>
               </div>
-              <span className="text-[11px] font-semibold text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200 self-start sm:self-auto">
-                Standar SLA: Maksimal 3 Hari (72 Jam)
-              </span>
+
+              <div className="h-[220px] w-full pt-2">
+                <ResponsiveContainer width="100%" height={210} minHeight={200} minWidth={0}>
+                  <BarChart data={activeOfficerChartData} margin={{ top: 18, right: 12, left: -20, bottom: 0 }} barGap={4}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                    <XAxis
+                      dataKey="bulan"
+                      interval={typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 0}
+                      tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
+                      axisLine={{ stroke: '#CBD5E1' }}
+                    />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
+                    <Tooltip />
+                    <Legend verticalAlign="top" align="right" iconSize={8} wrapperStyle={{ fontSize: '11px', paddingBottom: '10px' }} />
+                    <Bar dataKey="tepat" name="Tepat Waktu" fill="#3B82F6" radius={[4, 4, 0, 0]} barSize={14}>
+                      <LabelList dataKey="tepat" position="top" style={{ fill: '#1E293B', fontSize: 10, fontWeight: 700 }} />
+                    </Bar>
+                    <Bar dataKey="terlambat" name="Terlambat" fill="#EA580C" radius={[4, 4, 0, 0]} barSize={14}>
+                      <LabelList dataKey="terlambat" position="top" style={{ fill: '#EA580C', fontSize: 10, fontWeight: 700 }} />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
 
-            <div className="h-[210px] w-full pt-2">
-              <ResponsiveContainer width="100%" height={200} minHeight={200} minWidth={0}>
-                <BarChart data={activeOfficerChartData} margin={{ top: 8, right: 15, left: -20, bottom: 0 }} barGap={4}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                  <XAxis
-                    dataKey="bulan"
-                    interval={typeof window !== 'undefined' && window.innerWidth < 640 ? 1 : 0}
-                    tick={{ fontSize: typeof window !== 'undefined' && window.innerWidth < 640 ? 10 : 11, fill: '#64748B' }}
-                    axisLine={{ stroke: '#CBD5E1' }}
-                  />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#CBD5E1' }} />
-                  <Tooltip />
-                  <Legend verticalAlign="top" align="right" iconSize={8} wrapperStyle={{ fontSize: '11px', paddingBottom: '10px' }} />
-                  <Bar dataKey="tepat" name="Tepat Waktu" fill="#10B981" radius={[4, 4, 0, 0]} barSize={16} />
-                  <Bar dataKey="terlambat" name="Terlambat" fill="#EF4444" radius={[4, 4, 0, 0]} barSize={16} />
-                </BarChart>
-              </ResponsiveContainer>
+            {/* Kanan: Proporsi Kepatuhan SLA (Donut Chart Data Aktual) */}
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between">
+              <div className="border-b border-slate-100 pb-3">
+                <h2 className="text-sm font-bold text-slate-900">Proporsi Kepatuhan SLA</h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Total {activeOfficerMetrics.totalKunjungan} kunjungan tercatat pada periode {selectedYear}
+                </p>
+              </div>
+
+              {(() => {
+                const tepat = activeOfficerMetrics.kunjunganTepat || 0;
+                const terlambat = activeOfficerMetrics.kunjunganTerlambat || 0;
+                const total = tepat + terlambat;
+                const pct = total > 0 ? Math.round((tepat / total) * 100) : null;
+                const donutData = total > 0
+                  ? [
+                      { name: 'Tepat Waktu', value: tepat, color: '#3B82F6' },
+                      { name: 'Terlambat', value: terlambat, color: '#EA580C' }
+                    ]
+                  : [{ name: 'Belum Ada Data', value: 1, color: '#E2E8F0' }];
+
+                return (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-4 py-3 my-auto">
+                    <div className="relative w-[160px] h-[160px] shrink-0">
+                      <ResponsiveContainer width="100%" height={160} minHeight={160} minWidth={0}>
+                        <PieChart>
+                          <Pie
+                            data={donutData}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={50}
+                            outerRadius={70}
+                            startAngle={90}
+                            endAngle={-270}
+                            stroke="none"
+                          >
+                            {donutData.map((entry, idx) => (
+                              <Cell key={idx} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          {total > 0 && (
+                            <Tooltip
+                              formatter={(val, name) => [`${val} kunjungan`, name]}
+                              contentStyle={{ fontSize: '11px', borderRadius: '10px' }}
+                            />
+                          )}
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span className="text-xl font-black text-slate-900 font-mono">
+                          {pct !== null ? `${pct}%` : '—'}
+                        </span>
+                        <span className="text-[10px] font-semibold text-slate-500">Tepat Waktu</span>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 w-full space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50/80 border border-slate-100">
+                        <span className="flex items-center gap-2 font-semibold text-slate-700">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#3B82F6] shrink-0" />
+                          <span>Tepat Waktu</span>
+                        </span>
+                        <span className="font-black font-mono text-slate-900">{tepat}</span>
+                      </div>
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-orange-50/50 border border-orange-100">
+                        <span className="flex items-center gap-2 font-semibold text-slate-700">
+                          <span className="w-2.5 h-2.5 rounded-full bg-[#EA580C] shrink-0" />
+                          <span>Terlambat</span>
+                        </span>
+                        <span className="font-black font-mono text-orange-600">{terlambat}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -1181,13 +1361,6 @@ export default function KabagOfficerPerformance() {
                       align="center"
                       className="text-center"
                     />
-                    <SortableHeader
-                      label="Status"
-                      sortKey="kondisiTerakhir"
-                      currentSortKey={detailSortConfig.key}
-                      currentSortDirection={detailSortConfig.direction}
-                      onSort={handleDetailSort}
-                    />
                     <th className="py-3 px-4 font-bold text-slate-700 uppercase tracking-wider text-[11px] text-right">
                       Aksi
                     </th>
@@ -1196,7 +1369,7 @@ export default function KabagOfficerPerformance() {
                 <tbody className="divide-y divide-slate-100">
                   {filteredUniqueVictimRows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         Tidak ada riwayat korban untuk petugas ini.
                       </td>
                     </tr>
@@ -1223,11 +1396,6 @@ export default function KabagOfficerPerformance() {
                         <td className="py-3.5 px-4 text-center whitespace-nowrap">
                           <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] border ${row.slaBadgeColor}`}>
                             {row.slaSummary}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <span className="font-semibold text-slate-700 text-xs">
-                            {row.kondisiTerakhir}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">

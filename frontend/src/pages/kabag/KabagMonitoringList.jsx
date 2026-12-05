@@ -11,6 +11,7 @@ import { isVictimFinished, hasPhysicalVisit } from '../../utils/monitoringStatus
 import { formatDateTimeIndo as formatDateTimeShort } from '../../utils/dateUtils';
 import { getReferralPerspectiveInfo, matchesHospitalFilter } from '../../utils/referralUtils';
 import VictimDetailDrawer from '../../components/kabag/VictimDetailDrawer';
+import SortableHeader from '../../components/common/SortableHeader';
 import {
   Search,
   ChevronLeft,
@@ -37,6 +38,18 @@ export default function KabagMonitoringList() {
   const [hospitalFilter, setHospitalFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('TENGGAT_PRIORITAS'); // TENGGAT_PRIORITAS (Mendekati tenggat teratas), NEWEST, NAME
+  const [tableSort, setTableSort] = useState({ key: null, direction: 'asc' });
+
+  const handleTableSort = (key) => {
+    setTableSort((prev) => {
+      if (prev.key === key) {
+        if (prev.direction === 'asc') return { key, direction: 'desc' };
+        return { key: null, direction: 'asc' };
+      }
+      return { key, direction: 'asc' };
+    });
+    setCurrentPage(1);
+  };
 
   const [currentPage, setCurrentPage] = useState(1);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
@@ -242,6 +255,31 @@ export default function KabagMonitoringList() {
 
     // PENGURUTAN: Default adalah TENGGAT_PRIORITAS (Terlambat paling atas, lalu Mendekati Tenggat)
     list.sort((a, b) => {
+      if (tableSort.key) {
+        const dir = tableSort.direction === 'asc' ? 1 : -1;
+        switch (tableSort.key) {
+          case 'nama':
+            return dir * (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+          case 'petugas':
+            return dir * (a.namaPetugas || '').localeCompare(b.namaPetugas || '', 'id', { sensitivity: 'base' });
+          case 'jadwal': {
+            const tA = new Date(a.evalStatus?.nextDeadline || a.batasWaktu || 0).getTime();
+            const tB = new Date(b.evalStatus?.nextDeadline || b.batasWaktu || 0).getTime();
+            return dir * (tA - tB);
+          }
+          case 'lastVisit': {
+            const tA = new Date(a.lastVisitDate || 0).getTime();
+            const tB = new Date(b.lastVisitDate || 0).getTime();
+            return dir * (tA - tB);
+          }
+          case 'totalKunjungan':
+            return dir * ((a.totalKunjungan || 0) - (b.totalKunjungan || 0));
+          case 'sla':
+            return dir * compareVictimsBySlaPriority(a, b, now);
+          default:
+            break;
+        }
+      }
       if (sortBy === 'TENGGAT_PRIORITAS') {
         return compareVictimsBySlaPriority(a, b, now);
       }
@@ -489,7 +527,7 @@ export default function KabagMonitoringList() {
               }}
               className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-700 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
             >
-              <option value="ALL">Semua Petugas Lapangan</option>
+              <option value="ALL">Semua Petugas Penanggung Jawab</option>
               {officers.map((off) => (
                 <option key={off.id} value={off.id}>{off.nama}</option>
               ))}
@@ -563,12 +601,12 @@ export default function KabagMonitoringList() {
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200/90 text-slate-500 font-bold uppercase tracking-wider text-[10px]">
                 <th className="py-3.5 px-4 w-12 text-center">NO.</th>
-                <th className="py-3.5 px-4">KORBAN &amp; RS</th>
-                <th className="py-3.5 px-4">PETUGAS JR</th>
-                <th className="py-3.5 px-4">BATAS JADWAL / BERIKUTNYA</th>
-                <th className="py-3.5 px-4">KUNJUNGAN TERAKHIR</th>
-                <th className="py-3.5 px-4 text-center">TOTAL KUNJUNGAN</th>
-                <th className="py-3.5 px-4">STATUS KEPATUHAN SLA</th>
+                <SortableHeader label="KORBAN & RS" sortKey="nama" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="PETUGAS PENANGGUNG JAWAB" sortKey="petugas" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="BATAS JADWAL / BERIKUTNYA" sortKey="jadwal" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="KUNJUNGAN TERAKHIR" sortKey="lastVisit" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
+                <SortableHeader label="TOTAL KUNJUNGAN" sortKey="totalKunjungan" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} align="center" />
+                <SortableHeader label="STATUS KEPATUHAN SLA" sortKey="sla" currentSortKey={tableSort.key} currentSortDirection={tableSort.direction} onSort={handleTableSort} />
                 <th className="py-3.5 px-4 text-right">AKSI</th>
               </tr>
             </thead>
@@ -638,11 +676,6 @@ export default function KabagMonitoringList() {
                         ) : (
                           <span className="font-semibold text-slate-800 block text-xs">
                             {officerInfo.name}
-                          </span>
-                        )}
-                        {officerInfo.name !== 'Belum ada Petugas' && (
-                          <span className="text-[10px] text-slate-400 block">
-                            Petugas Lapangan
                           </span>
                         )}
                       </td>
@@ -744,7 +777,7 @@ export default function KabagMonitoringList() {
 
                   <div className="bg-slate-50 rounded-xl p-2.5 space-y-1.5 text-[11px] border border-slate-100">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Petugas JR:</span>
+                      <span className="text-slate-400">Petugas Penanggung Jawab:</span>
                       {officerInfo.id ? (
                         <Link
                           to={`/kabag/kinerja?tab=detail&officerId=${officerInfo.id}`}

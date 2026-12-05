@@ -328,10 +328,14 @@ export async function exportVictimsExcelByHospital({
     return found;
   };
 
+  const assignedHospitalNames = (officerHospitals || [])
+    .map((rs) => (typeof rs === 'string' ? rs : rs?.nama_rs))
+    .map((name) => String(name || '').trim())
+    .filter(Boolean);
+
   // Pastikan setiap RS yang dipegang petugas tetap punya tab sheet tersendiri
-  (officerHospitals || []).forEach((rs) => {
-    const rsName = typeof rs === 'string' ? rs : rs?.nama_rs;
-    if (rsName) ensureGroup(rsName);
+  assignedHospitalNames.forEach((rsName) => {
+    ensureGroup(rsName);
   });
 
   (victims || []).forEach((victim) => {
@@ -340,6 +344,12 @@ export async function exportVictimsExcelByHospital({
     if (isOutgoingReferral(victim, refInfo)) return;
 
     const hospitalName = resolveVictimHospitalForSheet(victim, refInfo);
+    if (
+      assignedHospitalNames.length > 0 &&
+      !assignedHospitalNames.some((rsName) => isSameHospital(rsName, hospitalName))
+    ) {
+      return;
+    }
     const group = ensureGroup(hospitalName);
     group.items.push(victim);
   });
@@ -400,6 +410,10 @@ export async function exportVictimsExcelByOfficer({
   };
 
   (victims || []).forEach((victim) => {
+    const refInfo = getReferralPerspectiveInfo(victim, null, currentUser);
+    // Korban berstatus "Dirujuk ke ..." tidak dimasukkan ke Excel
+    if (isOutgoingReferral(victim, refInfo)) return;
+
     const officerName = resolveOfficerName(victim);
     const group = ensureGroup(officerName);
     group.items.push(victim);

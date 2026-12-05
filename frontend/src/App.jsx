@@ -27,6 +27,9 @@ import KabagReportPage from './pages/kabag/KabagReportPage';
 import KabagProfilePage from './pages/kabag/KabagProfilePage';
 
 
+const MANAGEMENT_ROLES = ['kabag', 'super_admin', 'admin_pelayanan'];
+const KABAG_ROLES = ['kabag', 'super_admin'];
+
 function ProtectedRoute({ children, requiredRole }) {
   const { isAuthenticated, currentUser } = useAuth();
 
@@ -36,8 +39,17 @@ function ProtectedRoute({ children, requiredRole }) {
   }
 
   // 2. Jika login tetapi tidak memiliki hak akses role, tampilkan Halaman Akses Ditolak (403)
-  if (requiredRole && currentUser?.role !== requiredRole) {
-    return <AccessDeniedPage requiredRole={requiredRole} />;
+  if (requiredRole) {
+    const userRole = currentUser?.role;
+    const isAllowed =
+      requiredRole === 'kabag'
+        ? KABAG_ROLES.includes(userRole)
+        : requiredRole === 'pelayanan'
+          ? userRole === 'admin_pelayanan'
+          : userRole === requiredRole;
+    if (!isAllowed) {
+      return <AccessDeniedPage requiredRole={requiredRole} />;
+    }
   }
 
   return children;
@@ -46,7 +58,8 @@ function ProtectedRoute({ children, requiredRole }) {
 function RoleRootRedirect() {
   const { isAuthenticated, currentUser } = useAuth();
   if (!isAuthenticated) return <Navigate to="/login" replace />;
-  return <Navigate to={currentUser?.role === 'kabag' ? '/kabag' : '/petugas'} replace />;
+  if (currentUser?.role === 'admin_pelayanan') return <Navigate to="/pelayanan" replace />;
+  return <Navigate to={MANAGEMENT_ROLES.includes(currentUser?.role) ? '/kabag' : '/petugas'} replace />;
 }
 
 export default function App() {
@@ -213,6 +226,56 @@ export default function App() {
                 path="/kabag/profil"
                 element={
                   <ProtectedRoute requiredRole="kabag">
+                    <KabagProfilePage />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Pelayanan Routes (Hanya dapat diakses role admin_pelayanan) */}
+              <Route
+                path="/pelayanan"
+                element={
+                  <ProtectedRoute requiredRole="pelayanan">
+                    <KabagDashboard />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pelayanan/korban"
+                element={
+                  <ProtectedRoute requiredRole="pelayanan">
+                    <KabagVictimList />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pelayanan/korban/:id"
+                element={
+                  <ProtectedRoute requiredRole="pelayanan">
+                    <PetugasVictimDetail />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pelayanan/petugas"
+                element={
+                  <ProtectedRoute requiredRole="pelayanan">
+                    <KabagOfficerDirectory />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/pelayanan/kinerja"
+                element={<Navigate to="/pelayanan/korban" replace />}
+              />
+              <Route
+                path="/pelayanan/kinerja-petugas/:id"
+                element={<Navigate to="/pelayanan/korban" replace />}
+              />
+              <Route
+                path="/pelayanan/profil"
+                element={
+                  <ProtectedRoute requiredRole="pelayanan">
                     <KabagProfilePage />
                   </ProtectedRoute>
                 }

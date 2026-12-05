@@ -6,11 +6,27 @@ import FormInputKorbanModal from '../../components/petugas/FormInputKorbanModal'
 import FormPemantauanModal from '../../components/petugas/FormPemantauanModal';
 import Modal from '../../components/common/Modal';
 import MonitoringStatusBadge from '../../components/common/MonitoringStatusBadge';
+import SlaBadge from '../../components/common/SlaBadge';
 import SortableHeader from '../../components/common/SortableHeader';
 import { isVictimFinished, getMonitoringStatus, MONITORING_STATUS } from '../../utils/monitoringStatus';
-import { evaluateOfficerKpi, compareVictimsBySlaPriority } from '../../services/slaService';
+import {
+  evaluateOfficerKpi,
+  compareVictimsBySlaPriority,
+  calculateFirstVisitSla,
+  calculateMonitoringSla
+} from '../../services/slaService';
 import { formatDateIndo, formatTimeIndo, formatDateTimeIndo, parseDateSafe } from '../../utils/dateUtils';
 import { getReferralPerspectiveInfo } from '../../utils/referralUtils';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  LabelList
+} from 'recharts';
 import {
   ListChecks,
   Calendar,
@@ -246,12 +262,14 @@ export default function PetugasDashboard() {
     return Math.max(fromList, metrics.perluTindakLanjut || 0);
   }, [victims, metrics.perluTindakLanjut]);
 
-  // Evaluasi Kinerja Petugas: Fokus Ketepatan Waktu Kunjungan & Kepatuhan SLA Maksimal 3 Hari (Tanpa Target Kuota Korban)
+  // Evaluasi Kinerja Petugas: Fokus Ketepatan Waktu Kunjungan & Kepatuhan SLA Maksimal 3 Hari (Target 95%)
   const petugasKpi = useMemo(() => {
-    return evaluateOfficerKpi(victims, now, 90, 30, currentUser?.profile);
+    return evaluateOfficerKpi(victims, now, 95, 30, currentUser?.profile);
   }, [victims, now, currentUser]);
 
   // ── 2. DATA GRAFIK BULANAN (CURVED SVG CHART) ──
+  const MONTH_NAMES_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
   const chartPoints = useMemo(() => {
     const slots = [];
 
@@ -263,95 +281,43 @@ export default function PetugasDashboard() {
           m += 12;
           y -= 1;
         }
-        slots.push({ month: MONTH_NAMES_SHORT[m], monthIdx: m, year: y, label: MONTH_NAMES_SHORT[m] });
+        slots.push({ month: MONTH_NAMES_SHORT[m], fullMonth: MONTH_NAMES_FULL[m], monthIdx: m, year: y, label: MONTH_NAMES_SHORT[m] });
       }
     } else {
       const targetYear = chartPeriod === 'Tahun Sebelumnya' ? currentYear - 1 : currentYear;
       for (let m = 0; m < 12; m++) {
-        slots.push({ month: MONTH_NAMES_SHORT[m], monthIdx: m, year: targetYear, label: MONTH_NAMES_SHORT[m] });
+        slots.push({ month: MONTH_NAMES_SHORT[m], fullMonth: MONTH_NAMES_FULL[m], monthIdx: m, year: targetYear, label: MONTH_NAMES_SHORT[m] });
       }
     }
 
-    const rawData = slots.map((slot) => {
+    return slots.map((slot) => {
       const monthActs = allActualActivities.filter((act) => {
         const d = act.date;
         return d.getFullYear() === slot.year && d.getMonth() === slot.monthIdx;
       });
       return {
         month: slot.label,
+        fullMonth: slot.fullMonth,
         year: slot.year,
         kunjungan: monthActs.length
       };
     });
-
-    const maxVal = Math.max(...rawData.map((d) => d.kunjungan), 0);
-    const maxY =
-      maxVal <= 5
-        ? 10
-        : maxVal <= 10
-          ? 15
-          : maxVal <= 20
-            ? 20
-            : maxVal <= 30
-              ? 30
-              : Math.ceil((maxVal + 5) / 10) * 10;
-
-    const leftX = 40;
-    const rightX = 460;
-    const bottomY = 175;
-    const topY = 25;
-    const heightSpan = bottomY - topY;
-    const stepX = (rightX - leftX) / Math.max(1, rawData.length - 1);
-
-    return rawData.map((d, i) => {
-      const yKunjungan = Math.round(bottomY - (d.kunjungan / maxY) * heightSpan);
-      const x = Math.round(leftX + i * stepX);
-      return {
-        month: d.month,
-        year: d.year,
-        kunjungan: d.kunjungan,
-        x,
-        yKunjungan,
-        maxY
-      };
-    });
   }, [chartPeriod, allActualActivities, currentMonthIdx, currentYear]);
 
-  const maxYValue = chartPoints[0]?.maxY || 30;
-  const yTicks = useMemo(() => {
-    return [
-      { value: maxYValue, y: 25 },
-      { value: Math.round(maxYValue * 0.67), y: 75 },
-      { value: Math.round(maxYValue * 0.33), y: 125 },
-      { value: 0, y: 175 }
-    ];
-  }, [maxYValue]);
+  const totalChartVisits = useMemo(
+    () => chartPoints.reduce((acc, item) => acc + (item.kunjungan || 0), 0),
+    [chartPoints]
+  );
 
-  // Path kurva halus bezier
-  const lineKunjunganPathD = useMemo(() => {
-    const pts = chartPoints;
-    if (!pts || pts.length === 0) return '';
-    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].yKunjungan}`;
-
-    let d = `M ${pts[0].x} ${pts[0].yKunjungan}`;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const p0 = pts[i];
-      const p1 = pts[i + 1];
-      const dx = p1.x - p0.x;
-      const cx1 = p0.x + dx * 0.45;
-      const cy1 = p0.yKunjungan;
-      const cx2 = p0.x + dx * 0.55;
-      const cy2 = p1.yKunjungan;
-      d += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${p1.x} ${p1.yKunjungan}`;
-    }
-    return d;
-  }, [chartPoints]);
-
-  const areaKunjunganPathD = useMemo(() => {
-    const pts = chartPoints;
-    if (!pts || pts.length === 0) return '';
-    return `${lineKunjunganPathD} L ${pts[pts.length - 1].x} 175 L ${pts[0].x} 175 Z`;
-  }, [lineKunjunganPathD, chartPoints]);
+  const chartRangeSubtitle = useMemo(() => {
+    if (chartPoints.length === 0) return 'Belum ada kunjungan tercatat';
+    const first = chartPoints[0];
+    const last = chartPoints[chartPoints.length - 1];
+    const rangeText = first.year === last.year
+      ? `${first.fullMonth}–${last.fullMonth} ${last.year}`
+      : `${first.fullMonth} ${first.year}–${last.fullMonth} ${last.year}`;
+    return `Kunjungan selesai ${rangeText} · total ${totalChartVisits}`;
+  }, [chartPoints, totalChartVisits]);
 
   // ── 3. AGENDA TERDEKAT ──
   const agendaList = useMemo(() => {
@@ -422,8 +388,23 @@ export default function PetugasDashboard() {
   // ── 5. TABEL: STATUS KASUS KORBAN (INTERAKTIF SORTING DENGAN PRIORITAS SLA DEFAULT) ──
   const tableData = useMemo(() => {
     const list = [...victims];
+    const isReferredOutForOfficer = (v) => {
+      const activeIdent = currentUser?.profile || currentUser || officerId;
+      const role = storageService.getOfficerVictimRole(activeIdent, v);
+      if (role === 'ORIGIN_OFFICER') return true;
+      const refInfo = getReferralPerspectiveInfo(v, null, currentUser);
+      if (refInfo?.isReferred && refInfo?.isOriginView) return true;
+      const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
+      const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
+      return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+    };
     if (!tableSortConfig.key) {
-      return list.sort((a, b) => compareVictimsBySlaPriority(a, b, now)).slice(0, 8);
+      return list.sort((a, b) => {
+        const refA = isReferredOutForOfficer(a) ? 1 : 0;
+        const refB = isReferredOutForOfficer(b) ? 1 : 0;
+        if (refA !== refB) return refA - refB;
+        return compareVictimsBySlaPriority(a, b, now);
+      }).slice(0, 8);
     }
 
     return list.sort((a, b) => {
@@ -461,10 +442,10 @@ export default function PetugasDashboard() {
           valB = new Date(lastB.rawDate || 0).getTime();
           break;
         }
-        case 'status':
-          valA = String(getMonitoringStatus(a));
-          valB = String(getMonitoringStatus(b));
-          break;
+        case 'status': {
+          const cmp = compareVictimsBySlaPriority(a, b, now);
+          return tableSortConfig.direction === 'asc' ? cmp : -cmp;
+        }
         default:
           return 0;
       }
@@ -476,7 +457,28 @@ export default function PetugasDashboard() {
   }, [victims, now, tableSortConfig]);
 
   const renderStatusBadge = (victim) => {
-    return <MonitoringStatusBadge victim={victim} size="sm" />;
+    const refInfo = getReferralPerspectiveInfo(victim, null, currentUser);
+    const activeIdent = currentUser?.profile || currentUser || officerId;
+    const role = storageService.getOfficerVictimRole(activeIdent, victim);
+    const originView =
+      refInfo?.isReferred && refInfo?.isOriginView
+        ? 'Selesai (Dirujuk)'
+        : role === 'ORIGIN_OFFICER'
+          ? 'Selesai Pulang'
+          : false;
+
+    if (!isVictimFinished(victim) && !originView) {
+      const activeSla = !victim.kunjunganPertama
+        ? calculateFirstVisitSla(victim.tanggalInformasiDiterima, victim.kunjunganPertama)
+        : calculateMonitoringSla(victim);
+      const isLate = Boolean(activeSla?.isOverdue || activeSla?.status === 'TERLAMBAT' || victim.isOverdue || victim.is_overdue);
+      const isNear = !isLate && Boolean(activeSla?.isWarning || activeSla?.status === 'MENDEKATI_TENGGAT');
+      if (isLate || isNear) {
+        return <SlaBadge slaInfo={{ isOverdue: isLate, isWarning: isNear, status: isLate ? 'TERLAMBAT' : 'MENDEKATI_TENGGAT' }} />;
+      }
+    }
+
+    return <MonitoringStatusBadge victim={victim} size="sm" isOriginView={originView} />;
   };
 
   return (
@@ -589,11 +591,11 @@ export default function PetugasDashboard() {
         {/* Kolom 1: Aktivitas Kunjungan Bulanan (Tablet: 2 col, Desktop: 6 / 12) */}
         <div className="col-span-1 md:col-span-2 lg:col-span-6 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Aktivitas Kunjungan Bulanan</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Jumlah kunjungan Anda selama 6 bulan terakhir
+                  {chartRangeSubtitle}
                 </p>
               </div>
 
@@ -603,7 +605,6 @@ export default function PetugasDashboard() {
                   onChange={(e) => {
                     setChartPeriod(e.target.value);
                     setChartAnimationKey((prev) => prev + 1);
-                    setHoveredPointIndex(null);
                   }}
                   className="appearance-none pl-3 pr-8 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-1 focus:ring-[#145DA0] cursor-pointer"
                 >
@@ -615,134 +616,67 @@ export default function PetugasDashboard() {
               </div>
             </div>
 
-            {/* Area Line Chart SVG (Touch Responsive) */}
-            <div className="pt-4 overflow-hidden">
-              <svg
-                key={chartAnimationKey}
-                viewBox="0 0 500 200"
-                className="w-full h-44 sm:h-52 overflow-visible select-none"
-              >
-                <defs>
-                  <linearGradient id="petugasAreaGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.01" />
-                  </linearGradient>
-                </defs>
-
-                {/* Grid Lines Sumbu Y */}
-                {yTicks.map((tick, idx) => (
-                  <React.Fragment key={idx}>
-                    <line
-                      x1="35"
-                      y1={tick.y}
-                      x2="470"
-                      y2={tick.y}
-                      stroke={tick.y === 175 ? '#E2E8F0' : '#F1F5F9'}
-                      strokeDasharray={tick.y === 175 ? undefined : '3 3'}
-                    />
-                    <text x="25" y={tick.y + 4} fill="#94A3B8" fontSize="10" textAnchor="end">
-                      {tick.value}
-                    </text>
-                  </React.Fragment>
-                ))}
-
-                {/* Area Gradient */}
-                <path
-                  d={areaKunjunganPathD}
-                  fill="url(#petugasAreaGradient)"
-                />
-
-                {/* Garis Kurva Biru Halus */}
-                <path
-                  d={lineKunjunganPathD}
-                  fill="none"
-                  stroke="#3B82F6"
-                  strokeWidth="2.75"
-                  strokeLinecap="round"
-                />
-
-                {/* Titik Point Data Bulat */}
-                {chartPoints.map((pt, i) => {
-                  const isHovered = hoveredPointIndex === i;
-                  return (
-                    <g
-                      key={i}
-                      className="cursor-pointer"
-                      onMouseEnter={() => setHoveredPointIndex(i)}
-                      onMouseLeave={() => setHoveredPointIndex(null)}
-                      onTouchStart={() => setHoveredPointIndex(i)}
-                    >
-                      {/* Area touch target diperbesar untuk mobile */}
-                      <rect
-                        x={pt.x - 20}
-                        y="15"
-                        width="40"
-                        height="165"
-                        fill="transparent"
-                      />
-
-                      <circle
-                        cx={pt.x}
-                        cy={pt.yKunjungan}
-                        r={isHovered ? 6 : 4}
-                        fill="#FFFFFF"
-                        stroke="#3B82F6"
-                        strokeWidth="2.5"
-                        className="transition-all"
-                      />
-
-                      {/* Tooltip Hover / Touch */}
-                      {isHovered && (
-                        <g transform={`translate(${pt.x}, ${Math.max(30, pt.yKunjungan - 12)})`}>
-                          <rect
-                            x="-38"
-                            y="-28"
-                            width="76"
-                            height="24"
-                            rx="6"
-                            fill="#0F172A"
-                          />
-                          <polygon points="-3,-4 0,0 3,-4" fill="#0F172A" />
-                          <text
-                            x="0"
-                            y="-12"
-                            fill="#FFFFFF"
-                            fontSize="9.5"
-                            fontWeight="bold"
-                            textAnchor="middle"
-                          >
-                            {pt.kunjungan} Kunjungan
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* Sumbu X (Label Bulan) */}
-                {chartPoints.map((pt, i) => (
-                  <text
-                    key={i}
-                    x={pt.x}
-                    y="194"
-                    fill={hoveredPointIndex === i ? '#145DA0' : '#94A3B8'}
-                    fontSize="10"
-                    fontWeight={hoveredPointIndex === i ? 'bold' : 'normal'}
-                    textAnchor="middle"
+            {/* Bar Chart Recharts Data Aktual */}
+            <div className="pt-2 h-56 sm:h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  key={chartAnimationKey}
+                  data={chartPoints}
+                  margin={{ top: 20, right: 12, left: -18, bottom: 4 }}
+                >
+                  <CartesianGrid vertical={false} stroke="#F1F5F9" />
+                  <XAxis
+                    dataKey="month"
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                    tick={{ fill: '#64748B', fontSize: 11 }}
+                    dy={6}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#64748B', fontSize: 11 }}
+                    domain={[0, (dataMax) => Math.max(5, Math.ceil((dataMax + 2) / 5) * 5)]}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#F8FAFC' }}
+                    contentStyle={{
+                      borderRadius: '10px',
+                      border: '1px solid #E2E8F0',
+                      boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
+                      fontSize: '12px'
+                    }}
+                    formatter={(value) => [`${value} Kunjungan`, 'Jumlah']}
+                    labelFormatter={(_, payload) => {
+                      const item = payload?.[0]?.payload;
+                      return item ? `${item.fullMonth} ${item.year}` : '';
+                    }}
+                  />
+                  <Bar
+                    dataKey="kunjungan"
+                    name="Kunjungan"
+                    fill="#0066B3"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={42}
                   >
-                    {pt.month}
-                  </text>
-                ))}
-              </svg>
+                    <LabelList
+                      dataKey="kunjungan"
+                      position="top"
+                      style={{ fill: '#0F172A', fontSize: 11, fontWeight: 700 }}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
             </div>
           </div>
         </div>
 
-        {/* Kolom 2: Agenda Terdekat (Tablet: 1 col, Desktop: 3 / 12) */}
+        {/* Kolom 2: Kunjungan Hari Ini (Tablet: 1 col, Desktop: 3 / 12) */}
         <div className="col-span-1 md:col-span-1 lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-bold text-slate-900">Agenda Terdekat</h2>
+              <h2 className="text-sm font-bold text-slate-900">Kunjungan Hari Ini</h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Kunjungan yang perlu diperhatikan
               </p>
@@ -803,18 +737,18 @@ export default function PetugasDashboard() {
               to="/petugas/pemantauan"
               className="text-xs font-semibold text-[#145DA0] hover:underline inline-flex items-center gap-1"
             >
-              <span>Lihat semua agenda</span>
+              <span>Lihat semua kunjungan</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>
 
-        {/* Kolom 3: Aktivitas Terbaru (Tablet: 1 col, Desktop: 3 / 12) */}
+        {/* Kolom 3: Aktivitas Hari Ini (Tablet: 1 col, Desktop: 3 / 12) */}
         <div className="col-span-1 md:col-span-1 lg:col-span-3 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Aktivitas terbaru</h2>
+                <h2 className="text-sm font-bold text-slate-900">Aktivitas Hari Ini</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Pembaruan dari 7 hari terakhir
                 </p>
@@ -831,7 +765,7 @@ export default function PetugasDashboard() {
             <div className="space-y-3 sm:space-y-3.5 mt-3 sm:mt-3.5">
               {recentActivitiesList.length === 0 ? (
                 <div className="py-8 text-center text-slate-400 text-xs">
-                  Belum ada pembaruan aktivitas terbaru.
+                  Belum ada aktivitas terakhir.
                 </div>
               ) : (
                 recentActivitiesList.map((item, idx) => (

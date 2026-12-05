@@ -141,7 +141,11 @@ export function dataUrlToFile(dataUrl, filename = 'visit.jpg') {
     while (n--) {
       u8arr[n] = bstr.charCodeAt(n);
     }
-    return new File([u8arr], filename, { type: mime });
+    const ext = mime === 'image/webp' ? '.webp' : mime === 'image/png' ? '.png' : '.jpg';
+    const normalizedFilename = /\.(jpe?g|png|webp)$/i.test(filename)
+      ? filename.replace(/\.(jpe?g|png|webp)$/i, ext)
+      : `${filename}${ext}`;
+    return new File([u8arr], normalizedFilename, { type: mime });
   } catch (err) {
     console.warn('[backendMapper] Gagal konversi dataUrlToFile:', err);
     return null;

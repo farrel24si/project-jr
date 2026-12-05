@@ -21,14 +21,14 @@ import {
 } from 'lucide-react';
 
 export default function KabagProfilePage() {
-  const { currentUser, updatePassword, updatePhoneNumber } = useAuth();
+  const { currentUser, isPelayanan, updatePassword, updatePhoneNumber } = useAuth();
 
   const profile = currentUser?.profile || {};
-  const kabagName = profile.nama || 'Kepala Bagian Operasional';
-  const kabagJabatan = profile.jabatan || 'Kepala Bagian Operasional';
+  const kabagName = profile.nama || (isPelayanan ? 'Bagian Pelayanan' : 'Kepala Bagian Operasional');
+  const kabagJabatan = profile.jabatan || (isPelayanan ? 'Admin Bagian Pelayanan' : 'Kepala Bagian Operasional');
   const kabagCabang = profile.cabang || 'Cabang Utama Riau';
   const kabagWilayah = profile.wilayah || 'Provinsi Riau';
-  const kabagEmail = profile.email || 'kabag@jasaraharja.co.id';
+  const kabagEmail = profile.email || (isPelayanan ? 'pelayanan@jasaraharja.co.id' : 'kabag@jasaraharja.co.id');
   const kabagPhone = profile.telepon || '0812-7001-9988';
 
   // State untuk Nomor HP & Modal Konfirmasi

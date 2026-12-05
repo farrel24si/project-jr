@@ -368,15 +368,17 @@ export default function PetugasVictimDetail() {
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-2xl font-black text-slate-900 tracking-tight">{victim.nama}</h1>
               {/* STATUS UTAMA TUNGGAL & JELAS */}
-              <MonitoringStatusBadge victim={victim} size="md" />
+              <MonitoringStatusBadge
+                victim={victim}
+                size="md"
+                isOriginView={isOriginOfficer ? (isReferred ? 'Selesai (Dirujuk)' : 'Selesai Pulang') : false}
+              />
             </div>
 
             <p className="text-xs text-slate-500 mt-1.5 flex items-center gap-2 flex-wrap">
-              <span>ID Korban: <strong className="text-slate-700 font-mono">{victim.id}</strong></span>
-              <span className="text-slate-300">•</span>
               <span>NIK: <strong className="text-slate-700 font-mono">{victim.nik || '—'}</strong></span>
               <span className="text-slate-300">•</span>
-              <span>Faskes: <strong className="text-slate-700">{victim.rumahSakit}</strong></span>
+              <span>Rumah Sakit: <strong className="text-slate-700">{victim.rumahSakit}</strong></span>
               {victim.namaPetugas && (
                 <>
                   <span className="text-slate-300">•</span>

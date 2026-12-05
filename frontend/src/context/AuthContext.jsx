@@ -20,7 +20,7 @@ function getUserIdFromToken(token) {
       const parsed = JSON.parse(jsonPayload);
       return parsed.userId || parsed.id || null;
     }
-  } catch (_) {}
+  } catch (_) { }
   return null;
 }
 
@@ -47,7 +47,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async (reason = '') => {
     try {
       await api.logout();
-    } catch (_) {}
+    } catch (_) { }
 
     clearAuthToken();
     storageService.setCurrentUser(null);
@@ -58,7 +58,7 @@ export function AuthProvider({ children }) {
       localStorage.removeItem('jr_monitoring_current_user_v2');
       localStorage.removeItem('jr_monitoring_current_user_v1');
       localStorage.removeItem('jr_adm_sec');
-    } catch (_) {}
+    } catch (_) { }
 
     if (reason === 'TIMEOUT') {
       setAuthNotice('Sesi Anda telah berakhir karena tidak ada aktivitas selama 15 menit. Silakan masuk kembali.');
@@ -106,11 +106,12 @@ export function AuthProvider({ children }) {
   // Dengarkan sinyal token kedaluwarsa (401) dari api.js
   useEffect(() => {
     const handleAuthExpired = () => {
+      if (currentUser?.isLocalAccount || currentUser?.role === 'admin_pelayanan') return;
       logout('EXPIRED');
     };
     window.addEventListener('jr_auth_expired', handleAuthExpired);
     return () => window.removeEventListener('jr_auth_expired', handleAuthExpired);
-  }, [logout]);
+  }, [logout, currentUser?.isLocalAccount, currentUser?.role]);
 
   // Verifikasi sesi token JWT saat pertama kali dimuat
   useEffect(() => {
@@ -118,9 +119,14 @@ export function AuthProvider({ children }) {
       const token = api.getAuthToken();
       if (!token) {
         // Jika tidak ada token dan user tersimpan adalah format lama, bersihkan
-        if (currentUser) {
+        if (currentUser && !currentUser.isLocalAccount) {
           logout();
         }
+        return;
+      }
+
+      if (token?.startsWith('local-') || currentUser?.isLocalAccount) {
+        storageService.syncWithBackend(true).catch(() => { });
         return;
       }
 
@@ -173,7 +179,7 @@ export function AuthProvider({ children }) {
 
     const triggerLiveSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      storageService.syncWithBackend(true).catch(() => {});
+      storageService.syncWithBackend(true).catch(() => { });
     };
 
     const handleVisibility = () => {
@@ -203,8 +209,8 @@ export function AuthProvider({ children }) {
         const officers = storageService.getOfficers();
         const myOfficer = officers.find(
           (o) => o.id === currentUser.profile?.id ||
-                 o.backendOfficerId === currentUser.profile?.backendOfficerId ||
-                 (o.nama && currentUser.profile?.nama && o.nama.trim().toLowerCase() === currentUser.profile.nama.trim().toLowerCase())
+            o.backendOfficerId === currentUser.profile?.backendOfficerId ||
+            (o.nama && currentUser.profile?.nama && o.nama.trim().toLowerCase() === currentUser.profile.nama.trim().toLowerCase())
         );
         if (myOfficer) {
           setCurrentUser((prev) => {
@@ -255,6 +261,46 @@ export function AuthProvider({ children }) {
         success: false,
         message: 'Email harus menggunakan domain resmi perusahaan.'
       };
+    }
+
+    // Akun Bagian Pelayanan (frontend-only auth)
+    if (emailLower === 'pelayanan@jasaraharja.co.id') {
+      const expectedPassword =
+        (typeof localStorage !== 'undefined' && localStorage.getItem('jr_pelayanan_password')) ||
+        'pelayanan123';
+      if (password !== expectedPassword) {
+        return {
+          success: false,
+          message: 'Email atau kata sandi tidak sesuai.'
+        };
+      }
+      const savedPhone =
+        (typeof localStorage !== 'undefined' && localStorage.getItem('jr_pelayanan_phone')) ||
+        '0811-7654-3211';
+      const pelayananUser = {
+        role: 'admin_pelayanan',
+        token: 'local-pelayanan-token',
+        isLocalAccount: true,
+        profile: {
+          id: 'PELAYANAN-01',
+          nama: 'Bagian Pelayanan',
+          username: 'pelayanan',
+          jabatan: 'Admin Bagian Pelayanan',
+          cabang: 'Cabang Utama Riau',
+          wilayah: 'Pekanbaru',
+          email: 'pelayanan@jasaraharja.co.id',
+          telepon: savedPhone,
+          avatar: 'BP'
+        }
+      };
+      api.setAuthToken('local-pelayanan-token');
+      setCurrentUser(pelayananUser);
+      storageService.setCurrentUser(pelayananUser);
+      setAuthNotice('');
+      try {
+        await storageService.syncWithBackend(true);
+      } catch (_) { }
+      return { success: true, role: 'admin_pelayanan' };
     }
 
     const allOfficers = storageService.getOfficers();
@@ -343,6 +389,40 @@ export function AuthProvider({ children }) {
       }
     }
 
+    // Jika login ke backend gagal, cek petugas yang dibuat secara lokal (oleh Bagian Pelayanan)
+    if (!backendRes && matchedOfficer) {
+      const localPass = matchedOfficer.localPassword || matchedOfficer.password;
+      const officerEmail = (matchedOfficer.email || '').toLowerCase().trim();
+      const emailMatches = officerEmail && officerEmail === emailLower;
+      if (emailMatches && localPass && password === localPass) {
+        const localUser = {
+          role: 'petugas',
+          token: 'local-officer-token',
+          isLocalAccount: true,
+          profile: {
+            id: matchedOfficer.id,
+            backendUserId: null,
+            backendOfficerId: matchedOfficer.backendOfficerId || matchedOfficer.backendId || null,
+            nama: matchedOfficer.nama,
+            username: matchedOfficer.username || userPrefix,
+            nip: matchedOfficer.nip || '—',
+            jabatan: matchedOfficer.jabatan || 'Mobile Service Officer',
+            cabang: 'Cabang Utama Riau',
+            wilayah: matchedOfficer.wilayah || 'Pekanbaru Kota',
+            email: emailLower,
+            telepon: matchedOfficer.telepon || '0812-3456-7890',
+            avatar: matchedOfficer.avatar || (matchedOfficer.nama || 'JR').slice(0, 2).toUpperCase(),
+            plottingRs: Array.isArray(matchedOfficer.plottingRs) ? matchedOfficer.plottingRs : []
+          }
+        };
+        api.setAuthToken('local-officer-token');
+        setCurrentUser(localUser);
+        storageService.setCurrentUser(localUser);
+        setAuthNotice('');
+        return { success: true, role: 'petugas' };
+      }
+    }
+
     if (!backendRes && !backendNetworkError && authErrorMessage) {
       return {
         success: false,
@@ -367,13 +447,13 @@ export function AuthProvider({ children }) {
           if (Array.isArray(plotData) && plotData.length > 0) {
             officerPlottingRs = plotData.map((p) => p.nama_rs);
           }
-        } catch (_) {}
+        } catch (_) { }
 
         if (officerPlottingRs.length === 0) {
           const localOff = storageService.getOfficers().find(
             (o) => String(o.id) === `PET-${String(u.officerId).padStart(2, '0')}` ||
-                   String(o.id) === String(u.officerId) ||
-                   String(o.backendOfficerId) === String(u.officerId)
+              String(o.id) === String(u.officerId) ||
+              String(o.backendOfficerId) === String(u.officerId)
           );
           if (localOff && Array.isArray(localOff.plottingRs)) {
             officerPlottingRs = localOff.plottingRs;
@@ -384,7 +464,7 @@ export function AuthProvider({ children }) {
       // Gunakan ID petugas sebagai Primary Key tunggal agar seluruh relasi korban & histori tetap terjaga
       const finalOfficer = matchedOfficer || storageService.getOfficers().find(
         (o) => (o.email && o.email.toLowerCase().trim() === emailLower) ||
-               (u.officerId && (String(o.backendOfficerId) === String(u.officerId) || String(o.id) === `PET-${String(u.officerId).padStart(2, '0')}`))
+          (u.officerId && (String(o.backendOfficerId) === String(u.officerId) || String(o.id) === `PET-${String(u.officerId).padStart(2, '0')}`))
       );
 
       const finalId = finalOfficer?.id || (u.officerId ? `PET-${String(u.officerId).padStart(2, '0')}` : (u.role === 'kabag' ? 'KABAG-01' : 'PET-01'));
@@ -418,7 +498,7 @@ export function AuthProvider({ children }) {
 
       try {
         await storageService.syncWithBackend(true);
-      } catch (_) {}
+      } catch (_) { }
 
       return { success: true, role: u.role };
     }
@@ -465,7 +545,11 @@ export function AuthProvider({ children }) {
     setCurrentUser(updatedUser);
     storageService.setCurrentUser(updatedUser);
 
-    if (currentUser.role === 'petugas') {
+    if (currentUser.role === 'admin_pelayanan') {
+      try {
+        localStorage.setItem('jr_pelayanan_phone', cleanPhone);
+      } catch (_) { }
+    } else if (currentUser.role === 'petugas') {
       const officerId = currentUser.profile?.id || 'PET-01';
       storageService.updateOfficer(officerId, { telepon: cleanPhone });
 
@@ -493,6 +577,17 @@ export function AuthProvider({ children }) {
     if (!cleanPass) throw new Error('Kata sandi baru tidak boleh kosong.');
     if (cleanPass.length < 6) throw new Error('Kata sandi baru minimal 6 karakter.');
 
+    if (currentUser.role === 'admin_pelayanan' || currentUser.isLocalAccount) {
+      if (currentUser.role === 'admin_pelayanan') {
+        try {
+          localStorage.setItem('jr_pelayanan_password', cleanPass);
+        } catch (_) { }
+      } else if (currentUser.role === 'petugas' && currentUser.profile?.id) {
+        storageService.updateOfficer(currentUser.profile.id, { localPassword: cleanPass });
+      }
+      return { success: true };
+    }
+
     // Cari ID numeric akun user yang sedang aktif
     let targetUserId = currentUser.profile?.backendUserId;
     if (!targetUserId) {
@@ -502,7 +597,7 @@ export function AuthProvider({ children }) {
       try {
         const me = await api.getMe();
         if (me?.id) targetUserId = me.id;
-      } catch (_) {}
+      } catch (_) { }
     }
 
     if (!targetUserId) {
@@ -530,7 +625,8 @@ export function AuthProvider({ children }) {
         updatePassword,
         isAuthenticated: !!currentUser,
         isPetugas: currentUser?.role === 'petugas',
-        isKabag: currentUser?.role === 'kabag'
+        isKabag: currentUser?.role === 'kabag',
+        isPelayanan: currentUser?.role === 'admin_pelayanan'
       }}
     >
       {children}

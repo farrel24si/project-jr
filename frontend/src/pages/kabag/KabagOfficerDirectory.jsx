@@ -1,5 +1,8 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import OfficerAvatar from '../../components/OfficerAvatar';
+import SortableHeader from '../../components/common/SortableHeader';
 import {
   Users,
   Building2,
@@ -50,6 +53,9 @@ function isVictimActive(victim) {
 
 export default function KabagOfficerDirectory() {
   const location = useLocation();
+  const { isPelayanan } = useAuth();
+  const canManage = Boolean(isPelayanan);
+  const basePath = isPelayanan ? '/pelayanan' : '/kabag';
 
   // Storage data
   const filterValidOfficers = (list) => {
@@ -76,6 +82,73 @@ export default function KabagOfficerDirectory() {
   const [singleAssignOfficerId, setSingleAssignOfficerId] = useState('NONE');
   const [isSavingSingleAssign, setIsSavingSingleAssign] = useState(false);
 
+  // Modal: Tambah Rumah Sakit Baru (khusus Pelayanan)
+  const [isAddHospitalModalOpen, setIsAddHospitalModalOpen] = useState(false);
+  const [newHospitalForm, setNewHospitalForm] = useState({
+    nama_rs: '',
+    alamat: 'Riau, Indonesia',
+    latitude: '0.5071',
+    longitude: '101.4478',
+    radius_meter: '200'
+  });
+  const [isSavingNewHospital, setIsSavingNewHospital] = useState(false);
+  const [newHospitalError, setNewHospitalError] = useState('');
+
+  const handleCreateNewHospital = async (e) => {
+    e.preventDefault();
+    setNewHospitalError('');
+    const cleanName = String(newHospitalForm.nama_rs || '').trim();
+    if (!cleanName) {
+      setNewHospitalError('Nama rumah sakit wajib diisi.');
+      return;
+    }
+    const alreadyExists = masterHospitals.some(
+      (h) => String(h?.nama_rs || '').toLowerCase().trim() === cleanName.toLowerCase()
+    );
+    if (alreadyExists) {
+      setNewHospitalError('Rumah sakit dengan nama tersebut sudah terdaftar.');
+      return;
+    }
+
+    setIsSavingNewHospital(true);
+    try {
+      const payload = {
+        nama_rs: cleanName,
+        alamat: String(newHospitalForm.alamat || '').trim() || 'Riau, Indonesia',
+        latitude: Number(newHospitalForm.latitude) || 0.5071,
+        longitude: Number(newHospitalForm.longitude) || 101.4478,
+        radius_meter: Number(newHospitalForm.radius_meter) || 200
+      };
+      let created = null;
+      try {
+        created = await api.createHospital(payload);
+      } catch (_) {
+        created = { id: `RS-LOCAL-${Date.now()}`, ...payload };
+      }
+      if (created && created.nama_rs) {
+        setMasterHospitals((prev) => [...prev, created]);
+        setAvailableHospitals((prev) => Array.from(new Set([...prev, created.nama_rs])));
+        try {
+          const existingCustom = JSON.parse(localStorage.getItem('jr_custom_hospitals_v1') || '[]');
+          const nextCustom = Array.isArray(existingCustom) ? [...existingCustom, created] : [created];
+          localStorage.setItem('jr_custom_hospitals_v1', JSON.stringify(nextCustom));
+        } catch (_) {}
+      }
+      setIsAddHospitalModalOpen(false);
+      setNewHospitalForm({
+        nama_rs: '',
+        alamat: 'Riau, Indonesia',
+        latitude: '0.5071',
+        longitude: '101.4478',
+        radius_meter: '200'
+      });
+    } catch (err) {
+      setNewHospitalError(err?.message || 'Gagal menambahkan rumah sakit baru.');
+    } finally {
+      setIsSavingNewHospital(false);
+    }
+  };
+
   // Filter & Search untuk Data Rumah Sakit
   const [hospitalSearch, setHospitalSearch] = useState('');
   const [hospitalStatusFilter, setHospitalStatusFilter] = useState('ALL'); // 'ALL' | 'ASSIGNED' | 'UNASSIGNED'
@@ -87,7 +160,7 @@ export default function KabagOfficerDirectory() {
       const masterHs = await api.getHospitals(true).catch(() => null);
       let mergedList = [];
 
-      if (Array.isArray(masterHs)) {
+      if (Array.isArray(masterHs) && masterHs.length > 0) {
         const canonicalMap = new Map();
         masterHs.forEach((bh) => {
           if (!bh || !bh.nama_rs) return;
@@ -105,9 +178,75 @@ export default function KabagOfficerDirectory() {
           }
         });
         mergedList = Array.from(canonicalMap.values());
+        try {
+          localStorage.setItem('jr_master_hospitals_cache_v1', JSON.stringify(mergedList));
+        } catch (_) {}
       } else {
-        mergedList = await storageService.getOrFetchHospitals().catch(() => []);
+        const canonicalMap = new Map();
+        const addHospEntry = (entry) => {
+          const name = String(entry?.nama_rs || '').trim();
+          if (!name) return;
+          const key = name.toLowerCase().replace(/[\s\-_.]+/g, '');
+          if (!canonicalMap.has(key)) {
+            canonicalMap.set(key, {
+              id: entry.id || `RS-${canonicalMap.size + 1}`,
+              nama_rs: name,
+              alamat: entry.alamat || 'Provinsi Riau',
+              latitude: entry.latitude ?? 0.5071,
+              longitude: entry.longitude ?? 101.4478,
+              radius_meter: entry.radius_meter || 200,
+              is_active: entry.is_active !== false
+            });
+          }
+        };
+
+        try {
+          const cachedRs = JSON.parse(localStorage.getItem('jr_master_hospitals_cache_v1') || '[]');
+          if (Array.isArray(cachedRs)) cachedRs.forEach(addHospEntry);
+        } catch (_) {}
+
+        const fetchedFallback = await storageService.getOrFetchHospitals().catch(() => []);
+        if (Array.isArray(fetchedFallback)) fetchedFallback.forEach(addHospEntry);
+
+        // Ekstrak RS dari plotting petugas & data korban lokal agar tidak pernah 0
+        storageService.getOfficers().forEach((off) => {
+          if (Array.isArray(off.hospitals)) {
+            off.hospitals.forEach((h) => {
+              if (h?.nama_rs) addHospEntry({ id: h.hospital_id || h.id, nama_rs: h.nama_rs, alamat: h.alamat, radius_meter: h.radius_meter });
+            });
+          }
+          if (Array.isArray(off.plottingRs)) {
+            off.plottingRs.forEach((rsName) => {
+              if (rsName) addHospEntry({ nama_rs: rsName });
+            });
+          }
+        });
+        storageService.getVictims().forEach((v) => {
+          [v.rumahSakit, v.rumahSakitAsal, v.rumahSakitTujuan].forEach((rsName) => {
+            if (rsName && rsName !== '—') addHospEntry({ nama_rs: rsName });
+          });
+        });
+
+        mergedList = Array.from(canonicalMap.values());
       }
+
+      // Gabungkan rumah sakit tambahan yang dibuat secara lokal (mis. oleh Pelayanan saat offline/local session)
+      try {
+        const customRs = JSON.parse(localStorage.getItem('jr_custom_hospitals_v1') || '[]');
+        if (Array.isArray(customRs) && customRs.length > 0) {
+          const existingKeys = new Set(
+            mergedList.map((h) => String(h.nama_rs || '').toLowerCase().replace(/[\s\-_.]+/g, ''))
+          );
+          customRs.forEach((ch) => {
+            if (!ch?.nama_rs) return;
+            const k = ch.nama_rs.toLowerCase().replace(/[\s\-_.]+/g, '');
+            if (!existingKeys.has(k)) {
+              existingKeys.add(k);
+              mergedList.push(ch);
+            }
+          });
+        }
+      } catch (_) {}
 
       setMasterHospitals(mergedList);
       setAvailableHospitals(mergedList.map((h) => h.nama_rs));
@@ -989,8 +1128,8 @@ export default function KabagOfficerDirectory() {
   const officerWorkloads = useMemo(() => {
     const map = {};
     officers.forEach((off) => {
-      // Ambil seluruh korban yang berhubungan dengan petugas ini (baik aktif, rujukan masuk, maupun yang pernah dirujuk keluar)
-      const allRelated = storageService.getOfficerVictimsForPortal(off);
+      // Gunakan isOfficerAssignedToVictim secara seragam (Kabag & Pelayanan) agar jumlah korban per petugas 100% sinkron dengan Daftar Korban
+      const allRelated = victims.filter((v) => storageService.isOfficerAssignedToVictim(off, v, officers));
 
       const activeVictims = [];
       const referredVictims = [];
@@ -1058,13 +1197,26 @@ export default function KabagOfficerDirectory() {
       totalHospitals: masterHospitals.length,
       assignedHospitalsCount: assignedCount,
       unassignedHospitalsCount: unassignedCount,
-      totalActiveVictims
+      totalActiveVictims,
+      totalVictims: victims.length
     };
-  }, [officers, uniqueRegions, masterHospitals, officerWorkloads]);
+  }, [officers, uniqueRegions, masterHospitals, officerWorkloads, victims]);
+
+  const [officerSort, setOfficerSort] = useState({ key: null, direction: 'asc' });
+
+  const handleOfficerSort = (key) => {
+    setOfficerSort((prev) => {
+      if (prev.key === key) {
+        if (prev.direction === 'asc') return { key, direction: 'desc' };
+        return { key: null, direction: 'asc' };
+      }
+      return { key, direction: 'asc' };
+    });
+  };
 
   // Filtered officers list
   const filteredOfficers = useMemo(() => {
-    return officers.filter((off) => {
+    const list = officers.filter((off) => {
       const q = search.toLowerCase().trim();
 
       // Search matches
@@ -1095,7 +1247,28 @@ export default function KabagOfficerDirectory() {
 
       return true;
     });
-  }, [officers, search, regionFilter, statusFilter, hospitalFilter, officerWorkloads]);
+    if (!officerSort.key) return list;
+    const dir = officerSort.direction === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (officerSort.key) {
+        case 'nama':
+          return dir * (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+        case 'status':
+          return dir * (a.status || 'Aktif').localeCompare(b.status || 'Aktif', 'id', { sensitivity: 'base' });
+        case 'wilayah':
+          return dir * (a.wilayah || '').localeCompare(b.wilayah || '', 'id', { sensitivity: 'base' });
+        case 'rs':
+          return dir * (((a.plottingRs || []).length) - ((b.plottingRs || []).length));
+        case 'totalKorban': {
+          const wA = officerWorkloads[a.id]?.totalCount || 0;
+          const wB = officerWorkloads[b.id]?.totalCount || 0;
+          return dir * (wA - wB);
+        }
+        default:
+          return 0;
+      }
+    });
+  }, [officers, search, regionFilter, statusFilter, hospitalFilter, officerWorkloads, officerSort]);
 
   const resetFilters = () => {
     setSearch('');
@@ -1130,7 +1303,7 @@ export default function KabagOfficerDirectory() {
     if (status === 'Nonaktif') return { label: 'Nonaktif', color: 'text-slate-500', dot: 'bg-slate-400' };
     if (status === 'Verifikasi Berkas') return { label: 'Verifikasi Berkas', color: 'text-blue-700', dot: 'bg-blue-500' };
     if (status === 'Perlu Perhatian') return { label: 'Perlu Perhatian', color: 'text-rose-700', dot: 'bg-rose-500' };
-    return { label: 'Aktif Lapangan', color: 'text-emerald-700', dot: 'bg-emerald-500' };
+    return { label: 'Aktif', color: 'text-emerald-700', dot: 'bg-emerald-500' };
   };
 
   const renderHospitalSummary = (hospitals, officer) => {
@@ -1140,20 +1313,20 @@ export default function KabagOfficerDirectory() {
 
     if (listedHospitals.length === 0) {
       return (
-        <div className="flex items-center gap-1.5 text-[11px] text-amber-700 font-medium bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200/80">
-          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+        <div className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 font-medium bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/80">
+          <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
           <span>Belum ada RS ditugaskan</span>
         </div>
       );
     }
 
     return (
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-1 text-[10px]">
           {visibleHospitals.map((hospital) => (
             <span
               key={hospital}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-50 text-[#145DA0] border border-blue-200/80 max-w-[190px] truncate shadow-2xs"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-50 text-[#145DA0] border border-blue-200/80 max-w-[165px] truncate shadow-2xs"
               title={hospital}
             >
               <Building2 className="w-3 h-3 text-[#145DA0] shrink-0" />
@@ -1164,7 +1337,7 @@ export default function KabagOfficerDirectory() {
             <button
               type="button"
               onClick={() => setShowAllHospitalsOfficer(officer)}
-              className="inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-100 hover:text-[#0A3981] text-slate-700 border border-slate-300 transition-colors cursor-pointer"
+              className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 hover:bg-blue-100 hover:text-[#0A3981] text-slate-700 border border-slate-300 transition-colors cursor-pointer"
               title="Klik untuk melihat seluruh daftar rumah sakit"
             >
               +{remaining} lainnya
@@ -1172,7 +1345,7 @@ export default function KabagOfficerDirectory() {
           )}
         </div>
 
-        <div className="pt-0.5">
+        <div>
           <span className="text-[10px] text-slate-400 font-medium">
             Total {listedHospitals.length} Fasilitas Kesehatan
           </span>
@@ -1211,18 +1384,6 @@ export default function KabagOfficerDirectory() {
             </button>
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${viewMode === 'grid'
-                ? 'bg-white text-[#145DA0] shadow-xs font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-                }`}
-              title="Tampilan Kartu Profil"
-            >
-              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              <span>Kartu Profil</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setViewMode('hospitals')}
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${viewMode === 'hospitals'
                 ? 'bg-white text-[#145DA0] shadow-xs font-semibold'
@@ -1238,14 +1399,29 @@ export default function KabagOfficerDirectory() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsAddOfficerModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#145DA0] hover:bg-[#0A3981] text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Petugas</span>
-          </button>
+          {canManage && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewHospitalError('');
+                  setIsAddHospitalModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah RS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAddOfficerModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#145DA0] hover:bg-[#0A3981] text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Petugas</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1321,13 +1497,15 @@ export default function KabagOfficerDirectory() {
           </div>
           <div>
             <span className="text-xs text-slate-500 font-medium block">
-              Beban Kasus Korban
+              Total Korban
             </span>
             <div className="flex items-baseline gap-1.5 mt-0.5">
               <span className="text-2xl font-bold text-slate-800 tracking-tight">
-                {globalMetrics.totalActiveVictims}
+                {globalMetrics.totalVictims}
               </span>
-              <span className="text-xs text-slate-500 font-normal">Pasien Aktif</span>
+              <span className="text-xs text-slate-500 font-normal">
+                Korban
+              </span>
             </div>
           </div>
         </div>
@@ -1385,7 +1563,7 @@ export default function KabagOfficerDirectory() {
               className="w-full lg:w-auto bg-slate-50/70 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl px-2.5 sm:px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
             >
               <option value="ALL">Status: Semua Status</option>
-              <option value="Aktif Lapangan">Aktif Lapangan</option>
+              <option value="Aktif Lapangan">Aktif</option>
               <option value="Verifikasi Berkas">Verifikasi Berkas</option>
               <option value="Perlu Perhatian">Perlu Perhatian</option>
             </select>
@@ -1426,14 +1604,16 @@ export default function KabagOfficerDirectory() {
               Sistem saat ini belum memiliki data personil petugas lapangan. Silakan tambahkan data petugas baru untuk mulai memetakan penugasan rumah sakit rujukan dan memantau pelayanan korban.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsAddOfficerModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold bg-[#0A3981] hover:bg-blue-900 text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Petugas Pertama</span>
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setIsAddOfficerModalOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold bg-[#0A3981] hover:bg-blue-900 text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Tambah Petugas Pertama</span>
+            </button>
+          )}
         </div>
       ) : viewMode === 'hospitals' ? (
         /* ======================== DATA RUMAH SAKIT & MATRIKS PENUGASAN ======================== */
@@ -1477,6 +1657,20 @@ export default function KabagOfficerDirectory() {
                 <option value="ASSIGNED">Sudah Ada Petugas ({globalMetrics.assignedHospitalsCount})</option>
                 <option value="UNASSIGNED">Belum Ada Petugas ({globalMetrics.unassignedHospitalsCount})</option>
               </select>
+
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewHospitalError('');
+                    setIsAddHospitalModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Rumah Sakit</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1492,7 +1686,7 @@ export default function KabagOfficerDirectory() {
                     <th className="py-3.5 px-4 min-w-[200px]">ALAMAT &amp; WILAYAH</th>
                     <th className="py-3.5 px-4 min-w-[240px]">PETUGAS PENANGGUNG JAWAB</th>
                     <th className="py-3.5 px-3 text-center min-w-[120px]">PASIEN AKTIF</th>
-                    <th className="py-3.5 px-4 text-center w-48">KONTROL PENUGASAN</th>
+                    {canManage && <th className="py-3.5 px-4 text-center w-48">KONTROL PENUGASAN</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1558,7 +1752,7 @@ export default function KabagOfficerDirectory() {
                             {assignedOff ? (
                               <div>
                                 <Link
-                                  to={`/kabag/kinerja?tab=detail&officerId=${assignedOff.id}`}
+                                  to={isPelayanan ? `${basePath}/korban?officerId=${assignedOff.id}` : `${basePath}/kinerja?tab=detail&officerId=${assignedOff.id}`}
                                   className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs"
                                 >
                                   {assignedOff.nama}
@@ -1588,31 +1782,33 @@ export default function KabagOfficerDirectory() {
                           </td>
 
                           {/* 7. KONTROL PENUGASAN */}
-                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenSingleAssignModal(hosp)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0A3981] border border-blue-200 transition-colors cursor-pointer shadow-2xs"
-                                title="Atur atau ubah petugas penanggung jawab RS ini"
-                              >
-                                <Sliders className="w-3.5 h-3.5" />
-                                <span>{assignedOff ? 'Ganti Petugas' : 'Atur Petugas'}</span>
-                              </button>
-
-                              {assignedOff && (
+                          {canManage && (
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => handleUnassignHospital(hosp)}
-                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
-                                  title="Lepas penugasan petugas dari RS ini"
+                                  onClick={() => handleOpenSingleAssignModal(hosp)}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 hover:bg-blue-100 text-[#0A3981] border border-blue-200 transition-colors cursor-pointer shadow-2xs"
+                                  title="Atur atau ubah petugas penanggung jawab RS ini"
                                 >
-                                  <Power className="w-3 h-3" />
-                                  <span>Lepas</span>
+                                  <Sliders className="w-3.5 h-3.5" />
+                                  <span>{assignedOff ? 'Ganti Petugas' : 'Atur Petugas'}</span>
                                 </button>
-                              )}
-                            </div>
-                          </td>
+
+                                {assignedOff && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnassignHospital(hosp)}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+                                    title="Lepas penugasan petugas dari RS ini"
+                                  >
+                                    <Power className="w-3 h-3" />
+                                    <span>Lepas</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })
@@ -1629,19 +1825,21 @@ export default function KabagOfficerDirectory() {
             <table className="w-full text-left text-xs text-slate-600">
               <thead className="bg-slate-50/90 text-slate-600 font-bold border-b border-slate-200 uppercase text-[10px] tracking-wider">
                 <tr>
-                  <th className="py-3.5 px-3 text-center w-12">NO</th>
-                  <th className="py-3.5 px-4 min-w-[240px]">NAMA PETUGAS</th>
-                  <th className="py-3.5 px-3 min-w-[130px]">STATUS OPERASIONAL</th>
-                  <th className="py-3.5 px-3 min-w-[130px]">WILAYAH TUGAS</th>
-                  <th className="py-3.5 px-4 min-w-[240px]">RUMAH SAKIT DITANGANI</th>
-                  <th className="py-3.5 px-3 text-center min-w-[110px]">TOTAL KORBAN</th>
-                  <th className="py-3.5 px-3 text-center w-44">AKSI OPERASIONAL</th>
+                  <th className="py-3.5 px-3 text-center w-12 whitespace-nowrap">NO</th>
+                  <SortableHeader label="NAMA PETUGAS" sortKey="nama" currentSortKey={officerSort.key} currentSortDirection={officerSort.direction} onSort={handleOfficerSort} className="min-w-[210px] whitespace-nowrap" />
+                  {!isPelayanan && (
+                    <SortableHeader label="STATUS" sortKey="status" currentSortKey={officerSort.key} currentSortDirection={officerSort.direction} onSort={handleOfficerSort} className="min-w-[95px] whitespace-nowrap" />
+                  )}
+                  <SortableHeader label="WILAYAH TUGAS" sortKey="wilayah" currentSortKey={officerSort.key} currentSortDirection={officerSort.direction} onSort={handleOfficerSort} className="whitespace-nowrap" />
+                  <SortableHeader label="RUMAH SAKIT DITANGANI" sortKey="rs" currentSortKey={officerSort.key} currentSortDirection={officerSort.direction} onSort={handleOfficerSort} className="min-w-[230px] whitespace-nowrap" />
+                  <SortableHeader label="TOTAL KORBAN" sortKey="totalKorban" currentSortKey={officerSort.key} currentSortDirection={officerSort.direction} onSort={handleOfficerSort} align="center" className="whitespace-nowrap" />
+                  <th className="py-3.5 px-3 text-center w-44 whitespace-nowrap">{isPelayanan ? 'AKSI' : 'AKSI OPERASIONAL'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredOfficers.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                    <td colSpan={isPelayanan ? 6 : 7} className="py-12 text-center text-slate-400">
                       <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <p className="text-sm font-semibold text-slate-600">
                         Tidak ada petugas yang cocok dengan filter atau kata kunci
@@ -1669,82 +1867,71 @@ export default function KabagOfficerDirectory() {
                     return (
                       <tr key={off.id} className="hover:bg-slate-50/70 transition-colors">
                         {/* 1. NO */}
-                        <td className="py-4 px-3 text-center font-bold text-slate-400">
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-400">
                           {no}
                         </td>
 
-                        {/* 2. NAMA PETUGAS (Nama, NIP, No HP) */}
-                        <td className="py-4 px-4">
-                          <div className="min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenOfficerVictims(off)}
-                              className="font-extrabold text-slate-900 block text-xs sm:text-sm hover:text-[#145DA0] transition-colors hover:underline text-left cursor-pointer"
-                            >
-                              {off.nama}
-                            </button>
-                              <span className="text-[11px] text-slate-500 font-medium block mt-0.5">
-                                NIP: <span className="font-mono text-slate-700 font-semibold">{off.nip || off.id || '—'}</span>
-                              </span>
-                              <span className="text-[11px] text-slate-500 font-medium block">
-                                {off.telepon ? (
-                                  <a
-                                    href={`https://wa.me/${String(off.telepon).replace(/\D/g, '')}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-slate-600 hover:text-emerald-600 transition-colors inline-flex items-center gap-1 font-mono"
-                                    title="Hubungi via WhatsApp"
-                                  >
-                                    <span>{off.telepon}</span>
-                                    <ExternalLink className="w-2.5 h-2.5 text-slate-400" />
-                                  </a>
-                                ) : (
-                                  <span className="text-slate-400">No. HP: —</span>
-                                )}
-                              </span>
+                        {/* 2. NAMA PETUGAS (Foto Profil, Nama, NIP, Email) */}
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <OfficerAvatar officer={off} sizeClass="w-9 h-9" textClass="text-xs" />
+                            <div className="min-w-0">
+                              <Link
+                                to={isPelayanan ? `${basePath}/korban?officerId=${off.id}` : `${basePath}/kinerja-petugas/${off.id}`}
+                                className="font-extrabold text-slate-900 block text-xs sm:text-sm hover:text-[#145DA0] transition-colors hover:underline text-left leading-tight"
+                                title={isPelayanan ? 'Buka Daftar Korban Petugas Ini' : 'Lihat Detail Kinerja Petugas'}
+                              >
+                                {off.nama}
+                              </Link>
+                                <span className="text-[11px] text-slate-500 font-medium block mt-0.5">
+                                  NIP: <span className="font-mono text-slate-700 font-semibold">{off.nip || off.id || '—'}</span>
+                                </span>
                               {off.email && off.email !== '—' && (
                                 <span className="text-[11px] text-slate-500 font-medium block truncate max-w-[200px]" title={off.email}>
                                   <span className="font-mono text-slate-600">{off.email}</span>
                                 </span>
                               )}
+                            </div>
                           </div>
                         </td>
 
-                        {/* 5. STATUS OPERASIONAL */}
-                        <td className="py-4 px-3">
-                          {(() => {
-                            const st = getStatusDisplay(off.status);
-                            return (
-                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${off.status === 'Nonaktif'
-                                ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                }`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
-                                <span>{st.label}</span>
-                              </span>
-                            );
-                          })()}
-                        </td>
+                        {/* 5. STATUS (Hanya Kabag) */}
+                        {!isPelayanan && (
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {(() => {
+                              const st = getStatusDisplay(off.status);
+                              return (
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${off.status === 'Nonaktif'
+                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  }`}>
+                                  <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
+                                  <span>{st.label}</span>
+                                </span>
+                              );
+                            })()}
+                          </td>
+                        )}
 
                         {/* 6. WILAYAH TUGAS */}
-                        <td className="py-4 px-3">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 whitespace-nowrap">
                             <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             <span>{off.wilayah || '—'}</span>
                           </div>
                         </td>
 
                         {/* 7. RUMAH SAKIT DITANGANI */}
-                        <td className="py-4 px-4">
+                        <td className="py-2.5 px-3">
                           {renderHospitalSummary(off.plottingRs, off)}
                         </td>
 
                         {/* 8. TOTAL KORBAN */}
-                        <td className="py-4 px-3 text-center">
+                        <td className="py-2.5 px-3 text-center">
                           <button
                             type="button"
                             onClick={() => handleOpenOfficerVictims(off)}
-                            className="inline-flex flex-col items-center justify-center p-1.5 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group"
+                            className="inline-flex flex-col items-center justify-center p-1 rounded-xl hover:bg-blue-50 transition-colors cursor-pointer group"
                             title="Klik untuk melihat rincian korban yang ditangani"
                           >
                             <span className="text-sm font-black text-[#0A3981] group-hover:underline">
@@ -1757,39 +1944,42 @@ export default function KabagOfficerDirectory() {
                         </td>
 
                         {/* 10. AKSI OPERASIONAL */}
-                        <td className="py-4 px-3 text-center whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
                           <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenOfficerVictims(off)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0A3981] transition-colors inline-flex items-center gap-1 shadow-2xs cursor-pointer"
-                              title="Lihat Detail Korban Tanggung Jawab"
+                            <Link
+                              to={isPelayanan ? `${basePath}/korban?officerId=${off.id}` : `${basePath}/kinerja-petugas/${off.id}`}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0A3981] transition-colors inline-flex items-center gap-1 shadow-2xs"
+                              title={isPelayanan ? 'Lihat Daftar Korban Petugas Ini' : 'Lihat Detail Petugas'}
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              <span>Detail</span>
-                            </button>
+                              <span>{isPelayanan ? 'Daftar Korban' : 'Detail'}</span>
+                            </Link>
 
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(off)}
-                              className="p-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
-                              title="Edit Data Petugas"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
+                            {canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditModal(off)}
+                                  className="p-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
+                                  title="Edit Data Petugas"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeleteModalError(null);
-                                setOfficerToDelete(off);
-                                setIsDeleteModalOpen(true);
-                              }}
-                              className="p-1.5 rounded-lg text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
-                              title="Nonaktifkan Petugas"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteModalError(null);
+                                    setOfficerToDelete(off);
+                                    setIsDeleteModalOpen(true);
+                                  }}
+                                  className="p-1.5 rounded-lg text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
+                                  title="Nonaktifkan Petugas"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1835,16 +2025,19 @@ export default function KabagOfficerDirectory() {
                   {/* Card Header: 1. SIAPA PETUGASNYA */}
                   <div className="p-4 border-b border-slate-100 bg-gradient-to-r from-slate-50/70 to-blue-50/30">
                     <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <Link
-                          to={`/kabag/kinerja-petugas/${off.id}`}
-                          className="font-extrabold text-slate-900 text-sm hover:text-[#0A3981] hover:underline block leading-snug"
-                        >
-                          {off.nama}
-                        </Link>
-                        <span className="text-[10px] text-slate-400 font-mono block">
-                          NIP. {off.nip}
-                        </span>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <OfficerAvatar officer={off} sizeClass="w-11 h-11" textClass="text-xs" />
+                        <div className="min-w-0">
+                          <Link
+                            to={`/kabag/kinerja-petugas/${off.id}`}
+                            className="font-extrabold text-slate-900 text-sm hover:text-[#0A3981] hover:underline block leading-snug truncate"
+                          >
+                            {off.nama}
+                          </Link>
+                          <span className="text-[10px] text-slate-400 font-mono block">
+                            NIP. {off.nip}
+                          </span>
+                        </div>
                       </div>
                       <div>
                         {(() => {
@@ -1859,14 +2052,10 @@ export default function KabagOfficerDirectory() {
                       </div>
                     </div>
 
-                    <div className="mt-2.5 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-500">
-                      <span className="inline-flex items-center gap-1">
-                        <Phone className="w-3 h-3 text-slate-400" />
-                        <span>{off.telepon || '—'}</span>
-                      </span>
+                    <div className="mt-2.5 pt-2 border-t border-slate-200/60 flex items-center justify-end text-[10px] text-slate-500">
                       <span className="inline-flex items-center gap-1">
                         <Mail className="w-3 h-3 text-slate-400" />
-                        <span className="truncate max-w-[140px]">{off.email || '—'}</span>
+                        <span className="truncate max-w-[180px]">{off.email || '—'}</span>
                       </span>
                     </div>
                   </div>
@@ -1882,7 +2071,7 @@ export default function KabagOfficerDirectory() {
                     </div>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">RS Ditangani ({(off.plottingRs || []).length})</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">PIC Rumah Sakit ({(off.plottingRs || []).length})</span>
                       </div>
                       {renderHospitalSummary(off.plottingRs)}
                     </div>
@@ -1904,31 +2093,35 @@ export default function KabagOfficerDirectory() {
                       Total riwayat: <strong>{wl.totalCount}</strong> korban
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditModal(off)}
-                        title="Edit Petugas & Penugasan RS"
-                        className="p-1 rounded text-slate-500 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteModalError(null);
-                          setOfficerToDelete(off);
-                          setIsDeleteModalOpen(true);
-                        }}
-                        title="Hapus Petugas Ini"
-                        className="p-1 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canManage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditModal(off)}
+                            title="Edit Petugas & Penugasan RS"
+                            className="p-1 rounded text-slate-500 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteModalError(null);
+                              setOfficerToDelete(off);
+                              setIsDeleteModalOpen(true);
+                            }}
+                            title="Hapus Petugas Ini"
+                            className="p-1 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
                       <Link
-                        to={`/kabag/kinerja-petugas/${off.id}`}
+                        to={isPelayanan ? `${basePath}/korban?officerId=${off.id}` : `${basePath}/kinerja-petugas/${off.id}`}
                         className="inline-flex items-center gap-1 font-bold text-[#0A3981] hover:text-[#072B62]"
                       >
-                        <span>Evaluasi Kinerja</span>
+                        <span>{isPelayanan ? 'Lihat Daftar Korban' : 'Evaluasi Kinerja'}</span>
                         <ChevronRight className="w-3.5 h-3.5" />
                       </Link>
                     </div>
@@ -2303,7 +2496,7 @@ export default function KabagOfficerDirectory() {
                       onChange={(e) => setNewOfficerForm({ ...newOfficerForm, status: e.target.value })}
                       className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     >
-                      <option value="Aktif Lapangan">Aktif Lapangan (Siap Visit)</option>
+                      <option value="Aktif Lapangan">Aktif</option>
                       <option value="Siaga Kantor">Siaga Kantor / Administrasi</option>
                     </select>
                   </div>
@@ -2592,7 +2785,7 @@ export default function KabagOfficerDirectory() {
                       onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
                       className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                     >
-                      <option value="Aktif Lapangan">Aktif Lapangan (Menerima Tugas Visit)</option>
+                      <option value="Aktif Lapangan">Aktif</option>
                       <option value="Nonaktif">Nonaktif (Lepas Tanggung Jawab Kasus)</option>
                     </select>
                   </div>
@@ -3244,6 +3437,121 @@ export default function KabagOfficerDirectory() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Tambah Rumah Sakit Baru (Khusus Pelayanan) */}
+      {isAddHospitalModalOpen && canManage && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsAddHospitalModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <Building2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">Tambah Rumah Sakit Baru</h3>
+                  <p className="text-[11px] text-slate-500">Tambahkan faskes ke direktori penugasan petugas.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddHospitalModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateNewHospital} className="p-5 space-y-3.5 text-xs">
+              {newHospitalError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold text-[11px]">
+                  {newHospitalError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Nama Rumah Sakit <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={newHospitalForm.nama_rs}
+                  onChange={(e) => setNewHospitalForm((p) => ({ ...p, nama_rs: e.target.value }))}
+                  placeholder="Contoh: RS Awal Bros Panam"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Alamat / Kota
+                </label>
+                <input
+                  type="text"
+                  value={newHospitalForm.alamat}
+                  onChange={(e) => setNewHospitalForm((p) => ({ ...p, alamat: e.target.value }))}
+                  placeholder="Contoh: Jl. HR. Soebrantas, Pekanbaru"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Latitude</label>
+                  <input
+                    type="text"
+                    value={newHospitalForm.latitude}
+                    onChange={(e) => setNewHospitalForm((p) => ({ ...p, latitude: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Longitude</label>
+                  <input
+                    type="text"
+                    value={newHospitalForm.longitude}
+                    onChange={(e) => setNewHospitalForm((p) => ({ ...p, longitude: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Radius (m)</label>
+                  <input
+                    type="number"
+                    min="50"
+                    value={newHospitalForm.radius_meter}
+                    onChange={(e) => setNewHospitalForm((p) => ({ ...p, radius_meter: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#145DA0] font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsAddHospitalModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingNewHospital}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingNewHospital ? 'Menyimpan...' : 'Simpan Rumah Sakit'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
