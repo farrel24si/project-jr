@@ -21,7 +21,7 @@ function isValidHospitalCoords(latitude, longitude, radiusMeter) {
 
 router.get('/', authenticate, async (req, res) => {
   try {
-    const includeInactive = req.user.role === 'kabag' && req.query.include_inactive === 'true';
+    const includeInactive = ['kabag', 'admin_pelayanan'].includes(req.user.role) && req.query.include_inactive === 'true';
     const [hospitals] = await pool.execute(
       `SELECT id, nama_rs, alamat, latitude, longitude, radius_meter, is_active, created_at, updated_at
        FROM hospitals ${includeInactive ? '' : 'WHERE is_active = 1'} ORDER BY nama_rs ASC`
@@ -33,7 +33,7 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
-router.post('/', authenticate, authorize('kabag'), async (req, res) => {
+router.post('/', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { nama_rs, alamat = null, latitude, longitude, radius_meter = 200 } = req.body || {};
     if (
@@ -56,7 +56,7 @@ router.post('/', authenticate, authorize('kabag'), async (req, res) => {
   }
 });
 
-router.put('/:id', authenticate, authorize('kabag'), async (req, res) => {
+router.put('/:id', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { nama_rs, alamat = null, latitude, longitude, radius_meter, is_active } = req.body || {};
     if (
@@ -82,7 +82,7 @@ router.put('/:id', authenticate, authorize('kabag'), async (req, res) => {
   }
 });
 
-router.delete('/:id', authenticate, authorize('kabag'), async (req, res) => {
+router.delete('/:id', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const [result] = await pool.execute('UPDATE hospitals SET is_active = 0 WHERE id = ?', [req.params.id]);
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Rumah sakit tidak ditemukan.' });

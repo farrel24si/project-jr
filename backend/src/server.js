@@ -12,7 +12,7 @@ const officersRouter = require('./routes/officers');
 const usersRouter = require('./routes/users');
 const evidenceRouter = require('./routes/evidence');
 const { createHealthRouter } = require('./routes/health');
-const { startWhatsAppBot, getActiveWhatsAppSocket } = require('./bot/whatsapp');
+const { startWhatsAppBot, stopWhatsAppBot, scheduleReconnect, getActiveWhatsAppSocket } = require('./bot/whatsapp');
 const { startNotificationScheduler } = require('./services/notificationScheduler');
 
 const app = express();
@@ -74,24 +74,22 @@ const server = app.listen(port, () => {
   console.log(`[API] Server berjalan di port ${port}`);
 });
 
-let reminderScheduler = null;
+// Jalankan scheduler secara independen agar pengingat tetap aktif walau WA sedang reconnect
+const reminderScheduler = startNotificationScheduler(getActiveWhatsAppSocket, {
+  intervalMs: 15 * 60 * 1000,
+  runImmediately: false
+});
 
-startWhatsAppBot()
-  .then(() => {
-    // Getter dipanggil tiap scan agar reconnect WhatsApp memakai socket terbaru.
-    reminderScheduler = startNotificationScheduler(getActiveWhatsAppSocket, {
-      intervalMs: 15 * 60 * 1000,
-      runImmediately: true
-    });
-  })
-  .catch((err) => {
-    console.error('[WA-BOT] Gagal memulai bot WhatsApp:', err);
-  });
+startWhatsAppBot().catch((err) => {
+  console.error('[WA-BOT] Gagal memulai bot WhatsApp:', err);
+  scheduleReconnect();
+});
 
 function shutdown() {
   if (reminderScheduler && typeof reminderScheduler.stop === 'function') {
     reminderScheduler.stop();
   }
+  stopWhatsAppBot();
   server.close(async () => {
     try {
       await pool.end();

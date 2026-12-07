@@ -8,6 +8,7 @@ import {
 } from './backendMapper.js';
 import { cachePhoto, getCachedPhoto } from './photoService.js';
 import { getMonitoringStatus, isVictimFinished as isVictimFinishedUtil, MONITORING_STATUS } from '../utils/monitoringStatus.js';
+import { isValidCoordPair } from '../utils/geoUtils.js';
 import {
   INITIAL_OFFICERS,
   INITIAL_VICTIMS,
@@ -16,34 +17,17 @@ import {
 } from './initialDataset.js';
 
 const STORAGE_KEY_VICTIMS = 'jr_monitoring_victims_v6';
-const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v4';
+const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v5';
 const STORAGE_KEY_CURRENT_USER = 'jr_monitoring_current_user_v2';
 const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
 const STORAGE_KEY_DELETED_VICTIM_IDS = 'jr_monitoring_deleted_victim_ids_v1';
 const STORAGE_KEY_VICTIM_EDITS = 'jr_monitoring_victim_edits_v1';
 
-// Daftar nama & pola dummy yang dilarang muncul dalam sistem
-export const DUMMY_VICTIM_NAMES = [
-  'gilang pratama',
-  'dewi lestari',
-  'hj. mardiah',
-  'hj mardiah',
-  'mardiah',
-  'rina marlina',
-  'nurul hidayati',
-  'ferry hermawan',
-  'slamet riyadi',
-  'agus setiawan',
-  'anisa maharani',
-  'rizky ramadhan',
-  'bambang sugeng',
-  'wahyu hidayat',
-  'hendra wijaya',
-  'siti aminah'
-];
+// Tidak mem-blacklist nama manusia nyata; hanya bersihkan ID/pola mock test lawas
+export const DUMMY_VICTIM_NAMES = [];
 
 /**
- * Validasi apakah suatu objek korban adalah data dummy/mock yang harus dihapus
+ * Validasi apakah suatu objek korban adalah data mock/test lawas
  */
 export function isDummyVictim(v) {
   if (!v) return true;
@@ -52,7 +36,6 @@ export function isDummyVictim(v) {
   const report = String(v.nomorLaporan || v.nomorTiket || '');
   if (report.includes('/LANTAS') && report.startsWith('LP/A/10')) return true;
   const nameLower = String(v.nama || v.nama_korban || '').toLowerCase().trim();
-  if (DUMMY_VICTIM_NAMES.some((dn) => nameLower === dn || nameLower.includes(dn))) return true;
   if (/^Pasien (Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des)/i.test(nameLower)) return true;
   return false;
 }
@@ -76,13 +59,10 @@ if (typeof localStorage !== 'undefined') {
         }
       } catch (_) { }
     }
-    const rawUser = localStorage.getItem(STORAGE_KEY_CURRENT_USER);
-    if (!rawUser) {
-      localStorage.setItem(STORAGE_KEY_CURRENT_USER, JSON.stringify(INITIAL_KABAG));
-    }
 
     ['jr_monitoring_victims_v1', 'jr_monitoring_victims_v2', 'jr_monitoring_victims_v3', 'jr_monitoring_victims_v4', 'jr_monitoring_victims_v5',
-      'jr_monitoring_officers_v1', 'jr_monitoring_officers_v2', 'jr_monitoring_officers_v3',
+      'jr_monitoring_officers_v1', 'jr_monitoring_officers_v2', 'jr_monitoring_officers_v3', 'jr_monitoring_officers_v4',
+      'jr_monitoring_victim_edits_v1', 'jr_custom_hospitals_v1',
       'jr_monitoring_mock_data', 'jr_user_credentials_v1'].forEach((k) => {
         try { localStorage.removeItem(k); } catch (_) { }
       });
@@ -190,12 +170,22 @@ function sanitizePhotoUrl(url) {
 }
 
 /**
- * Konversi nama rumah sakit ke nama resmi canonical dari daftar 69 RS
+ * Konversi nama rumah sakit ke nama resmi canonical dari master MySQL yang ter-cache
  */
 export function toCanonicalHospitalName(rsName) {
   if (!rsName) return '';
   const clean = String(rsName).trim().toLowerCase().replace(/[\s\-_.]+/g, '');
-  const matched = (INITIAL_HOSPITALS || []).find((h) => h.toLowerCase().replace(/[\s\-_.]+/g, '') === clean);
+  let masterList = INITIAL_HOSPITALS || [];
+  try {
+    const raw = safeGetItem('jr_monitoring_hospitals_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        masterList = parsed.map((h) => (typeof h === 'string' ? h : h?.nama_rs)).filter(Boolean);
+      }
+    }
+  } catch (_) {}
+  const matched = masterList.find((h) => String(h).toLowerCase().replace(/[\s\-_.]+/g, '') === clean);
   return matched || String(rsName).trim();
 }
 
@@ -235,7 +225,12 @@ export function isHospitalNameMatch(hospA, hospB) {
     'sansani',
     'awalbrospanam',
     'awalbrosdumai',
-    'awalbros'
+    'awalbrosahmadyani',
+    'awalbroshangtuah',
+    'awalbrosbaganbatu',
+    'awalbrosujungbatu',
+    'awalbrospekanbaru',
+    'awalbrossudirman'
   ];
 
   for (const kw of keywords) {
@@ -254,36 +249,34 @@ export function isHospitalNameMatch(hospA, hospB) {
 /**
  * Normalize and ensure victim data follows the 1-to-many continuous monitoring structure
  */
-function normalizeVictim(rawVictim) {
+function normalizeVictim(rawVictim, cachedOfficers = null) {
   if (!rawVictim) return null;
   const v = { ...rawVictim };
+  const isArchived = v.status_pemantauan === 'Diarsipkan' || v.statusPemantauan === 'Diarsipkan';
+  const allOfficersList = Array.isArray(cachedOfficers) ? cachedOfficers : storageService.getOfficers();
 
-  // Sinkronkan petugas penanggung jawab korban dengan petugas aktif yang memegang rumah sakit tersebut (Plotting RS)
+  // Kasus Diarsipkan tidak ditugaskan ulang ke petugas berdasarkan nama RS
   const caseRs = v.rumahSakit || v.rumahSakitTujuan || '';
-  if (caseRs) {
-    const officers = storageService.getOfficers();
-    const matched = officers.find(
+  if (caseRs && !isArchived) {
+    const matched = allOfficersList.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs))
     );
 
     if (matched) {
       // Periksa apakah petugas saat ini benar-benar memegang RS ini
       const currentOfficer = v.petugasId
-        ? officers.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
+        ? allOfficersList.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
         : null;
       const currentOfficerHoldsRs = currentOfficer && Array.isArray(currentOfficer.plottingRs) && currentOfficer.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs));
 
-      // Jika belum ada petugas, atau petugas saat ini TIDAK memegang RS ini (contoh: Petugas 4 tidak memegang RS Syafira):
-      // Otomatis sinkronkan penugasan ke petugas resmi yang memegang RS tersebut!
       if (!v.petugasId || !currentOfficerHoldsRs || v.namaPetugas === 'Belum Ada Petugas Penanggung Jawab' || v.namaPetugas === 'Belum Ditugaskan') {
         v.petugasId = matched.id;
         v.namaPetugas = matched.nama;
         v.backendOfficerId = matched.backendOfficerId || matched.backendId || null;
       }
     } else {
-      // Jika RS korban belum diplot ke petugas mana pun
       const currentOfficer = v.petugasId
-        ? officers.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
+        ? allOfficersList.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
         : null;
       const currentOfficerHoldsRs = currentOfficer && Array.isArray(currentOfficer.plottingRs) && currentOfficer.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs));
       if (!currentOfficerHoldsRs) {
@@ -294,7 +287,6 @@ function normalizeVictim(rawVictim) {
   }
 
   // Sinkronkan penugasan petugas tujuan dan asal jika terdapat rujukan antar-rumah sakit
-  const allOfficersList = storageService.getOfficers();
   if (v.rumahSakitTujuan) {
     const destMatched = allOfficersList.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, v.rumahSakitTujuan))
@@ -334,10 +326,10 @@ function normalizeVictim(rawVictim) {
     v.tanggalMasukRs = v.tanggalInformasiDiterima || v.tanggalKecelakaan || new Date().toISOString();
   }
 
-  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis
-  v.statusPemantauan = getMonitoringStatus(v);
+  // Evaluasi 5 Kategori Status Pemantauan Resmi secara otomatis (pertahankan Diarsipkan)
+  v.statusPemantauan = isArchived ? 'Diarsipkan' : getMonitoringStatus(v);
 
-  const isVictimFinished = isVictimFinishedUtil(v);
+  const isVictimFinished = isArchived || isVictimFinishedUtil(v);
 
   if (isVictimFinished) {
     v.jadwalPemantauanBerikutnya = null;
@@ -1023,10 +1015,12 @@ export const storageService = {
         return this.getVictims();
       }
 
-      // 1. Sinkronkan data master petugas dan plotting RS murni dari backend MySQL
+      // 1. Sinkronkan data master rumah sakit & petugas dari backend MySQL
+      await this.getOrFetchHospitals().catch(() => {});
+
       try {
         const backendOfficers = await api.getOfficers(true);
-        if (Array.isArray(backendOfficers) && backendOfficers.length > 0) {
+        if (Array.isArray(backendOfficers)) {
           const freshOfficers = [];
 
           for (const bo of backendOfficers) {
@@ -1084,15 +1078,6 @@ export const storageService = {
             });
           }
 
-          // Pertahankan petugas yang ditambahkan secara lokal (belum ada di backend)
-          const existingList = this.getOfficers();
-          existingList.forEach((lo) => {
-            const hasBackend = Boolean(lo.backendOfficerId || lo.backendId);
-            if (!hasBackend && !freshOfficers.some((fo) => String(fo.id) === String(lo.id))) {
-              freshOfficers.push(lo);
-            }
-          });
-
           this.saveOfficers(freshOfficers);
         }
       } catch (offSyncErr) {
@@ -1104,12 +1089,21 @@ export const storageService = {
       if (Array.isArray(backendCases)) {
         const officers = this.getOfficers();
 
-        // Ambil detail riwayat visits untuk setiap case
+        // Ambil detail riwayat visits untuk setiap case (gabungkan summary list seperti is_overdue dengan detail)
         const mappedVictims = await Promise.all(
           backendCases.map(async (c) => {
             try {
               const detail = await api.getCaseById(c.id);
-              return mapBackendCaseToVictim(detail?.case || c, detail?.visits || [], officers, detail?.referrals || []);
+              const baseCase = detail?.case
+                ? {
+                    ...c,
+                    ...detail.case,
+                    hospital_lat: detail.hospital?.latitude ?? detail.case.hospital_lat ?? c.hospital_lat,
+                    hospital_lng: detail.hospital?.longitude ?? detail.case.hospital_lng ?? c.hospital_lng,
+                    hospital_radius: detail.hospital?.radius_meter ?? detail.case.hospital_radius ?? c.hospital_radius
+                  }
+                : c;
+              return mapBackendCaseToVictim(baseCase, detail?.visits || [], officers, detail?.referrals || []);
             } catch {
               return mapBackendCaseToVictim(c, [], officers, []);
             }
@@ -1230,10 +1224,6 @@ export const storageService = {
             } else if (existing.tanggalPulang && !mapped.tanggalPulang) {
               mapped.tanggalPulang = existing.tanggalPulang;
             }
-          }
-          const localEdits = this.getVictimEditsFor(mapped);
-          if (localEdits) {
-            Object.assign(mapped, localEdits);
           }
         });
 
@@ -1428,7 +1418,8 @@ export const storageService = {
           if (cleaned.length !== parsed.length) {
             safeSetItem(STORAGE_KEY_VICTIMS, JSON.stringify(cleaned));
           }
-          return linkAndDeduplicateVictims(cleaned.map(normalizeVictim)).filter((v) => {
+          const allOfficers = this.getOfficers();
+          return linkAndDeduplicateVictims(cleaned.map((item) => normalizeVictim(item, allOfficers))).filter((v) => {
             if (deletedIds.has(String(v.id))) return false;
             if (deletedIds.has(String(v.caseId))) return false;
             if (deletedIds.has(String(v.nomorTiket))) return false;
@@ -1529,76 +1520,68 @@ export const storageService = {
   },
 
   /**
-   * Mengambil map edit data korban lokal agar tidak tertimpa saat sync backend
+   * Perbarui identitas / data kejadian korban ke backend MySQL (PATCH /api/cases/:id)
    */
-  getVictimEditsMap() {
-    try {
-      const raw = safeGetItem(STORAGE_KEY_VICTIM_EDITS);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  },
-
-  getVictimEditsFor(victim) {
-    if (!victim) return null;
-    const map = this.getVictimEditsMap();
-    const keys = [victim.id, victim.caseId, victim.nomorTiket]
-      .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
-      .map((k) => String(k).trim());
-    for (const k of keys) {
-      if (map[k] && typeof map[k] === 'object') {
-        return map[k];
-      }
-    }
-    return null;
-  },
-
-  /**
-   * Perbarui identitas / data kejadian korban di cache lokal (tanpa mengubah backend)
-   */
-  updateVictim(id, updatedFields = {}) {
+  async updateVictim(id, updatedFields = {}) {
     if (!id || !updatedFields || typeof updatedFields !== 'object') return null;
-    try {
-      const victims = this.getVictims();
-      const idStr = String(id).trim();
-      const idx = victims.findIndex(
-        (v) =>
-          String(v.id) === idStr ||
-          v.nomorTiket === idStr ||
-          String(v.caseId) === idStr ||
-          (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(idStr))
-      );
-      if (idx === -1) return null;
-
-      const current = victims[idx];
-      const patch = {
-        ...updatedFields,
-        updatedAt: new Date().toISOString()
-      };
-      const updated = { ...current, ...patch };
-      const nextVictims = [...victims];
-      nextVictims[idx] = updated;
-      this.saveVictims(nextVictims);
-
-      const editsMap = this.getVictimEditsMap();
-      const keysToSave = [idStr, current.id, current.caseId, current.nomorTiket]
-        .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
-        .map((k) => String(k).trim());
-      keysToSave.forEach((k) => {
-        editsMap[k] = { ...(editsMap[k] || {}), ...patch };
-      });
-      safeSetItem(STORAGE_KEY_VICTIM_EDITS, JSON.stringify(editsMap));
-
-      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new Event('jr_victims_updated'));
-      }
-      return normalizeVictim(updated);
-    } catch (e) {
-      console.error('[storageService] Error in updateVictim:', e);
-      return null;
+    const victims = this.getVictims();
+    const idStr = String(id).trim();
+    const current = victims.find(
+      (v) =>
+        String(v.id) === idStr ||
+        v.nomorTiket === idStr ||
+        String(v.caseId) === idStr ||
+        (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(idStr))
+    );
+    if (!current) {
+      throw new Error('Data korban tidak ditemukan.');
     }
+
+    const caseId = current.caseId || (Number.isInteger(Number(current.id)) ? Number(current.id) : null);
+    if (!caseId) {
+      throw new Error('Kasus belum terhubung ke database server.');
+    }
+
+    const apiPayload = {};
+    if (updatedFields.nama !== undefined || updatedFields.nama_korban !== undefined) {
+      apiPayload.nama_korban = updatedFields.nama_korban ?? updatedFields.nama;
+    }
+    if (updatedFields.nik !== undefined) {
+      apiPayload.nik = updatedFields.nik ? String(updatedFields.nik).trim() : null;
+    }
+    if (updatedFields.usia !== undefined || updatedFields.umur !== undefined) {
+      const rawAge = updatedFields.umur !== undefined ? updatedFields.umur : updatedFields.usia;
+      apiPayload.umur = rawAge === '' || rawAge === null ? null : Number(rawAge);
+    }
+    if (updatedFields.telepon !== undefined || updatedFields.telepon_korban !== undefined) {
+      const rawPhone = updatedFields.telepon_korban !== undefined ? updatedFields.telepon_korban : updatedFields.telepon;
+      apiPayload.telepon_korban = rawPhone ? String(rawPhone).trim() : null;
+    }
+    if (updatedFields.alamat !== undefined) {
+      apiPayload.alamat = updatedFields.alamat ? String(updatedFields.alamat).trim() : null;
+    }
+    if (updatedFields.kronologi !== undefined || updatedFields.lokasiKejadian !== undefined) {
+      const rawLoc = updatedFields.kronologi !== undefined ? updatedFields.kronologi : updatedFields.lokasiKejadian;
+      apiPayload.kronologi = rawLoc ? String(rawLoc).trim() : null;
+    }
+    if (updatedFields.tanggalKecelakaan !== undefined || updatedFields.tgl_laka !== undefined) {
+      apiPayload.tgl_laka = updatedFields.tgl_laka ?? updatedFields.tanggalKecelakaan ?? null;
+    }
+    if (updatedFields.tanggalMasukRs !== undefined || updatedFields.tgl_masuk !== undefined) {
+      apiPayload.tgl_masuk = updatedFields.tgl_masuk ?? updatedFields.tanggalMasukRs ?? null;
+    }
+    if (updatedFields.jenisLaka !== undefined || updatedFields.jenis_laka !== undefined) {
+      apiPayload.jenis_laka = updatedFields.jenis_laka ?? updatedFields.jenisLaka ?? null;
+    }
+
+    await api.updateCase(caseId, apiPayload);
+    safeRemoveItem(STORAGE_KEY_VICTIM_EDITS);
+
+    const freshDetail = await this.fetchVictimDetail(caseId);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('jr_victims_updated'));
+    }
+    return freshDetail || this.getVictimById(caseId);
   },
 
   /**
@@ -2071,271 +2054,136 @@ export const storageService = {
   },
 
   /**
-   * Helper untuk mengambil data master rumah sakit aktif dari backend / cache
+   * Helper untuk mengambil data master rumah sakit aktif dari backend MySQL / cache
    */
   async getOrFetchHospitals() {
     let live = [];
     try {
-      live = await api.getHospitals(true);
+      live = await api.getHospitals(false);
     } catch (_) { }
 
-    const canonicalMap = new Map();
-    (INITIAL_HOSPITALS || []).forEach((hName, idx) => {
-      const key = hName.toLowerCase().replace(/[\s\-_.]+/g, '');
-      canonicalMap.set(key, {
-        id: idx + 1,
-        nama_rs: hName,
-        alamat: 'Provinsi Riau',
-        latitude: 0.5071,
-        longitude: 101.4478,
-        radius_meter: 200
-      });
-    });
-
     if (Array.isArray(live) && live.length > 0) {
-      live.forEach((bh) => {
-        if (!bh.nama_rs) return;
-        const key = bh.nama_rs.toLowerCase().replace(/[\s\-_.]+/g, '');
-        if (canonicalMap.has(key)) {
-          const existing = canonicalMap.get(key);
-          canonicalMap.set(key, {
-            ...existing,
-            id: bh.id || existing.id,
-            alamat: bh.alamat && bh.alamat !== 'Provinsi Riau' ? bh.alamat : existing.alamat,
-            latitude: bh.latitude || existing.latitude,
-            longitude: bh.longitude || existing.longitude,
-            radius_meter: bh.radius_meter || existing.radius_meter
-          });
-        } else {
-          canonicalMap.set(key, {
-            id: bh.id,
-            nama_rs: bh.nama_rs,
-            alamat: bh.alamat || 'Provinsi Riau',
-            latitude: bh.latitude || 0.5071,
-            longitude: bh.longitude || 101.4478,
-            radius_meter: bh.radius_meter || 200
-          });
-        }
-      });
+      const normalized = live
+        .filter((bh) => bh && bh.nama_rs)
+        .map((bh) => ({
+          id: bh.id,
+          nama_rs: bh.nama_rs,
+          alamat: bh.alamat || '',
+          latitude: bh.latitude ?? null,
+          longitude: bh.longitude ?? null,
+          radius_meter: bh.radius_meter ?? 200,
+          is_active: bh.is_active !== undefined ? bh.is_active : 1
+        }));
+      safeSetItem('jr_monitoring_hospitals_v1', JSON.stringify(normalized));
+      return normalized;
     }
 
-    const merged = Array.from(canonicalMap.values());
-    safeSetItem('jr_monitoring_hospitals_v1', JSON.stringify(merged));
-    return merged;
+    try {
+      const cached = safeGetItem('jr_monitoring_hospitals_v1');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+
+    return [];
   },
 
   /**
-   * Add a new unique victim record
+   * Tambah kasus korban baru langsung ke Backend MySQL (POST /api/cases)
    */
   async addVictim(victimData, initialVisitData = null) {
-    // 1. Coba simpan ke Backend MySQL (POST /api/cases) jika backend aktif
-    try {
-      const hospitals = await this.getOrFetchHospitals();
-      const caseRs = (victimData.rumahSakit || '').trim().toLowerCase();
-      const matchedHospital = hospitals.find(
-        (h) => h.nama_rs.toLowerCase() === caseRs ||
-          (caseRs.length >= 4 && (h.nama_rs.toLowerCase().includes(caseRs) || caseRs.includes(h.nama_rs.toLowerCase())))
-      );
+    const hospitals = await this.getOrFetchHospitals();
+    const caseRs = (victimData.rumahSakit || '').trim().toLowerCase();
+    const matchedHospital =
+      hospitals.find((h) => String(h.nama_rs || '').toLowerCase().trim() === caseRs) ||
+      hospitals.find((h) => isHospitalNameMatch(h.nama_rs, victimData.rumahSakit));
 
-      if (matchedHospital) {
-        const cleanNik = victimData.nik && /^\d{16}$/.test(String(victimData.nik).trim()) ? String(victimData.nik).trim() : null;
-        const cleanUmur = victimData.usia && Number.isInteger(Number(victimData.usia)) && Number(victimData.usia) >= 0 ? Number(victimData.usia) : null;
-        const cleanJenisKelamin = ['Laki-laki', 'Perempuan'].includes(victimData.jenisKelamin) ? victimData.jenisKelamin : null;
-        const cleanJenisLaka = ['Tunggal', 'Tidak Tunggal', 'Belum Diketahui'].includes(victimData.jenisLaka) ? victimData.jenisLaka : 'Belum Diketahui';
-        const cleanStatusKondisi = normalizeStatusToBackend(victimData.kondisiTerakhir || 'Rawat Inap');
-
-        const casePayload = {
-          hospital_id: matchedHospital.id,
-          nama_korban: String(victimData.nama || '').trim(),
-          nomor_laporan: victimData.nomorLaporan || victimData.nomor_laporan || null,
-          ruangan_rs: victimData.ruangan || victimData.ruangan_rs || 'Rawat Inap',
-          nik: cleanNik,
-          umur: cleanUmur,
-          jenis_kelamin: cleanJenisKelamin,
-          alamat: victimData.alamat && victimData.alamat !== '—' ? victimData.alamat : null,
-          telepon_korban: victimData.telepon && victimData.telepon !== '—' ? victimData.telepon : null,
-          tgl_laka: victimData.tanggalKecelakaan || victimData.tgl_laka || null,
-          tgl_masuk: victimData.tanggalMasukRs || victimData.tgl_masuk || null,
-          kronologi: victimData.keteranganTambahan || victimData.lokasiKejadian || victimData.kronologi || null,
-          jenis_laka: cleanJenisLaka,
-          status_kondisi: cleanStatusKondisi,
-          status_keterjaminan: victimData.status_keterjaminan || victimData.statusKeterjaminan || (cleanJenisLaka === 'Tidak Tunggal' ? 'Terjamin JR' : 'Belum Dikonfirmasi'),
-          no_gl: victimData.no_gl || victimData.noGl || null,
-          tgl_gl: victimData.tgl_gl || victimData.tglGl || null
-        };
-
-        const res = await api.createCase(casePayload);
-        if (res && res.case) {
-          const caseId = res.case.id;
-
-          // Jika ada initial visit data (catat kunjungan pertama sekaligus)
-          if (initialVisitData && res.visit?.id) {
-            try {
-              let fotoFile = null;
-              if (initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
-                fotoFile = dataUrlToFile(initialVisitData.fotoUrl, `visit_${caseId}_${Date.now()}.jpg`);
-                cachePhoto(caseId, initialVisitData.fotoUrl);
-                cachePhoto(res.visit.id, initialVisitData.fotoUrl);
-                cachePhoto(`VISIT-${res.visit.id}`, initialVisitData.fotoUrl);
-                if (fotoFile?.name) {
-                  cachePhoto(fotoFile.name, initialVisitData.fotoUrl);
-                }
-              } else if (initialVisitData.fotoFile instanceof File) {
-                fotoFile = initialVisitData.fotoFile;
-              }
-
-              const formData = new FormData();
-              formData.append('case_id', String(caseId));
-              formData.append('cek_komunikasi_keluarga', String(Boolean(initialVisitData.cek_komunikasi_keluarga || initialVisitData.komunikasiKeluarga)));
-              formData.append('cek_edukasi_santunan', String(Boolean(initialVisitData.cek_edukasi_santunan || initialVisitData.penyampaianHak)));
-              formData.append('cek_arahan_lp', String(Boolean(initialVisitData.cek_arahan_lp || initialVisitData.arahanLp)));
-              formData.append('catatan_kondisi', initialVisitData.hasilKunjungan || initialVisitData.catatan_kondisi || '');
-              formData.append('status_kondisi_terbaru', cleanStatusKondisi);
-              formData.append('lat_petugas', String(initialVisitData.lat_petugas ?? initialVisitData.latitude ?? ''));
-              formData.append('lng_petugas', String(initialVisitData.lng_petugas ?? initialVisitData.longitude ?? ''));
-              if (fotoFile) {
-                formData.append('foto_bukti', fotoFile);
-              }
-
-              const submitRes = await api.submitVisit(res.visit.id, formData);
-              if (submitRes?.visit?.foto_bukti_url && initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
-                cachePhoto(submitRes.visit.foto_bukti_url, initialVisitData.fotoUrl);
-              }
-            } catch (vErr) {
-              console.warn('[storageService] Gagal submit initial visit ke backend:', vErr.message);
-            }
-          }
-
-          // Segera ambil detail korban mutakhir dari backend
-          const freshDetail = await this.fetchVictimDetail(caseId);
-          if (freshDetail) {
-            return freshDetail;
-          }
-        }
-      }
-    } catch (apiErr) {
-      console.warn('[storageService] api.createCase gagal / offline, menggunakan penyimpanan lokal:', apiErr.message);
+    if (!matchedHospital || !matchedHospital.id) {
+      throw new Error(`Rumah sakit "${victimData.rumahSakit}" belum terdaftar di master MySQL. Hubungi Bagian Pelayanan terlebih dahulu.`);
     }
 
-    // 2. Fallback: Penyimpanan lokal jika backend offline
-    const victims = this.getVictims();
+    const cleanNik = victimData.nik && /^\d{16}$/.test(String(victimData.nik).trim())
+      ? String(victimData.nik).trim()
+      : null;
+    const rawUmur = victimData.usia;
+    const cleanUmur =
+      rawUmur !== undefined && rawUmur !== null && String(rawUmur).trim() !== '' &&
+      Number.isInteger(Number(rawUmur)) && Number(rawUmur) >= 0 && Number(rawUmur) <= 150
+        ? Number(rawUmur)
+        : null;
+    const cleanJenisKelamin = ['Laki-laki', 'Perempuan'].includes(victimData.jenisKelamin) ? victimData.jenisKelamin : null;
+    const rawJenisLaka = typeof victimData.jenisLaka === 'string' ? victimData.jenisLaka.trim() : '';
+    const cleanJenisLaka = rawJenisLaka ? rawJenisLaka.slice(0, 150) : 'Belum Diketahui';
+    const cleanStatusKondisi = normalizeStatusToBackend(victimData.kondisiTerakhir || 'Rawat Inap');
 
-    let maxIdNum = 0;
-    victims.forEach((v) => {
-      const match = v.id && v.id.match(/KOR-\d+-(\d+)/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (num > maxIdNum) maxIdNum = num;
-      }
-    });
-
-    const newNum = maxIdNum + 1;
-    const currentYear = new Date().getFullYear();
-    const newVictimId = `KOR-${currentYear}-${String(newNum).padStart(3, '0')}`;
-    const nowIso = new Date().toISOString();
-
-    let statusPemantauan = 'Belum Dikunjungi';
-    let kondisiTerakhir = victimData.kondisiTerakhir || 'Rawat Inap';
-    let statusKonfirmasiKondisi = victimData.statusKonfirmasiKondisi || 'Belum Dikonfirmasi';
-
-    // Cari penugasan petugas berdasarkan rumah sakit
-    let finalPetugasId = victimData.petugasId;
-    let finalNamaPetugas = victimData.namaPetugas;
-
-    if (!finalPetugasId || finalNamaPetugas === 'Belum Ditugaskan' || finalNamaPetugas === 'Belum Ada Petugas Penanggung Jawab') {
-      const officers = this.getOfficers();
-      const matched = officers.find(
-        (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
-          (rs) => isHospitalNameMatch(rs, victimData.rumahSakit)
-        )
-      );
-      if (matched) {
-        finalPetugasId = matched.id;
-        finalNamaPetugas = matched.nama;
-      } else {
-        finalPetugasId = null;
-        finalNamaPetugas = 'Belum Ada Petugas Penanggung Jawab';
-      }
-    }
-
-    const newVictim = {
-      id: newVictimId,
-      nama: victimData.nama,
-      nik: victimData.nik || '—',
-      usia: victimData.usia ? Number(victimData.usia) : 30,
-      jenisKelamin: victimData.jenisKelamin || 'Laki-laki',
-      alamat: victimData.alamat || '—',
-      telepon: victimData.telepon || '—',
-      rumahSakit: victimData.rumahSakit,
-      lokasiKejadian: victimData.lokasiKejadian || '—',
-      tanggalKecelakaan: victimData.tanggalKecelakaan || nowIso,
-      tanggalMasukRs: victimData.tanggalMasukRs || victimData.tanggalInformasiDiterima || nowIso,
-      tanggalInformasiDiterima: victimData.tanggalInformasiDiterima || nowIso,
-      sumberInformasi: victimData.sumberInformasi || 'IRSMS Korlantas Polri',
-      petugasId: finalPetugasId,
-      namaPetugas: finalNamaPetugas,
-      kondisiTerakhir,
-      statusKonfirmasiKondisi,
-      statusPemantauan,
-      waktuPemantauanTerakhir: null,
-      jadwalPemantauanBerikutnya: null,
-      kunjunganPertama: null,
-      tanggalKunjunganTerakhir: null,
-      tanggalPemantauanTerakhir: null,
-      riwayatKunjungan: [],
-      riwayatPemantauan: [],
-      riwayatAktivitas: [],
-      tindakLanjut: victimData.tindakLanjut || 'Kunjungan pertama ke rumah sakit',
-      santunanSelesai: false,
-      keteranganTambahan: victimData.keteranganTambahan || ''
+    const casePayload = {
+      hospital_id: matchedHospital.id,
+      nama_korban: String(victimData.nama || '').trim(),
+      nomor_laporan: victimData.nomorLaporan || victimData.nomor_laporan || null,
+      ruangan_rs: victimData.ruangan || victimData.ruangan_rs || 'Rawat Inap',
+      nik: cleanNik,
+      umur: cleanUmur,
+      jenis_kelamin: cleanJenisKelamin,
+      alamat: victimData.alamat && victimData.alamat !== '—' ? victimData.alamat : null,
+      telepon_korban: victimData.telepon && victimData.telepon !== '—' ? victimData.telepon : null,
+      tgl_laka: victimData.tanggalKecelakaan || victimData.tgl_laka || null,
+      tgl_masuk: victimData.tanggalMasukRs || victimData.tgl_masuk || null,
+      kronologi: victimData.keteranganTambahan || victimData.lokasiKejadian || victimData.kronologi || null,
+      jenis_laka: cleanJenisLaka,
+      status_kondisi: cleanStatusKondisi,
+      status_keterjaminan: victimData.status_keterjaminan || victimData.statusKeterjaminan || 'Belum Dikonfirmasi',
+      no_gl: victimData.no_gl || victimData.noGl || null,
+      tgl_gl: victimData.tgl_gl || victimData.tglGl || null
     };
 
-    if (initialVisitData) {
-      const actId = `ACT-${Date.now().toString().slice(-6)}`;
-      const visitDate = initialVisitData.tanggalKunjungan || nowIso;
-      const initialVisit = {
-        id: actId,
-        victimId: newVictimId,
-        jenisAktivitas: 'Kunjungan Pertama',
-        tanggal: visitDate,
-        tanggalKunjungan: visitDate,
-        kondisiKorban: initialVisitData.kondisiKorban || 'Rawat Inap',
-        hasilKomunikasi: initialVisitData.hasilKunjungan || initialVisitData.hasilKomunikasi || 'Kunjungan pertama selesai.',
-        hasilKunjungan: initialVisitData.hasilKunjungan || initialVisitData.hasilKomunikasi || 'Kunjungan pertama selesai.',
-        komunikasiKeluarga: initialVisitData.komunikasiKeluarga || '',
-        penyampaianHak: initialVisitData.penyampaianHak || 'Hak santunan biaya perawatan RS disampaikan.',
-        arahanLp: initialVisitData.arahanLp || '',
-        catatanTindakLanjut: initialVisitData.tindakLanjut || initialVisitData.catatan || '',
-        tindakLanjut: initialVisitData.tindakLanjut || initialVisitData.catatan || '',
-        fotoUrl: initialVisitData.fotoUrl || null,
-        latitude: initialVisitData.latitude || null,
-        longitude: initialVisitData.longitude || null,
-        akurasiLokasi: initialVisitData.akurasiLokasi || null,
-        waktuFoto: initialVisitData.waktuFoto || visitDate,
-        petugasId: newVictim.petugasId,
-        petugasNama: initialVisitData.petugasNama || newVictim.namaPetugas
-      };
-
-      newVictim.kunjunganPertama = initialVisit;
-      newVictim.tanggalKunjunganTerakhir = visitDate;
-      newVictim.waktuPemantauanTerakhir = visitDate;
-      newVictim.kondisiTerakhir = initialVisit.kondisiKorban;
-      newVictim.statusKonfirmasiKondisi = 'Terkonfirmasi';
-
-      if (['Rawat Inap', 'Masih Dirawat', 'Luka Berat', 'Luka Ringan', 'Dirujuk'].includes(newVictim.kondisiTerakhir)) {
-        newVictim.statusPemantauan = 'Pemantauan Aktif';
-        newVictim.jadwalPemantauanBerikutnya = new Date(new Date(visitDate).getTime() + 72 * 60 * 60 * 1000).toISOString();
-      } else {
-        newVictim.statusPemantauan = 'Selesai Dipantau';
-      }
-
-      newVictim.riwayatKunjungan = [initialVisit];
-      newVictim.riwayatAktivitas = [initialVisit];
+    const res = await api.createCase(casePayload);
+    if (!res || !res.case) {
+      throw new Error('Server tidak mengembalikan data kasus baru.');
     }
 
-    const updatedVictims = [newVictim, ...victims];
-    this.saveVictims(updatedVictims);
-    return newVictim;
+    const caseId = res.case.id;
+
+    // Jika ada initial visit data (catat kunjungan pertama sekaligus)
+    if (initialVisitData && res.visit?.id) {
+      const latVal = initialVisitData.lat_petugas ?? initialVisitData.latitude;
+      const lngVal = initialVisitData.lng_petugas ?? initialVisitData.longitude;
+      if (!isValidCoordPair(latVal, lngVal)) {
+        throw new Error('Koordinat GPS kunjungan awal tidak valid.');
+      }
+
+      let fotoFile = null;
+      if (initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
+        fotoFile = dataUrlToFile(initialVisitData.fotoUrl, `visit_${caseId}_${Date.now()}.webp`);
+      } else if (initialVisitData.fotoFile instanceof File) {
+        fotoFile = initialVisitData.fotoFile;
+      }
+
+      const formData = new FormData();
+      formData.append('case_id', String(caseId));
+      formData.append('cek_komunikasi_keluarga', String(Boolean(initialVisitData.cek_komunikasi_keluarga || initialVisitData.komunikasiKeluarga)));
+      formData.append('cek_edukasi_santunan', String(Boolean(initialVisitData.cek_edukasi_santunan || initialVisitData.penyampaianHak)));
+      formData.append('cek_arahan_lp', String(Boolean(initialVisitData.cek_arahan_lp || initialVisitData.arahanLp)));
+      formData.append('catatan_kondisi', initialVisitData.hasilKunjungan || initialVisitData.catatan_kondisi || '');
+      formData.append('status_kondisi_terbaru', cleanStatusKondisi);
+      formData.append('lat_petugas', String(Number(latVal)));
+      formData.append('lng_petugas', String(Number(lngVal)));
+      if (fotoFile) {
+        formData.append('foto_bukti', fotoFile);
+      }
+
+      const submitRes = await api.submitVisit(res.visit.id, formData);
+      if (submitRes?.visit?.foto_bukti_url && initialVisitData.fotoUrl && typeof initialVisitData.fotoUrl === 'string' && initialVisitData.fotoUrl.startsWith('data:')) {
+        cachePhoto(submitRes.visit.foto_bukti_url, initialVisitData.fotoUrl);
+      }
+    }
+
+    // Segera ambil detail korban mutakhir dari backend
+    const freshDetail = await this.fetchVictimDetail(caseId);
+    if (freshDetail) {
+      return freshDetail;
+    }
+    return mapBackendCaseToVictim(res.case, res.visit ? [res.visit] : [], this.getOfficers(), []);
   },
 
   /**
@@ -2415,6 +2263,12 @@ export const storageService = {
       }
 
       // Siapkan FormData sesuai spesifikasi POST /api/visits/:visitId/submit backend
+      const latVisit = visitData.lat_petugas ?? visitData.latitude;
+      const lngVisit = visitData.lng_petugas ?? visitData.longitude;
+      if (!isValidCoordPair(latVisit, lngVisit)) {
+        throw new Error('Koordinat GPS lapangan wajib terdeteksi sebelum menyimpan kunjungan.');
+      }
+
       const formData = new FormData();
       formData.append('case_id', String(caseId));
       formData.append('cek_komunikasi_keluarga', String(Boolean(visitData.komunikasiKeluarga || visitData.cek_komunikasi_keluarga)));
@@ -2422,8 +2276,8 @@ export const storageService = {
       formData.append('cek_arahan_lp', String(Boolean(visitData.arahanLp || visitData.cek_arahan_lp)));
       formData.append('catatan_kondisi', catatanKondisi);
       formData.append('status_kondisi_terbaru', normalizedStatus);
-      formData.append('lat_petugas', String(visitData.lat_petugas ?? visitData.latitude ?? '0.49968000'));
-      formData.append('lng_petugas', String(visitData.lng_petugas ?? visitData.longitude ?? '101.45475000'));
+      formData.append('lat_petugas', String(Number(latVisit)));
+      formData.append('lng_petugas', String(Number(lngVisit)));
 
       // Parameter rujukan jika korban dirujuk ke rumah sakit lain
       if (normalizedStatus === 'Dirujuk ke RS Lain') {
@@ -2758,17 +2612,30 @@ export const storageService = {
       if (visitId) {
         let fotoFile = null;
         if (monitoringData.fotoUrl && typeof monitoringData.fotoUrl === 'string' && monitoringData.fotoUrl.startsWith('data:')) {
-          fotoFile = dataUrlToFile(monitoringData.fotoUrl, `mon_${caseId}_${Date.now()}.jpg`);
-          cachePhoto(caseId, monitoringData.fotoUrl);
-          cachePhoto(visitId, monitoringData.fotoUrl);
-          cachePhoto(`VISIT-${visitId}`, monitoringData.fotoUrl);
-          cachePhoto(victim.id, monitoringData.fotoUrl);
-          if (fotoFile?.name) {
-            cachePhoto(fotoFile.name, monitoringData.fotoUrl);
-          }
+          fotoFile = dataUrlToFile(monitoringData.fotoUrl, `mon_${caseId}_${Date.now()}.webp`);
         } else if (monitoringData.fotoFile instanceof File) {
           fotoFile = monitoringData.fotoFile;
         }
+
+        const latMon = monitoringData.lat_petugas ?? monitoringData.latitude;
+        const lngMon = monitoringData.lng_petugas ?? monitoringData.longitude;
+        if (!isValidCoordPair(latMon, lngMon)) {
+          throw new Error('Koordinat GPS lapangan wajib terdeteksi sebelum menyimpan pemantauan.');
+        }
+
+        const checklist = Array.isArray(monitoringData.checklistTindakan) ? monitoringData.checklistTindakan : [];
+        const hasComm =
+          monitoringData.cek_komunikasi_keluarga !== undefined
+            ? Boolean(monitoringData.cek_komunikasi_keluarga)
+            : (Boolean(monitoringData.namaKeluarga) || checklist.some((c) => /keluarga/i.test(c) && /komunikasi/i.test(c)));
+        const hasEdu =
+          monitoringData.cek_edukasi_santunan !== undefined
+            ? Boolean(monitoringData.cek_edukasi_santunan)
+            : checklist.some((c) => /edukasi/i.test(c));
+        const hasLp =
+          monitoringData.cek_arahan_lp !== undefined
+            ? Boolean(monitoringData.cek_arahan_lp)
+            : checklist.some((c) => /laporan polisi|\blp\b/i.test(c));
 
         const normalizedStatus = normalizeStatusToBackend(monitoringData.kondisi || monitoringData.kondisiKorban);
 
@@ -2819,6 +2686,7 @@ export const storageService = {
         }
 
         let catatanKondisi = monitoringData.hasilPemantauan || monitoringData.catatan || '';
+        const metodeLabel = monitoringData.metodePemantauan === 'Konfirmasi Telepon' ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
         if (isPenolakanJR) {
           const tglTolak = monitoringData.tanggalPenolakan || victim.tanggalPenolakanJaminan || new Date().toISOString().split('T')[0];
           const ketTolak = monitoringData.keteranganPenolakan || victim.keteranganPenolakanJaminan || 'Korban / keluarga menolak menggunakan jaminan Jasa Raharja';
@@ -2829,16 +2697,20 @@ export const storageService = {
           const picMD = monitoringData.petugasNama || victim.namaPetugas;
           catatanKondisi = `[MD] Tanggal: ${tglMD} | Jam: ${jamMD} | Dicatat Oleh: ${picMD}. ${catatanKondisi}`.trim();
         }
+        if (!catatanKondisi.includes('[Metode:')) {
+          catatanKondisi = `[Metode: ${metodeLabel}] ${catatanKondisi}`.trim();
+        }
 
         const formData = new FormData();
         formData.append('case_id', String(caseId));
-        formData.append('cek_komunikasi_keluarga', 'true');
-        formData.append('cek_edukasi_santunan', 'true');
-        formData.append('cek_arahan_lp', 'true');
+        formData.append('cek_komunikasi_keluarga', String(hasComm));
+        formData.append('cek_edukasi_santunan', String(hasEdu));
+        formData.append('cek_arahan_lp', String(hasLp));
+        formData.append('metode_pemantauan', metodeLabel);
         formData.append('catatan_kondisi', catatanKondisi);
         formData.append('status_kondisi_terbaru', normalizedStatus);
-        formData.append('lat_petugas', String(monitoringData.lat_petugas ?? monitoringData.latitude ?? '0.49968000'));
-        formData.append('lng_petugas', String(monitoringData.lng_petugas ?? monitoringData.longitude ?? '101.45475000'));
+        formData.append('lat_petugas', String(Number(latMon)));
+        formData.append('lng_petugas', String(Number(lngMon)));
 
         // Parameter rujukan jika pasien dirujuk ke RS lain
         let pendingReferralSave = null;
@@ -2954,11 +2826,22 @@ export const storageService = {
             targetToReturn.jadwalPemantauanBerikutnya = null;
           }
 
-          if (monitoringData.kondisi === 'Sudah Pulang' || monitoringData.kondisi === 'Pulang' || monitoringData.kondisiKorban === 'Sudah Pulang' || monitoringData.kondisiKorban === 'Pulang' || normalizedStatus === 'Selesai') {
+          if (isPenolakanJR) {
+            targetToReturn.isPenolakanJaminanJR = true;
+            targetToReturn.tanggalPenolakanJaminan = monitoringData.tanggalPenolakan || targetToReturn.tanggalPenolakanJaminan || new Date().toISOString().split('T')[0];
+            targetToReturn.keteranganPenolakanJaminan = monitoringData.keteranganPenolakan || monitoringData.catatanTambahan || targetToReturn.keteranganPenolakanJaminan || '';
+            targetToReturn.kondisiTerakhir = 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja';
+            targetToReturn.status_kondisi = 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja';
+            targetToReturn.statusPemantauan = MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
+            targetToReturn.status_pemantauan = MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
+            targetToReturn.statusPerawatan = 'Tidak Bersedia Jaminan JR';
+            targetToReturn.statusTindakLanjut = 'Sudah Selesai';
+            targetToReturn.jadwalPemantauanBerikutnya = null;
+          } else if (monitoringData.kondisi === 'Sudah Pulang' || monitoringData.kondisi === 'Pulang' || monitoringData.kondisiKorban === 'Sudah Pulang' || monitoringData.kondisiKorban === 'Pulang' || normalizedStatus === 'Selesai') {
             targetToReturn.kondisiTerakhir = 'Sudah Pulang';
             targetToReturn.status_kondisi = 'Sudah Pulang';
-            targetToReturn.statusPemantauan = 'Selesai';
-            targetToReturn.status_pemantauan = 'Selesai';
+            targetToReturn.statusPemantauan = MONITORING_STATUS.SELESAI_PULANG;
+            targetToReturn.status_pemantauan = MONITORING_STATUS.SELESAI_PULANG;
             targetToReturn.statusPerawatan = 'Pulang';
             targetToReturn.statusTindakLanjut = 'Sudah Selesai';
             targetToReturn.jadwalPemantauanBerikutnya = null;
@@ -3988,7 +3871,11 @@ export const storageService = {
     safeRemoveItem(STORAGE_KEY_VICTIMS);
     safeRemoveItem(STORAGE_KEY_OFFICERS);
     safeRemoveItem(STORAGE_KEY_CURRENT_USER);
+    safeRemoveItem(STORAGE_KEY_NOTIFICATIONS);
     safeRemoveItem(STORAGE_KEY_DELETED_VICTIM_IDS);
+    safeRemoveItem(STORAGE_KEY_VICTIM_EDITS);
+    safeRemoveItem('jr_monitoring_hospitals_v1');
+    safeRemoveItem('jr_custom_hospitals_v1');
     memoryStore.clear();
   },
 
@@ -3996,40 +3883,12 @@ export const storageService = {
    * Get all registered officers (sinkron dari backend API)
    */
   getOfficers() {
-    const DUMMY_OFFICER_FILTER = [
-      'citra dewi',
-      'budi santoso',
-      'eko prasetyo',
-      'doni setiawan',
-      'maya anggraini',
-      'hendra pratama',
-      'siti nurhaliza',
-      'dimas anggara',
-      'ahmad fauzi',
-      'adi putra',
-      'andi pratama',
-      'rina kusuma',
-      'dedi saputra',
-      'sari wulandari',
-      'bagus santoso',
-      'lestari dewi'
-    ];
-
     try {
       const data = safeGetItem(STORAGE_KEY_OFFICERS);
       if (data !== null) {
         const parsed = JSON.parse(data);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleanOfficers = parsed.filter((o) => {
-            const lowerName = (o.nama || '').toLowerCase().trim();
-            if (!lowerName) return false;
-            return !DUMMY_OFFICER_FILTER.some((d) => lowerName.includes(d));
-          });
-
-          if (cleanOfficers.length !== parsed.length) {
-            safeSetItem(STORAGE_KEY_OFFICERS, JSON.stringify(cleanOfficers));
-          }
-          return cleanOfficers;
+        if (Array.isArray(parsed)) {
+          return parsed.filter((o) => o && typeof o.nama === 'string' && o.nama.trim());
         }
       }
     } catch (e) {
@@ -4084,8 +3943,6 @@ export const storageService = {
       backendId: officerData.backendId || null,
       backendOfficerId: officerData.backendId || null,
       username: officerData.username || null,
-      localPassword: officerData.password || 'petugasjasaraharja',
-      isLocalOfficer: !officerData.backendId,
       nama: officerData.nama.trim(),
       nip: officerData.nip ? officerData.nip.trim() : '—',
       jabatan: officerData.jabatan ? officerData.jabatan.trim() : 'Mobile Service Officer',
@@ -4294,9 +4151,7 @@ export const storageService = {
 
   setCurrentUser(user) {
     if (!user) {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(STORAGE_KEY_CURRENT_USER);
-      }
+      safeRemoveItem(STORAGE_KEY_CURRENT_USER);
       return;
     }
     const safeUser = JSON.parse(JSON.stringify(user));
@@ -4398,16 +4253,19 @@ export const storageService = {
       const monCount = (v.riwayatPemantauan?.length || 0);
       totalPemantauanLanjutan += monCount;
 
-      if (v.statusPemantauan === 'Belum Dikunjungi') {
+      const stOfficial = getMonitoringStatus(v);
+      if (stOfficial === MONITORING_STATUS.BELUM_DIPANTAU) {
         belumDikunjungi++;
         perluTindakLanjut++;
-      } else if (v.statusPemantauan === 'Pemantauan Aktif') {
+      } else if (stOfficial === MONITORING_STATUS.DALAM_PEMANTAUAN) {
         pemantauanAktif++;
         perluTindakLanjut++;
-      } else if (v.statusPemantauan === 'Menunggu Konfirmasi Kondisi') {
-        menungguKonfirmasi++;
-        perluTindakLanjut++;
-      } else if (v.statusPemantauan === 'Selesai Dipantau') {
+      } else if (
+        stOfficial === MONITORING_STATUS.SELESAI_PULANG ||
+        stOfficial === MONITORING_STATUS.SELESAI_MD ||
+        stOfficial === MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA ||
+        stOfficial === 'Diarsipkan'
+      ) {
         selesaiDipantau++;
       }
     });

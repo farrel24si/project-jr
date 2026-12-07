@@ -202,6 +202,7 @@ export function parseCatatanKondisi(rawText) {
   if (!rawText || typeof rawText !== 'string') {
     return {
       kondisi: null,
+      metodePemantauan: null,
       tindakanList: [],
       statusTindakLanjut: null,
       kebutuhanLanjutanList: [],
@@ -215,7 +216,13 @@ export function parseCatatanKondisi(rawText) {
     };
   }
 
-  const s = rawText.trim();
+  let metodePemantauan = null;
+  const metodeMatch = rawText.match(/\[Metode:\s*([^\]]+)\]/i);
+  if (metodeMatch && metodeMatch[1]) {
+    metodePemantauan = /telepon/i.test(metodeMatch[1]) ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
+  }
+
+  const s = rawText.replace(/\[Metode:\s*[^\]]+\]\s*/gi, '').trim();
   let kondisi = null;
   let tindakanList = [];
 
@@ -306,6 +313,7 @@ export function parseCatatanKondisi(rawText) {
 
   return {
     kondisi,
+    metodePemantauan,
     isPenolakanJaminanJR,
     tanggalPenolakan,
     keteranganPenolakan,
@@ -467,8 +475,15 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
         if (srcHosp) {
           visitHospital = srcHosp;
         }
-        const matchedPrevOff = findOfficerByHospOrId(visitHospital, subsequentRef.prev_officer_id || vis.officer_id);
-        visitOfficerName = subsequentRef.prev_officer_nama || matchedPrevOff?.nama || visitOfficerName;
+        const matchedPrevOff = findOfficerByHospOrId(
+          visitHospital,
+          subsequentRef.previous_officer_id ?? subsequentRef.prev_officer_id ?? vis.officer_id
+        );
+        visitOfficerName =
+          subsequentRef.previous_officer_nama ||
+          subsequentRef.prev_officer_nama ||
+          matchedPrevOff?.nama ||
+          visitOfficerName;
         if (!visitOfficerId && matchedPrevOff) visitOfficerId = matchedPrevOff.id;
       }
     }
@@ -486,7 +501,11 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       visitId: vis.id,
       caseId: vis.case_id,
       kunjunganKe: vis.kunjungan_ke,
-      jenisAktivitas: vis.kunjungan_ke === 1 ? 'Kunjungan Pertama' : 'Kunjungan Selanjutnya',
+      metodePemantauan: parsed.metodePemantauan || 'Kunjungan Langsung',
+      isNonVisitConfirmation: parsed.metodePemantauan === 'Konfirmasi Telepon',
+      jenisAktivitas: parsed.metodePemantauan === 'Konfirmasi Telepon'
+        ? 'Konfirmasi Kondisi via Telepon'
+        : (vis.kunjungan_ke === 1 ? 'Kunjungan Pertama' : 'Kunjungan Selanjutnya'),
       tanggal: visitDate,
       tanggalKunjungan: visitDate,
       jadwalKunjungan: vis.jadwal_kunjungan,
@@ -563,18 +582,25 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     activePendingVisit.elapsedHours = Math.round((nowMs - prevTime) / (1000 * 60 * 60));
   }
 
-  // Deteksi pencatatan Meninggal Dunia (MD) sebelum kalkulasi status
-  const allNotes = [
+  // Deteksi pencatatan Meninggal Dunia (MD) sebelum kalkulasi status (tanpa kronologi bebas agar tidak false-positive)
+  const visitNotes = [
     ...(Array.isArray(sortedVisits) ? sortedVisits.map((v) => v.catatan_kondisi) : []),
     ...(Array.isArray(rawVisits) ? rawVisits.map((v) => v.catatan_kondisi) : []),
     ...(Array.isArray(caseData.visits) ? caseData.visits.map((v) => v.catatan_kondisi) : []),
     latestCompleted?.catatan_kondisi,
-    caseData.catatan_kondisi,
-    caseData.kronologi
+    caseData.catatan_kondisi
   ].filter(Boolean);
 
+  const isExplicitMdText = (note) => {
+    if (typeof note !== 'string') return false;
+    if (note.includes('[MD]')) return true;
+    const lower = note.toLowerCase();
+    if (lower.includes('tidak meninggal') || lower.includes('bukan meninggal')) return false;
+    return lower.includes('meninggal dunia');
+  };
+
   const visitWithMd = sortedVisits.find((v) =>
-    (v.catatan_kondisi && v.catatan_kondisi.includes('[MD]')) ||
+    (v.catatan_kondisi && isExplicitMdText(v.catatan_kondisi)) ||
     v.status_kondisi_terbaru === 'Meninggal Dunia' ||
     v.kondisiKorban === 'Meninggal Dunia'
   );
@@ -582,7 +608,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   const isDeceased = caseData.status_kondisi === 'Meninggal Dunia' ||
     Boolean(visitWithMd) ||
     Boolean(caseData.tanggal_meninggal || caseData.tanggalMeninggal) ||
-    allNotes.some((n) => typeof n === 'string' && (n.includes('[MD]') || n.toLowerCase().includes('meninggal')));
+    visitNotes.some(isExplicitMdText);
 
   let tanggalMeninggal = caseData.tanggalMeninggal || caseData.tanggal_meninggal || null;
   let jamMeninggal = caseData.jamMeninggal || caseData.jam_meninggal || null;
@@ -590,7 +616,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   let waktuPencatatanMD = caseData.waktuPencatatanMD || caseData.waktu_pencatatan_md || null;
 
   // Cek jika informasi tersimpan dalam format marker [MD] pada catatan_kondisi
-  const mdNote = allNotes.find((n) => typeof n === 'string' && (n.includes('[MD]') || n.toLowerCase().includes('meninggal')));
+  const mdNote = visitNotes.find(isExplicitMdText);
   if (mdNote) {
     const tglMatch = mdNote.match(/Tanggal:\s*([^\s|]+(?:\s+[^\s|]+)*?)(?=\s*\||\s*$)/i) ||
       mdNote.match(/pada tanggal\s*([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\s+[A-Za-z]+\s+[0-9]{4})/i);
@@ -619,7 +645,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     }
   }
 
-  const rejectNote = allNotes.find((n) => typeof n === 'string' && (n.includes('[TOLAK_JAMINAN_JR]') || n.toLowerCase().includes('tidak bersedia menggunakan jaminan jasa raharja')));
+  const rejectNote = visitNotes.find((n) => typeof n === 'string' && (n.includes('[TOLAK_JAMINAN_JR]') || n.toLowerCase().includes('tidak bersedia menggunakan jaminan jasa raharja')));
   const isPenolakanJaminanJR = Boolean(
     caseData.isPenolakanJaminanJR ||
     rejectNote ||
@@ -773,7 +799,9 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     status: 'Dirujuk',
     petugasId: ref.new_officer_id ? String(ref.new_officer_id) : null,
     petugasNama: ref.new_officer_nama || 'Petugas RS Rujukan',
-    catatan: ref.reason ? `Pasien dirujuk: ${ref.reason}` : `Pasien dirujuk dari ${ref.source_hospital_nama || resolvedRumahSakitAsal || originalHospitalName} ke ${ref.target_hospital_nama || resolvedRumahSakitTujuan || 'RS Tujuan'}.`,
+    catatan: (ref.alasan_rujukan || ref.catatan_rujukan || ref.reason)
+      ? `Pasien dirujuk: ${ref.alasan_rujukan || ref.catatan_rujukan || ref.reason}`
+      : `Pasien dirujuk dari ${ref.source_hospital_nama || resolvedRumahSakitAsal || originalHospitalName} ke ${ref.target_hospital_nama || resolvedRumahSakitTujuan || 'RS Tujuan'}.`,
     referralId: ref.id,
     targetHospitalId: ref.target_hospital_id,
     sourceHospitalId: ref.source_hospital_id
@@ -852,11 +880,16 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   const destOfficer = findOfficerForHospital(resolvedRumahSakitTujuan) || findOfficerForHospital(caseData.rumah_sakit) || (petugasId ? { id: petugasId, nama: namaPetugas } : null);
 
   const riwayatRujukan = rawReferrals.map((ref) => ({
-    id: `REF-${ref.id}`,
+    id: ref.id ? `REF-${ref.id}` : undefined,
+    referralId: ref.id || null,
+    targetHospitalId: ref.target_hospital_id || null,
+    sourceHospitalId: ref.source_hospital_id || null,
+    newOfficerId: ref.new_officer_id || null,
+    previousOfficerId: ref.previous_officer_id || ref.referred_by_officer_id || null,
     tanggal: ref.created_at,
     dariRs: ref.source_hospital_nama || resolvedRumahSakitAsal || originalHospitalName,
     keRs: ref.target_hospital_nama || resolvedRumahSakitTujuan || 'RS Rujukan',
-    alasan: ref.alasan_rujukan || ref.reason || 'Rujukan fasilitas medis lanjutan',
+    alasan: ref.alasan_rujukan || ref.catatan_rujukan || ref.reason || 'Rujukan fasilitas medis lanjutan',
     petugasAsalId: ref.previous_officer_id || ref.referred_by_officer_id || originOfficer?.id || null,
     petugasAsalNama: ref.previous_officer_nama || ref.referred_by_officer_nama || originOfficer?.nama || null,
     petugasTujuanId: ref.new_officer_id || destOfficer?.id || petugasId,
@@ -1008,7 +1041,6 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       ? 'Seluruh pemantauan korban telah selesai'
       : ((caseData.tugas_menunggu > 0 || pendingVisits.length > 0) ? 'Kunjungan verifikasi menunggu pelaksanaan' : 'Seluruh kunjungan pemantauan selesai'),
     santunanSelesai: ['Selesai', 'Meninggal Dunia'].includes(caseData.status_kondisi),
-    keteranganTambahan: caseData.kronologi || '',
     isFromBackend: true,
     rawCase: caseData,
     rawVisits: sortedVisits

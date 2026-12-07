@@ -4,16 +4,20 @@ const { generateNomorTiket } = require('../bot/parser');
 const TERMINAL_STATUSES = ['Selesai', 'Meninggal Dunia', 'Sudah Pulang'];
 
 /**
- * Mapping otomatis status keterjaminan dari jenis laka (aturan Jasa Raharja):
- *   'Tidak Tunggal' -> 'Terjamin JR'
- *   'Tunggal'       -> 'Belum Dikonfirmasi' (keputusan Kabag; tidak ada jalur BPJS di sistem)
- *   selain itu      -> 'Belum Dikonfirmasi'
- * @param {string|null|undefined} jenisLaka
+ * Mapping status keterjaminan awal saat pembuatan kasus.
+ * Sesuai keputusan operasional, tidak ada auto-label "Terjamin JR" dari jenis laka;
+ * seluruh laporan baru berstatus awal "Belum Dikonfirmasi".
+ * @param {string|null|undefined} _jenisLaka
  * @returns {string}
  */
-function mapKeterjaminanFromJenisLaka(jenisLaka) {
-  if (jenisLaka === 'Tidak Tunggal') return 'Terjamin JR';
+function mapKeterjaminanFromJenisLaka(_jenisLaka) {
   return 'Belum Dikonfirmasi';
+}
+
+function normalizeFreeJenisLaka(jenisLaka) {
+  if (typeof jenisLaka !== 'string') return 'Belum Diketahui';
+  const cleaned = jenisLaka.trim();
+  return cleaned ? cleaned.slice(0, 150) : 'Belum Diketahui';
 }
 
 async function findOfficerForHospital(conn, hospitalId) {
@@ -36,7 +40,7 @@ async function findOfficerForHospital(conn, hospitalId) {
 }
 
 async function insertCaseWithRetry(payload, options = {}, maxRetry = 5) {
-  const isArchivedTunggal = payload.jenis_laka === 'Tunggal';
+  const cleanJenisLaka = normalizeFreeJenisLaka(payload.jenis_laka);
   let attempt = 0;
   while (attempt < maxRetry) {
     attempt += 1;
@@ -46,9 +50,9 @@ async function insertCaseWithRetry(payload, options = {}, maxRetry = 5) {
       await conn.beginTransaction();
 
       let officer = null;
-      if (!isArchivedTunggal && options.assignedOfficer) {
+      if (options.assignedOfficer) {
         officer = options.assignedOfficer;
-      } else if (!isArchivedTunggal && options.autoAssign) {
+      } else if (options.autoAssign) {
         officer = await findOfficerForHospital(conn, payload.hospital_id);
       }
 
@@ -77,10 +81,10 @@ async function insertCaseWithRetry(payload, options = {}, maxRetry = 5) {
           payload.tgl_laka || null,
           payload.tgl_masuk || null,
           payload.kronologi || null,
-          payload.jenis_laka || 'Belum Diketahui',
+          cleanJenisLaka,
           payload.status_kondisi || 'Rawat Inap',
-          isArchivedTunggal ? 'Diarsipkan' : 'Belum Dikunjungi',
-          payload.status_keterjaminan || mapKeterjaminanFromJenisLaka(payload.jenis_laka || 'Belum Diketahui'),
+          'Belum Dikunjungi',
+          payload.status_keterjaminan || mapKeterjaminanFromJenisLaka(cleanJenisLaka),
           payload.no_gl || null,
           payload.tgl_gl || null,
           payload.no_pelapor_wa || null,
@@ -90,19 +94,14 @@ async function insertCaseWithRetry(payload, options = {}, maxRetry = 5) {
       );
 
       const caseId = caseResult.insertId;
-      let visitId = null;
-      let visitRow = null;
-
-      if (!isArchivedTunggal) {
-        const [visitResult] = await conn.execute(
-          `INSERT INTO visits (
-            case_id, kunjungan_ke, jadwal_kunjungan, status_kunjungan
-          ) VALUES (?, 1, DATE_ADD(?, INTERVAL 72 HOUR), 'Menunggu')`,
-          [caseId, payload.waktu_lapor_wa]
-        );
-        visitId = visitResult.insertId;
-        [[visitRow]] = await conn.execute('SELECT * FROM visits WHERE id = ?', [visitId]);
-      }
+      const [visitResult] = await conn.execute(
+        `INSERT INTO visits (
+          case_id, kunjungan_ke, jadwal_kunjungan, status_kunjungan
+        ) VALUES (?, 1, DATE_ADD(?, INTERVAL 72 HOUR), 'Menunggu')`,
+        [caseId, payload.waktu_lapor_wa]
+      );
+      const visitId = visitResult.insertId;
+      const [[visitRow]] = await conn.execute('SELECT * FROM visits WHERE id = ?', [visitId]);
 
       const [[caseRow]] = await conn.execute('SELECT * FROM cases WHERE id = ?', [caseId]);
 

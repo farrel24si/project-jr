@@ -14,7 +14,8 @@ import SortableHeader from '../../components/common/SortableHeader';
 import {
   MONITORING_STATUS,
   getMonitoringStatus,
-  isVictimFinished
+  isVictimFinished,
+  isPenolakanJaminanVictim
 } from '../../utils/monitoringStatus';
 import {
   Search,
@@ -217,11 +218,11 @@ export default function PetugasVictimList() {
 
       // 1. Search nama korban atau NIK
       const matchSearch =
-        v.nama.toLowerCase().includes(search.toLowerCase()) ||
-        (v.nik && v.nik.includes(search)) ||
-        (v.nomorLaporan && v.nomorLaporan.toLowerCase().includes(search.toLowerCase())) ||
-        (v.rumahSakit && v.rumahSakit.toLowerCase().includes(search.toLowerCase())) ||
-        (v.rumahSakitAsal && v.rumahSakitAsal.toLowerCase().includes(search.toLowerCase()));
+        String(v.nama || '').toLowerCase().includes(search.toLowerCase()) ||
+        (v.nik && String(v.nik).includes(search)) ||
+        (v.nomorLaporan && String(v.nomorLaporan).toLowerCase().includes(search.toLowerCase())) ||
+        (v.rumahSakit && String(v.rumahSakit).toLowerCase().includes(search.toLowerCase())) ||
+        (v.rumahSakitAsal && String(v.rumahSakitAsal).toLowerCase().includes(search.toLowerCase()));
       if (!matchSearch) return false;
 
       // 2. Filter Rumah Sakit (Mendukung filter sudut pandang RS Asal maupun RS Tujuan)
@@ -236,7 +237,7 @@ export default function PetugasVictimList() {
         if (filterCondition === 'Masih Dirawat') {
           if (isFinished || condLow.startsWith('dirujuk') || refFilterInfo?.isReferred) return false;
         } else if (filterCondition === 'Sudah Pulang') {
-          if (!isFinished || condLow.includes('meninggal')) return false;
+          if (!isFinished || condLow.includes('meninggal') || isPenolakanJaminanVictim(v) || condLow.includes('tidak bersedia')) return false;
         } else if (filterCondition === 'Dirujuk') {
           if (!condLow.startsWith('dirujuk') && !refFilterInfo?.isReferred) return false;
         } else if (filterCondition === 'Meninggal Dunia') {
@@ -269,10 +270,7 @@ export default function PetugasVictimList() {
       const role = storageService.getOfficerVictimRole(activeOfficerIdent, v);
       if (role === 'ORIGIN_OFFICER') return true;
       const refInfo = getReferralPerspectiveInfo(v, filterHospital, currentUser);
-      if (refInfo?.isReferred && refInfo?.isOriginView) return true;
-      const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
-      const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
-      return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+      return Boolean(refInfo?.isReferred && refInfo?.isOriginView);
     };
 
     if (!sortConfig.key) {

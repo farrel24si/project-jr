@@ -86,6 +86,7 @@ export default function PetugasVictimDetail() {
     tanggalMasukRs: ''
   });
   const [editVictimError, setEditVictimError] = useState('');
+  const [isSavingEditVictim, setIsSavingEditVictim] = useState(false);
   const [isEditMdModalOpen, setIsEditMdModalOpen] = useState(false);
   const [editMdDate, setEditMdDate] = useState('');
   const [editMdTime, setEditMdTime] = useState('');
@@ -114,9 +115,9 @@ export default function PetugasVictimDetail() {
     setIsEditVictimModalOpen(true);
   };
 
-  const handleSaveEditVictim = (e) => {
+  const handleSaveEditVictim = async (e) => {
     e.preventDefault();
-    if (!victim) return;
+    if (!victim || isSavingEditVictim) return;
     setEditVictimError('');
 
     const cleanNama = String(editVictimForm.nama || '').trim();
@@ -143,22 +144,29 @@ export default function PetugasVictimDetail() {
       parsedUsia = Math.round(n);
     }
 
-    const updated = storageService.updateVictim(victim.id || id, {
-      nama: cleanNama,
-      nik: cleanNik || null,
-      usia: parsedUsia,
-      telepon: String(editVictimForm.telepon || '').trim() || null,
-      telepon_korban: String(editVictimForm.telepon || '').trim() || null,
-      alamat: String(editVictimForm.alamat || '').trim() || null,
-      lokasiKejadian: String(editVictimForm.lokasiKejadian || '').trim() || null,
-      ...(editVictimForm.tanggalKecelakaan ? { tanggalKecelakaan: editVictimForm.tanggalKecelakaan } : {}),
-      ...(editVictimForm.tanggalMasukRs ? { tanggalMasukRs: editVictimForm.tanggalMasukRs } : {})
-    });
+    setIsSavingEditVictim(true);
+    try {
+      const updated = await storageService.updateVictim(victim.id || id, {
+        nama: cleanNama,
+        nik: cleanNik || null,
+        usia: parsedUsia,
+        telepon: String(editVictimForm.telepon || '').trim() || null,
+        telepon_korban: String(editVictimForm.telepon || '').trim() || null,
+        alamat: String(editVictimForm.alamat || '').trim() || null,
+        lokasiKejadian: String(editVictimForm.lokasiKejadian || '').trim() || null,
+        tanggalKecelakaan: editVictimForm.tanggalKecelakaan || null,
+        tanggalMasukRs: editVictimForm.tanggalMasukRs || null
+      });
 
-    if (updated) {
-      setVictim(updated);
+      if (updated) {
+        setVictim(updated);
+      }
+      setIsEditVictimModalOpen(false);
+    } catch (err) {
+      setEditVictimError(err?.message || 'Gagal memperbarui data korban ke server.');
+    } finally {
+      setIsSavingEditVictim(false);
     }
-    setIsEditVictimModalOpen(false);
   };
 
   const isFetchingRef = useRef(false);
@@ -531,19 +539,21 @@ export default function PetugasVictimDetail() {
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditMdDate(victim.tanggalMeninggal || new Date().toISOString().split('T')[0]);
-                    setEditMdTime((victim.jamMeninggal || '12:00').replace(/\s*WIB/i, '').trim());
-                    setEditMdError('');
-                    setIsEditMdModalOpen(true);
-                  }}
-                  className="text-xs font-bold text-red-700 bg-white hover:bg-red-50 border border-red-300 px-3 py-1 rounded-xl flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>{victim.tanggalMeninggal ? 'Ubah Waktu Kematian' : 'Input Tanggal & Jam'}</span>
-                </button>
+                {!isKabagViewer && !isOriginOfficer && currentUser?.role === 'petugas' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditMdDate(victim.tanggalMeninggal || new Date().toISOString().split('T')[0]);
+                      setEditMdTime((victim.jamMeninggal || '12:00').replace(/\s*WIB/i, '').trim());
+                      setEditMdError('');
+                      setIsEditMdModalOpen(true);
+                    }}
+                    className="text-xs font-bold text-red-700 bg-white hover:bg-red-50 border border-red-300 px-3 py-1 rounded-xl flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{victim.tanggalMeninggal ? 'Ubah Waktu Kematian' : 'Input Tanggal & Jam'}</span>
+                  </button>
+                )}
                 <span className="text-xs font-bold text-red-700 bg-white border border-red-200 px-3 py-1 rounded-xl">
                   Pemantauan Klinis Berakhir
                 </span>
@@ -1082,9 +1092,10 @@ export default function PetugasVictimDetail() {
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-[#145DA0] hover:bg-[#0f497e] text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                disabled={isSavingEditVictim}
+                className="flex-1 py-2.5 rounded-xl bg-[#145DA0] hover:bg-[#0f497e] disabled:opacity-60 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
               >
-                Simpan Perubahan
+                {isSavingEditVictim ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>
             </div>
           </form>

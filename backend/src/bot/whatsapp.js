@@ -17,42 +17,132 @@ const { insertCaseWithRetry } = require('../services/caseCreation');
 const { notifyNewAssignment } = require('../services/notificationDelivery');
 
 const SESSION_DIR = path.resolve(__dirname, '..', '..', 'session_jr_bot');
+const SENT_CACHE_FILE = path.join(SESSION_DIR, 'sent_messages_cache.json');
+const WA_OPEN_WARMUP_MS = Number(process.env.WA_OPEN_WARMUP_MS || 3000);
 let activeSocket = null;
 let whatsappConnected = false;
 let reconnectAttempts = 0;
 let reconnectTimer = null;
+let readyTimer = null;
+let persistCacheTimer = null;
+let shuttingDown = false;
 
-// Cache pesan terkirim (maks 500 pesan) untuk melayani retry dekripsi ("Menunggu pesan ini") dari perangkat penerima
+// Cache pesan terkirim persisten (maks 500 pesan, 1 key per message.key.id) untuk melayani retry dekripsi ("Menunggu pesan ini")
 const MAX_SENT_MESSAGES_CACHE = 500;
 const sentMessagesCache = new Map();
 
+function loadSentMessagesCache() {
+  if (process.env.JR_DISABLE_WA_CACHE_DISK === 'true') return;
+  try {
+    if (!fs.existsSync(SENT_CACHE_FILE)) return;
+    const raw = fs.readFileSync(SENT_CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    sentMessagesCache.clear();
+    for (const entry of parsed.slice(-MAX_SENT_MESSAGES_CACHE)) {
+      if (entry && typeof entry.id === 'string' && entry.message) {
+        sentMessagesCache.set(entry.id, {
+          remoteJid: entry.remoteJid || null,
+          message: entry.message
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[WA-BOT] Gagal memuat sent_messages_cache.json:', err.message);
+  }
+}
+
+function saveSentMessagesCacheSync() {
+  if (persistCacheTimer) {
+    clearTimeout(persistCacheTimer);
+    persistCacheTimer = null;
+  }
+  if (process.env.JR_DISABLE_WA_CACHE_DISK === 'true') return;
+  try {
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+    const entries = [];
+    for (const [id, val] of sentMessagesCache.entries()) {
+      entries.push({ id, remoteJid: val?.remoteJid || null, message: val?.message || val });
+    }
+    const tmpFile = `${SENT_CACHE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(entries), 'utf8');
+    fs.renameSync(tmpFile, SENT_CACHE_FILE);
+  } catch (err) {
+    console.warn('[WA-BOT] Gagal menyimpan sent_messages_cache.json:', err.message);
+  }
+}
+
+function scheduleSaveSentMessagesCache() {
+  if (process.env.JR_DISABLE_WA_CACHE_DISK === 'true') return;
+  if (persistCacheTimer) return;
+  persistCacheTimer = setTimeout(() => {
+    persistCacheTimer = null;
+    saveSentMessagesCacheSync();
+  }, 500);
+  if (typeof persistCacheTimer.unref === 'function') {
+    persistCacheTimer.unref();
+  }
+}
+
+loadSentMessagesCache();
+
 function cacheSentMessage(msg) {
   if (!msg || !msg.key || !msg.key.id || !msg.message) return;
-  if (sentMessagesCache.size >= MAX_SENT_MESSAGES_CACHE) {
+  const id = String(msg.key.id);
+  if (sentMessagesCache.has(id)) {
+    sentMessagesCache.delete(id);
+  }
+  while (sentMessagesCache.size >= MAX_SENT_MESSAGES_CACHE) {
     const oldestKey = sentMessagesCache.keys().next().value;
-    if (oldestKey !== undefined) sentMessagesCache.delete(oldestKey);
+    if (oldestKey === undefined) break;
+    sentMessagesCache.delete(oldestKey);
   }
-  sentMessagesCache.set(msg.key.id, msg.message);
-  if (msg.key.remoteJid) {
-    sentMessagesCache.set(`${msg.key.remoteJid}:${msg.key.id}`, msg.message);
-  }
+  sentMessagesCache.set(id, {
+    remoteJid: msg.key.remoteJid || null,
+    message: msg.message
+  });
+  scheduleSaveSentMessagesCache();
 }
 
 async function getCachedSentMessage(key) {
   if (!key || !key.id) return undefined;
-  if (key.remoteJid && sentMessagesCache.has(`${key.remoteJid}:${key.id}`)) {
-    return sentMessagesCache.get(`${key.remoteJid}:${key.id}`);
-  }
-  return sentMessagesCache.get(key.id);
+  const entry = sentMessagesCache.get(String(key.id));
+  if (!entry) return undefined;
+  return entry.message || entry;
 }
 
-// Filter log internal libsignal ("Closing session:", "Opening session:") agar tidak membocorkan buffer kunci ke terminal
+function createMemoryCacheStore(maxEntries = 1000) {
+  const store = new Map();
+  return {
+    get(key) {
+      return store.get(key);
+    },
+    set(key, value) {
+      if (store.has(key)) store.delete(key);
+      while (store.size >= maxEntries) {
+        const oldest = store.keys().next().value;
+        if (oldest === undefined) break;
+        store.delete(oldest);
+      }
+      store.set(key, value);
+    },
+    del(key) {
+      store.delete(key);
+    },
+    flushAll() {
+      store.clear();
+    }
+  };
+}
+
+const msgRetryCounterCache = createMemoryCacheStore(1000);
+
+// Filter hanya noise rutin libsignal; error dekripsi (Bad MAC / Failed to decrypt) tetap dicatat di log
 let libsignalConsoleFiltered = false;
 function suppressLibsignalConsoleNoise() {
   if (libsignalConsoleFiltered) return;
   libsignalConsoleFiltered = true;
   const origInfo = console.info;
-  const origWarn = console.warn;
   const NOISE_PREFIXES = [
     'Closing session:',
     'Opening session:',
@@ -64,12 +154,6 @@ function suppressLibsignalConsoleNoise() {
       return;
     }
     return origInfo.apply(console, args);
-  };
-  console.warn = function (...args) {
-    if (typeof args[0] === 'string' && NOISE_PREFIXES.some((p) => args[0].startsWith(p))) {
-      return;
-    }
-    return origWarn.apply(console, args);
   };
 }
 
@@ -98,12 +182,25 @@ Tgl Masuk:
 TKP:
 Status: Rawat Inap / Luka Ringan / Luka Berat / Meninggal Dunia`;
 
+function unwrapMessageContent(message, depth = 0) {
+  if (!message || typeof message !== 'object' || depth > 6) return message;
+  if (message.ephemeralMessage?.message) return unwrapMessageContent(message.ephemeralMessage.message, depth + 1);
+  if (message.viewOnceMessage?.message) return unwrapMessageContent(message.viewOnceMessage.message, depth + 1);
+  if (message.viewOnceMessageV2?.message) return unwrapMessageContent(message.viewOnceMessageV2.message, depth + 1);
+  if (message.viewOnceMessageV2Extension?.message) return unwrapMessageContent(message.viewOnceMessageV2Extension.message, depth + 1);
+  if (message.documentWithCaptionMessage?.message) return unwrapMessageContent(message.documentWithCaptionMessage.message, depth + 1);
+  return message;
+}
+
 function extractText(message) {
-  if (!message) return '';
+  const inner = unwrapMessageContent(message);
+  if (!inner) return '';
   return (
-    message.conversation ||
-    message.extendedTextMessage?.text ||
-    message.imageMessage?.caption ||
+    inner.conversation ||
+    inner.extendedTextMessage?.text ||
+    inner.imageMessage?.caption ||
+    inner.videoMessage?.caption ||
+    inner.documentMessage?.caption ||
     ''
   );
 }
@@ -656,17 +753,12 @@ async function handleMessage(sock, msg) {
 
     const { tiket, caseId, visitId, assignedOfficer } = result;
 
-    const archiveNotice = result.case.status_pemantauan === 'Diarsipkan'
-      ? `\nTindak Lanjut: Diarsipkan — laka tunggal tidak ditindaklanjuti Jasa Raharja.`
-      : '';
     const replySuccess =
       `Laporan berhasil diterima!\n\n` +
       `Nomor Tiket: ${tiket}\n` +
-      `Keterjaminan: ${result.case.status_keterjaminan}\n` +
       `Nama Korban: ${parsed.data.nama_korban}\n` +
       `RS: ${resolvedHospital.nama_rs}\n` +
-      `Status: ${parsed.data.status_kondisi}` +
-      archiveNotice;
+      `Status: ${parsed.data.status_kondisi}`;
 
     await sock.sendMessage(jid, { text: replySuccess }, { quoted: msg });
 
@@ -698,6 +790,11 @@ async function handleMessage(sock, msg) {
 }
 
 function clearSession() {
+  if (persistCacheTimer) {
+    clearTimeout(persistCacheTimer);
+    persistCacheTimer = null;
+  }
+  sentMessagesCache.clear();
   try {
     if (fs.existsSync(SESSION_DIR)) {
       fs.rmSync(SESSION_DIR, { recursive: true, force: true });
@@ -705,6 +802,47 @@ function clearSession() {
     }
   } catch (err) {
     console.error('[WA-BOT] Gagal hapus folder sesi:', err);
+  }
+}
+
+function scheduleReconnect() {
+  if (shuttingDown || reconnectTimer) return;
+  reconnectAttempts += 1;
+  const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 5)));
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (shuttingDown) return;
+    startWhatsAppBot().catch((err) => {
+      console.error('[WA-BOT] Gagal reconnect:', err.message);
+      scheduleReconnect();
+    });
+  }, delayMs);
+}
+
+function stopWhatsAppBot() {
+  shuttingDown = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (readyTimer) {
+    clearTimeout(readyTimer);
+    readyTimer = null;
+  }
+  whatsappConnected = false;
+  saveSentMessagesCacheSync();
+  if (activeSocket) {
+    const sock = activeSocket;
+    activeSocket = null;
+    try {
+      sock.ev?.removeAllListeners?.();
+    } catch (_) {}
+    try {
+      sock.end?.();
+    } catch (_) {}
+    try {
+      sock.ws?.close?.();
+    } catch (_) {}
   }
 }
 
@@ -745,6 +883,7 @@ async function resolveWhatsAppVersion() {
 }
 
 async function startWhatsAppBot() {
+  shuttingDown = false;
   suppressLibsignalConsoleNoise();
   const silentLogger = pino({ level: 'silent' });
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
@@ -772,6 +911,7 @@ async function startWhatsAppBot() {
     },
     logger: silentLogger,
     printQRInTerminal: false,
+    msgRetryCounterCache,
     getMessage: getCachedSentMessage
   });
 
@@ -806,6 +946,10 @@ async function startWhatsAppBot() {
     }
 
     if (connection === 'close') {
+      if (readyTimer) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
       if (activeSocket === sock) {
         whatsappConnected = false;
         activeSocket = null;
@@ -814,30 +958,34 @@ async function startWhatsAppBot() {
         sock.ev.removeAllListeners();
       } catch (_) {}
       const statusCode = lastDisconnect?.error?.output?.statusCode;
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+      const shouldReconnect = !shuttingDown && statusCode !== DisconnectReason.loggedOut;
       console.log(
         `[WA-BOT] Koneksi terputus (status: ${statusCode}). Reconnect: ${shouldReconnect}`
       );
       if (shouldReconnect) {
-        reconnectAttempts += 1;
-        const delayMs = Math.min(30000, 1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 5)));
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          startWhatsAppBot().catch((err) => {
-            console.error('[WA-BOT] Gagal reconnect:', err.message);
-          });
-        }, delayMs);
-      } else {
+        scheduleReconnect();
+      } else if (statusCode === DisconnectReason.loggedOut) {
         reconnectAttempts = 0;
         clearSession();
         console.log('[WA-BOT] Sesi WhatsApp sudah logout. Jalankan ulang server untuk tampilkan QR baru.');
       }
     } else if (connection === 'open') {
       reconnectAttempts = 0;
-      if (activeSocket === sock) whatsappConnected = true;
+      if (readyTimer) clearTimeout(readyTimer);
+      // Warm-up sinkronisasi sesi multi-device sebelum menandai socket siap kirim DM
+      readyTimer = setTimeout(() => {
+        readyTimer = null;
+        if (!shuttingDown && activeSocket === sock) {
+          whatsappConnected = true;
+          console.log('[WA-BOT] WhatsApp bot siap mengirim notifikasi.');
+        }
+      }, WA_OPEN_WARMUP_MS);
       console.log('[WA-BOT] WhatsApp bot berhasil terhubung.');
     } else if (connection === 'connecting' && activeSocket === sock) {
+      if (readyTimer) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
       whatsappConnected = false;
     }
   });
@@ -867,7 +1015,10 @@ function getActiveWhatsAppSocket() {
 
 module.exports = {
   startWhatsAppBot,
+  stopWhatsAppBot,
+  scheduleReconnect,
   handleMessage,
+  extractText,
   detectHospitalFromGroup,
   resolveHospitalFromGroup,
   extractHospitalKeywords,
@@ -879,5 +1030,8 @@ module.exports = {
   getActiveWhatsAppSocket,
   cacheSentMessage,
   getCachedSentMessage,
+  saveSentMessagesCacheSync,
+  loadSentMessagesCache,
+  _sentMessagesCache: sentMessagesCache,
   resolveWhatsAppVersion
 };

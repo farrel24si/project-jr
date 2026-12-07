@@ -4,10 +4,11 @@ const pool = require('../config/db');
 const { authenticate, authorize } = require('../middleware/auth');
 
 const router = express.Router();
+const VALID_ROLES = ['kabag', 'admin_pelayanan', 'petugas'];
 
 router.use(authenticate);
 
-router.get('/', authorize('kabag'), async (req, res) => {
+router.get('/', authorize('kabag', 'admin_pelayanan'), async (req, res) => {
   try {
     const [users] = await pool.execute(`
       SELECT
@@ -24,7 +25,7 @@ router.get('/', authorize('kabag'), async (req, res) => {
   }
 });
 
-router.post('/', authorize('kabag'), async (req, res) => {
+router.post('/', authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { username, password, role = 'petugas', officer_id = null } = req.body || {};
 
@@ -32,8 +33,8 @@ router.post('/', authorize('kabag'), async (req, res) => {
       return res.status(400).json({ success: false, message: 'username dan password wajib diisi.' });
     }
 
-    if (!['kabag', 'petugas'].includes(role)) {
-      return res.status(400).json({ success: false, message: 'role harus kabag atau petugas.' });
+    if (!VALID_ROLES.includes(role)) {
+      return res.status(400).json({ success: false, message: 'role harus kabag, admin_pelayanan, atau petugas.' });
     }
 
     if (role === 'petugas' && !officer_id) {
@@ -66,32 +67,32 @@ router.post('/', authorize('kabag'), async (req, res) => {
   }
 });
 
-router.put('/:id', authorize('kabag', 'petugas'), async (req, res) => {
+router.put('/:id', authorize('kabag', 'admin_pelayanan', 'petugas'), async (req, res) => {
   try {
     const { password, role, officer_id, is_active } = req.body || {};
     const userId = req.params.id;
-    const isKabag = req.user.role === 'kabag';
+    const isAdminPelayanan = req.user.role === 'admin_pelayanan';
 
-    // Petugas hanya boleh mengubah kata sandi akun miliknya sendiri
-    if (!isKabag) {
+    // Petugas & Kabag hanya boleh mengubah kata sandi akun miliknya sendiri
+    if (!isAdminPelayanan) {
       if (String(req.user.userId) !== String(userId)) {
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
       }
       if (role !== undefined || officer_id !== undefined || is_active !== undefined) {
-        return res.status(403).json({ success: false, message: 'Petugas hanya diizinkan mengubah kata sandi akun sendiri.' });
+        return res.status(403).json({ success: false, message: 'Hanya diizinkan mengubah kata sandi akun sendiri.' });
       }
     }
 
     const [[existing]] = await pool.execute('SELECT * FROM users WHERE id = ?', [userId]);
     if (!existing) return res.status(404).json({ success: false, message: 'User tidak ditemukan.' });
 
-    // Jangan izinkan kabag menonaktifkan akun sendiri
+    // Jangan izinkan menonaktifkan akun sendiri
     if (String(req.user.userId) === String(userId) && is_active === false) {
       return res.status(400).json({ success: false, message: 'Tidak dapat menonaktifkan akun sendiri.' });
     }
 
-    if (role !== undefined && !['kabag', 'petugas'].includes(role)) {
-      return res.status(400).json({ success: false, message: 'role harus kabag atau petugas.' });
+    if (role !== undefined && !VALID_ROLES.includes(role)) {
+      return res.status(400).json({ success: false, message: 'role harus kabag, admin_pelayanan, atau petugas.' });
     }
 
     if (password !== undefined && (typeof password !== 'string' || !password)) {
@@ -120,7 +121,7 @@ router.put('/:id', authorize('kabag', 'petugas'), async (req, res) => {
       sets.push('password_hash = ?');
       values.push(hash);
     }
-    if (role && ['kabag', 'petugas'].includes(role)) {
+    if (role && VALID_ROLES.includes(role)) {
       sets.push('role = ?');
       values.push(role);
     }
@@ -156,7 +157,7 @@ router.put('/:id', authorize('kabag', 'petugas'), async (req, res) => {
 });
 
 // Soft delete
-router.delete('/:id', authorize('kabag'), async (req, res) => {
+router.delete('/:id', authorize('admin_pelayanan'), async (req, res) => {
   const userId = req.params.id;
   if (String(req.user.userId) === String(userId)) {
     return res.status(400).json({ success: false, message: 'Tidak dapat menonaktifkan akun sendiri.' });

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import {
   MapPin,
   Navigation,
@@ -46,40 +47,48 @@ function haversine(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * Validasi ketat koordinat numerik
- * - Mendukung angka 0 (misal di garis khatulistiwa)
- * - Menolak null, undefined, NaN, Infinity, dan rentang di luar batas bumi
+ * Validasi ketat koordinat numerik (delegasi ke geoUtils)
  */
 function isValidCoordinate(lat, lng) {
-  if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
-  const numLat = Number(lat);
-  const numLng = Number(lng);
-  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return false;
-  return numLat >= -90 && numLat <= 90 && numLng >= -180 && numLng <= 180;
+  return isValidCoordPair(lat, lng);
 }
 
 export default function GpsCapture({
   onLocationCaptured,
   initialLocation = null,
-  hospitalName = 'RS Syafira',
+  hospitalName = '',
   hospitalCoords = null
 }) {
   const [location, setLocation] = useState(initialLocation);
-  const [prevInitial, setPrevInitial] = useState(initialLocation);
   const [isLoading, setIsLoading] = useState(false);
   const [detectionStage, setDetectionStage] = useState(''); // 'high_accuracy' | 'network_fallback' | ''
   const [errorMessage, setErrorMessage] = useState(null);
   const [errorCode, setErrorCode] = useState(null);
   const [isCopied, setIsCopied] = useState(false);
   const [showMapPreview, setShowMapPreview] = useState(true);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Sinkronisasi jika initialLocation berubah dari luar (misal restore form session)
-  if (initialLocation !== prevInitial) {
-    setPrevInitial(initialLocation);
-    if (initialLocation && isValidCoordinate(initialLocation.latitude ?? initialLocation.lat_petugas, initialLocation.longitude ?? initialLocation.lng_petugas)) {
+  useEffect(() => {
+    if (
+      initialLocation &&
+      isValidCoordinate(
+        initialLocation.latitude ?? initialLocation.lat_petugas,
+        initialLocation.longitude ?? initialLocation.lng_petugas
+      )
+    ) {
       setLocation(initialLocation);
+    } else if (initialLocation === null) {
+      setLocation(null);
     }
-  }
+  }, [initialLocation]);
 
   // Periksa apakah konteks browser adalah Secure Context (HTTPS atau Localhost)
   const isSecure = typeof window !== 'undefined'
@@ -131,11 +140,7 @@ export default function GpsCapture({
       };
     }
 
-    return {
-      lat: 0.499680,
-      lng: 101.454750,
-      radius_meter: 200
-    };
+    return null;
   };
 
   /**
@@ -144,6 +149,7 @@ export default function GpsCapture({
    * @param {boolean} isSimulated Apakah ini titik alternatif RS (bukan sensor GPS)
    */
   const handlePositionSuccess = (position, isSimulated = false) => {
+    if (!mountedRef.current) return;
     const rawLat = position.coords.latitude;
     const rawLng = position.coords.longitude;
     const lat = Number(Number(rawLat).toFixed(6));
@@ -206,6 +212,7 @@ export default function GpsCapture({
    * Menangani error saat pengambilan lokasi
    */
   const handlePositionError = (error, stage = '') => {
+    if (!mountedRef.current) return;
     console.warn(`Geolocation error (${stage}):`, error);
     let msg = 'Gagal mendeteksi lokasi GPS perangkat.';
 
@@ -307,6 +314,10 @@ export default function GpsCapture({
    */
   const useHospitalGps = () => {
     const coords = getResolvedHospitalCoords();
+    if (!coords) {
+      setErrorMessage('Koordinat master rumah sakit belum tersedia di database. Silakan gunakan deteksi GPS perangkat.');
+      return;
+    }
     const lat = Number(coords.lat.toFixed(6));
     const lng = Number(coords.lng.toFixed(6));
 

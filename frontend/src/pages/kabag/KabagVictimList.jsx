@@ -132,6 +132,12 @@ export default function KabagVictimList() {
   const [victims, setVictims] = useState([]);
   const [search, setSearch] = useState('');
   const [officerFilter, setOfficerFilter] = useState(() => searchParams.get('officerId') || 'ALL');
+
+  useEffect(() => {
+    const paramOfficerId = searchParams.get('officerId');
+    setOfficerFilter(paramOfficerId || 'ALL');
+    setCurrentPage(1);
+  }, [searchParams]);
   const [hospitalFilter, setHospitalFilter] = useState('ALL');
   const [conditionFilter, setConditionFilter] = useState('ALL');
   const [monitoringStatusFilter, setMonitoringStatusFilter] = useState('ALL');
@@ -155,13 +161,7 @@ export default function KabagVictimList() {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedVictim, setSelectedVictim] = useState(null);
 
-  const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
-  };
+  const filterValidOfficers = (list) => (Array.isArray(list) ? list : []);
 
   const [officers, setOfficers] = useState(() => filterValidOfficers(storageService.getOfficers()));
 
@@ -333,7 +333,7 @@ export default function KabagVictimList() {
     });
 
     return result;
-  }, [victims, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy, startDate, endDate]);
+  }, [victims, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy, tableSort, startDate, endDate]);
 
   // Pagination
   const totalPages = Math.ceil(filteredAndSorted.length / PAGE_SIZE) || 1;

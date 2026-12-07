@@ -96,8 +96,7 @@ Website ini dibuat untuk:
 ### 2.2 Cara Login Menggunakan Akun Masing-Masing
 1. Setelah halaman masuk (**Login**) tampil, perhatikan dua kolom utama: **Email** dan **Kata Sandi**.
 2. Ketikkan **Email resmi perusahaan** dengan huruf kecil semua dan berakhiran `@jasaraharja.co.id`.
-   - Contoh akun **Pelayanan**: `pelayanan@jasaraharja.co.id` dengan kata sandi default `pelayanan123`.
-   - Untuk akun **Petugas** dan **Kabag**, gunakan email dan kata sandi masing-masing yang telah terdaftar.
+   - Untuk akun **Pelayanan** (`pelayanan@jasaraharja.co.id` atau username yang dibuat via skrip `node scripts/seed-pelayanan.js`), **Petugas**, dan **Kabag**, gunakan email/username dan kata sandi resmi masing-masing yang telah terdaftar di database MySQL.
 3. Masukkan **Kata Sandi** pada kolom sandi. Anda dapat menekan ikon mata di kanan kolom sandi untuk memastikan ketikan sudah benar. Pastikan tombol **Caps Lock** tidak aktif saat mengetik email.
 4. Klik tombol **Masuk**.
 
@@ -110,7 +109,7 @@ Website ini dibuat untuk:
 1. **Keamanan Sesi Otomatis**: Jika website tidak digunakan (tidak ada aktivitas klik/ketik/gulir) selama **15 menit**, sistem akan otomatis mengeluarkan (*logout*) akun Anda demi keamanan data.
 2. **Izin Lokasi (GPS) & Kamera untuk Petugas**: Saat Petugas mencatat **Kunjungan Langsung**, izinkan browser mengakses **Lokasi (GPS)** dan **Kamera/Galeri** agar titik koordinat rumah sakit dan foto bukti kunjungan dapat terekam.
 3. **Sifat Data Kunjungan Permanen**: Setelah kunjungan disimpan oleh Petugas, data tersebut bersifat *read-only* (tidak dapat diubah atau dihapus) guna menjaga integritas arsip dan perhitungan SLA.
-4. **Catatan Khusus Akun Pelayanan & Petugas Baru Lokal**: Karena kebijakan saat ini tidak mengubah server backend, akun `pelayanan@jasaraharja.co.id` dan petugas baru yang ditambahkan lewat halaman Pelayanan tersimpan di penyimpanan lokal browser (`localStorage`) pada profil browser yang sama. Agar data korban selalu tampil sinkron pada sesi lokal Pelayanan, pastikan browser yang digunakan sudah pernah tersinkronisasi dengan server.
+4. **Sinkronisasi Backend MySQL untuk Akun Pelayanan**: Akun `admin_pelayanan`, data petugas baru, rumah sakit baru, plotting RS, dan perubahan biodata korban kini tersimpan permanen ke database MySQL melalui API JWT resmi (tidak lagi mengandalkan penyimpanan lokal browser saja). Kabag bersifat *read-only* pada Data Petugas/RS/Plotting dan tetap dapat mengawasi seluruh kasus serta melakukan *override* petugas rujukan.
 
 ---
 
@@ -545,7 +544,7 @@ Website ini dibuat untuk:
 
 **Langkah-langkah:**
 1. Buka halaman Login website.
-2. Masukkan email **`pelayanan@jasaraharja.co.id`** dan kata sandi **`pelayanan123`** (atau kata sandi terbaru jika sudah diubah).
+2. Masukkan email **`pelayanan@jasaraharja.co.id`** (atau username akun Pelayanan) dan kata sandi resmi yang telah dibuat oleh administrator melalui database / skrip `seed-pelayanan.js`.
 3. Klik tombol **Masuk**. Anda langsung diarahkan ke halaman **Dashboard Bagian Pelayanan** dengan 4 menu di sidebar kiri: **Dashboard**, **Daftar Korban**, **Data Petugas**, dan **Akun Saya** (tanpa ikon lonceng notifikasi di pojok kanan atas).
 4. Untuk keluar (*Logout*), klik tombol **Keluar** di kiri bawah Sidebar atau ikon **Keluar** di pojok kanan atas Navbar.
 

@@ -38,7 +38,12 @@ export function isSameHospital(hospA, hospB) {
     'sansani',
     'awalbrospanam',
     'awalbrosdumai',
-    'awalbros'
+    'awalbrosahmadyani',
+    'awalbroshangtuah',
+    'awalbrosbaganbatu',
+    'awalbrosujungbatu',
+    'awalbrospekanbaru',
+    'awalbrossudirman'
   ];
 
   for (const kw of keywords) {

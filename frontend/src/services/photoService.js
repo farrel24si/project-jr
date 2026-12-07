@@ -1,8 +1,48 @@
 import { getAuthToken } from './api.js';
 
 const memoryPhotoCache = new Map();
+const inFlightRequests = new Map();
+const MAX_MEMORY_PHOTO_ENTRIES = 80;
 const SESSION_CACHE_PREFIX = 'jr_photo_cache_';
 const LOCAL_CACHE_PREFIX = 'jr_photo_loc_';
+
+function isProtectedUploadPath(src) {
+  return typeof src === 'string' && (src.includes('/uploads/') || src.startsWith('uploads/'));
+}
+
+function setBoundedMemoryPhoto(key, value) {
+  if (!key || !value) return;
+  if (memoryPhotoCache.has(key)) {
+    const prev = memoryPhotoCache.get(key);
+    if (prev && prev !== value && typeof prev === 'string' && prev.startsWith('blob:')) {
+      // Hanya revoke jika tidak lagi direferensikan oleh key lain
+      let stillUsed = false;
+      for (const [k, v] of memoryPhotoCache.entries()) {
+        if (k !== key && v === prev) {
+          stillUsed = true;
+          break;
+        }
+      }
+      if (!stillUsed) {
+        try { URL.revokeObjectURL(prev); } catch (_) {}
+      }
+    }
+    memoryPhotoCache.delete(key);
+  }
+  while (memoryPhotoCache.size >= MAX_MEMORY_PHOTO_ENTRIES) {
+    const oldestKey = memoryPhotoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = memoryPhotoCache.get(oldestKey);
+    memoryPhotoCache.delete(oldestKey);
+    if (typeof oldestVal === 'string' && oldestVal.startsWith('blob:')) {
+      const stillReferenced = Array.from(memoryPhotoCache.values()).includes(oldestVal);
+      if (!stillReferenced) {
+        try { URL.revokeObjectURL(oldestVal); } catch (_) {}
+      }
+    }
+  }
+  memoryPhotoCache.set(key, value);
+}
 
 const DB_NAME = 'jr_photos_db';
 const DB_VERSION = 1;
@@ -68,13 +108,8 @@ if (typeof window !== 'undefined') {
         const k = store.key(i);
         if (k && (k.startsWith(SESSION_CACHE_PREFIX) || k.startsWith(LOCAL_CACHE_PREFIX))) {
           const stripped = k.replace(SESSION_CACHE_PREFIX, '').replace(LOCAL_CACHE_PREFIX, '');
-          if (/^\d+$/.test(stripped)) {
+          if (/^\d+$/.test(stripped) || k.includes('uploads') || k.includes('VISIT_') || k.includes('mon_') || k.includes('visit_')) {
             store.removeItem(k);
-          } else if (k.includes('uploads')) {
-            const val = store.getItem(k);
-            if (val && val.startsWith('data:')) {
-              store.removeItem(k);
-            }
           }
         }
       }
@@ -134,15 +169,16 @@ export function cachePhoto(key, dataUrlOrBlob) {
   }
   const normalizedKey = normalizePhotoKey(rawKey);
 
-  memoryPhotoCache.set(rawKey, dataUrlOrBlob);
+  setBoundedMemoryPhoto(rawKey, dataUrlOrBlob);
   if (normalizedKey && normalizedKey !== rawKey) {
-    memoryPhotoCache.set(normalizedKey, dataUrlOrBlob);
+    setBoundedMemoryPhoto(normalizedKey, dataUrlOrBlob);
   }
 
   const isBlobUrl = typeof dataUrlOrBlob === 'string' && dataUrlOrBlob.startsWith('blob:');
+  const isProtected = isProtectedUploadPath(rawKey) || /^(VISIT_|mon_|visit_)/i.test(normalizedKey);
 
-  // Simpan ke IndexedDB untuk persistensi permanen (hanya data: URL, JANGAN simpan blob: yang mati setelah refresh)
-  if (!isBlobUrl) {
+  // Simpan foto lokal non-upload ke IndexedDB sementara (tanpa duplikasi ke localStorage/sessionStorage yang menghabiskan kuota)
+  if (!isBlobUrl && !isProtected) {
     getDb()
       .then((db) => {
         if (!db) return;
@@ -150,30 +186,9 @@ export function cachePhoto(key, dataUrlOrBlob) {
           const tx = db.transaction(STORE_NAME, 'readwrite');
           const store = tx.objectStore(STORE_NAME);
           store.put({ key: rawKey, data: dataUrlOrBlob, updatedAt: Date.now() });
-          if (normalizedKey && normalizedKey !== rawKey) {
-            store.put({ key: normalizedKey, data: dataUrlOrBlob, updatedAt: Date.now() });
-          }
         } catch (_) {}
       })
       .catch(() => {});
-  }
-
-  // Simpan ke sessionStorage & localStorage jika memungkinkan
-  if (typeof dataUrlOrBlob === 'string' && dataUrlOrBlob.startsWith('data:')) {
-    if (typeof sessionStorage !== 'undefined' && normalizedKey) {
-      try {
-        if (dataUrlOrBlob.length < 3000000) {
-          sessionStorage.setItem(`${SESSION_CACHE_PREFIX}${normalizedKey}`, dataUrlOrBlob);
-        }
-      } catch (_) {}
-    }
-    if (typeof localStorage !== 'undefined' && normalizedKey) {
-      try {
-        if (dataUrlOrBlob.length < 2000000) {
-          localStorage.setItem(`${LOCAL_CACHE_PREFIX}${normalizedKey}`, dataUrlOrBlob);
-        }
-      } catch (_) {}
-    }
   }
 }
 
@@ -227,20 +242,49 @@ export function getCachedPhoto(key) {
   return null;
 }
 
+export async function clearPhotoCache() {
+  for (const val of memoryPhotoCache.values()) {
+    if (typeof val === 'string' && val.startsWith('blob:')) {
+      try { URL.revokeObjectURL(val); } catch (_) {}
+    }
+  }
+  memoryPhotoCache.clear();
+  inFlightRequests.clear();
+
+  try {
+    [sessionStorage, localStorage].forEach((store) => {
+      if (!store) return;
+      for (let i = store.length - 1; i >= 0; i--) {
+        const k = store.key(i);
+        if (k && (k.startsWith(SESSION_CACHE_PREFIX) || k.startsWith(LOCAL_CACHE_PREFIX))) {
+          store.removeItem(k);
+        }
+      }
+    });
+  } catch (_) {}
+
+  try {
+    const db = await getDb();
+    if (db) {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+    }
+  } catch (_) {}
+}
+
 /**
  * Memuat foto dari URL bukti backend dengan menyertakan token autentikasi (Authorization: Bearer)
  * Mencegah error 401/403 yang menyebabkan foto kembali ke SVG default.
  */
 export async function loadAuthenticatedPhoto(src) {
-  if (!src) return null;
+  if (!src || typeof src !== 'string') return null;
 
   // Jika sudah berupa Data URL atau Blob URL, langsung gunakan
   if (src.startsWith('data:') || src.startsWith('blob:')) {
-    cachePhoto(src, src);
     return src;
   }
 
-  const isUploadPath = src.includes('/uploads/');
+  const isUploadPath = isProtectedUploadPath(src);
 
   // Cek cache lokal sinkron (untuk /uploads/, hanya gunakan cache jika sudah berupa Object URL blob: aktif)
   const cached = getCachedPhoto(src);
@@ -250,7 +294,7 @@ export async function loadAuthenticatedPhoto(src) {
     }
   }
 
-  // Cek IndexedDB secara async jika bukan file /uploads/
+  // Jika URL tidak mengarah ke /uploads/, cek IndexedDB lalu kembalikan langsung
   if (!isUploadPath) {
     const db = await getDb();
     if (db) {
@@ -270,112 +314,84 @@ export async function loadAuthenticatedPhoto(src) {
         return fromDb;
       }
     }
-  }
-
-  // Jika URL tidak mengarah ke /uploads/, kembalikan langsung
-  if (!src.includes('/uploads/')) {
     return src;
   }
 
   const filename = normalizePhotoKey(src);
-  if (!filename) return src;
+  if (!filename) return null;
 
-  // Pastikan target URL mengarah ke endpoint /uploads/:filename
+  // Deduplikasi fetch paralel untuk file upload yang sama
+  if (inFlightRequests.has(filename)) {
+    return inFlightRequests.get(filename);
+  }
+
   const targetPath = `/uploads/${filename}`;
   const apiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
-  const candidateUrls = [targetPath];
-  if (apiBase) {
-    candidateUrls.push(`${apiBase}${targetPath}`);
-  } else if (typeof window !== 'undefined' && window.location?.hostname) {
-    const directBackendUrl = `http://${window.location.hostname}:5000${targetPath}`;
-    if (!candidateUrls.includes(directBackendUrl)) {
-      candidateUrls.push(directBackendUrl);
+  const candidateUrls = apiBase && !targetPath.startsWith(apiBase)
+    ? [`${apiBase}${targetPath}`, targetPath]
+    : [targetPath];
+
+  const fetchPromise = (async () => {
+    const token = getAuthToken();
+    const headers = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
     }
-  }
 
-  const token = getAuthToken();
-  const headers = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  for (const baseUrl of candidateUrls) {
-    try {
-      const res = await fetch(baseUrl, {
-        method: 'GET',
-        headers
-      });
-
-      if (!res.ok) {
-        console.warn(`[photoService] Gagal memuat foto ${baseUrl}: HTTP ${res.status}`);
-        continue;
-      }
-
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType && !contentType.startsWith('image/')) {
-        console.warn(`[photoService] Respons bukan gambar untuk ${baseUrl}: ${contentType}`);
-        continue;
-      }
-
-      const blob = await res.blob();
-      if (!blob || blob.size === 0) {
-        continue;
-      }
-
-      const objectUrl = URL.createObjectURL(blob);
-      cachePhoto(src, objectUrl);
-      cachePhoto(targetPath, objectUrl);
-      if (filename) cachePhoto(filename, objectUrl);
-
-      // Simpan versi data: URL ke IndexedDB/localStorage sebagai fallback persisten
-      if (blob.size < 1500000 && typeof FileReader !== 'undefined') {
-        try {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const dataUrl = typeof reader.result === 'string' ? reader.result : null;
-            if (dataUrl && dataUrl.startsWith('data:')) {
-              cachePhoto(src, dataUrl);
-              cachePhoto(targetPath, dataUrl);
-              if (filename) cachePhoto(filename, dataUrl);
-            }
-          };
-          reader.readAsDataURL(blob);
-        } catch (_) {}
-      }
-
-      return objectUrl;
-    } catch (err) {
-      console.warn(`[photoService] Error fetching authenticated photo ${baseUrl}:`, err.message);
-    }
-  }
-
-  // Fallback ke cache sinkron maupun IndexedDB jika server offline / file belum tersedia
-  const syncFallback = getCachedPhoto(src) || getCachedPhoto(filename);
-  if (syncFallback) return syncFallback;
-
-  const db = await getDb();
-  if (db) {
-    const dbFallback = await new Promise((res) => {
+    for (const baseUrl of candidateUrls) {
       try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        const keyToTry = filename || src;
-        const req = store.get(keyToTry);
-        req.onsuccess = () => res(req.result?.data || null);
-        req.onerror = () => res(null);
-      } catch (_) {
-        res(null);
-      }
-    });
-    if (dbFallback) return dbFallback;
-  }
+        const res = await fetch(baseUrl, {
+          method: 'GET',
+          headers
+        });
 
-  return null;
+        if (res.status === 401) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('jr_auth_expired', { detail: { endpoint: baseUrl } }));
+          }
+          return null;
+        }
+
+        if (!res.ok) {
+          console.warn(`[photoService] Gagal memuat foto ${baseUrl}: HTTP ${res.status}`);
+          continue;
+        }
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType && !contentType.startsWith('image/')) {
+          console.warn(`[photoService] Respons bukan gambar untuk ${baseUrl}: ${contentType}`);
+          continue;
+        }
+
+        const blob = await res.blob();
+        if (!blob || blob.size === 0) {
+          continue;
+        }
+
+        const objectUrl = URL.createObjectURL(blob);
+        setBoundedMemoryPhoto(src, objectUrl);
+        setBoundedMemoryPhoto(targetPath, objectUrl);
+        setBoundedMemoryPhoto(filename, objectUrl);
+        return objectUrl;
+      } catch (err) {
+        console.warn(`[photoService] Error fetching authenticated photo ${baseUrl}:`, err.message);
+      }
+    }
+    return null;
+  })();
+
+  inFlightRequests.set(filename, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    inFlightRequests.delete(filename);
+  }
 }
 
 export default {
   cachePhoto,
   getCachedPhoto,
   normalizePhotoKey,
-  loadAuthenticatedPhoto
+  loadAuthenticatedPhoto,
+  clearPhotoCache
 };

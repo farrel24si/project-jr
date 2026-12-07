@@ -22,13 +22,10 @@ function normalizeStatus(statusRaw) {
 }
 
 function normalizeJenisLaka(jenisLakaRaw) {
-  if (!jenisLakaRaw) return 'Belum Diketahui';
-  const normalized = String(jenisLakaRaw).trim().toLowerCase();
-  if (normalized === 'tunggal') return 'Tunggal';
-  if (normalized === 'tidak tunggal' || normalized === 'tidak_tunggal') {
-    return 'Tidak Tunggal';
-  }
-  return 'Belum Diketahui';
+  if (jenisLakaRaw === undefined || jenisLakaRaw === null) return 'Belum Diketahui';
+  const cleaned = String(jenisLakaRaw).trim();
+  if (!cleaned) return 'Belum Diketahui';
+  return cleaned.slice(0, 150);
 }
 
 function normalizeKey(rawKey) {
@@ -158,6 +155,7 @@ function generateNomorTiket() {
 module.exports = {
   parseLaporanRS,
   normalizeStatus,
+  normalizeJenisLaka,
   normalizeDateDDMMYYYY,
   generateNomorTiket,
   VALID_STATUSES

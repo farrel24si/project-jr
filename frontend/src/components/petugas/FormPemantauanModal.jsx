@@ -10,6 +10,7 @@ import ConditionBadge from '../common/ConditionBadge';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
 import HospitalSingleSearchSelect from '../common/HospitalSingleSearchSelect';
 import { isVictimFinished } from '../../utils/monitoringStatus';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import { getNextEpisodeVisitNumber } from '../../services/careHistoryService';
 import {
   AlertOctagon,
@@ -402,19 +403,6 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     }
   };
 
-  const handlePhotoCaptured = (singlePhoto) => {
-    setPhotoData(singlePhoto);
-    if (singlePhoto && photos.length === 0) {
-      setPhotos([singlePhoto]);
-      persistFormState(formData, [singlePhoto], gpsData, currentStep);
-    } else {
-      persistFormState(formData, photos, gpsData, currentStep);
-    }
-    if (validationError && (validationError.includes('foto') || validationError.includes('upload'))) {
-      setValidationError('');
-    }
-  };
-
   const formatDateTime = (dateStr) => {
     if (!dateStr) return '—';
     try {
@@ -518,9 +506,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     }
 
     if (stepId === 3) {
-      const hasValidGps = gpsData &&
-        Number.isFinite(Number(gpsData.latitude ?? gpsData.lat_petugas)) &&
-        Number.isFinite(Number(gpsData.longitude ?? gpsData.lng_petugas));
+      const hasValidGps =
+        gpsData &&
+        isValidCoordPair(gpsData.latitude ?? gpsData.lat_petugas, gpsData.longitude ?? gpsData.lng_petugas);
 
       if (!hasValidGps) {
         return { isValid: false, field: 'gps', error: 'Koordinat lokasi GPS lapangan wajib terkunci sebelum melanjutkan (*).' };
@@ -1501,7 +1489,6 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
                   {/* Kamera dengan Stempel Watermark Resmi */}
                   <CameraCapture
-                    onPhotoCaptured={handlePhotoCaptured}
                     onPhotosChanged={handlePhotosChanged}
                     initialPhoto={photoData}
                     initialPhotos={photos}

@@ -173,9 +173,9 @@ export default function KabagOfficerDetail() {
             ],
             catatanTindakLanjut: v.kunjunganPertama.tindakLanjut || v.tindakLanjut || 'Tetap pantau perkembangan perawatan berkala maksimal 3 hari sekali.',
             fotoUrl: v.kunjunganPertama.fotoUrl || null,
-            latitude: v.kunjunganPertama.latitude || '0.5071',
-            longitude: v.kunjunganPertama.longitude || '101.4478',
-            akurasiLokasi: v.kunjunganPertama.akurasiLokasi || '± 5 meter (Akurat)',
+            latitude: v.kunjunganPertama.latitude || null,
+            longitude: v.kunjunganPertama.longitude || null,
+            akurasiLokasi: v.kunjunganPertama.akurasiLokasi || null,
             terlambat: fSla.wasLate,
             statusSla: fSla.wasLate ? 'Terlambat' : 'Tepat Waktu'
           });
@@ -232,9 +232,9 @@ export default function KabagOfficerDetail() {
             ],
             catatanTindakLanjut: act.catatanTindakLanjut || act.tindakLanjut || v.tindakLanjut || 'Lanjutkan pemantauan berkala 3 hari berikutnya.',
             fotoUrl: act.fotoUrl || null,
-            latitude: act.latitude || '0.5123',
-            longitude: act.longitude || '101.4421',
-            akurasiLokasi: act.akurasiLokasi || '± 8 meter (Akurat)',
+            latitude: act.latitude || null,
+            longitude: act.longitude || null,
+            akurasiLokasi: act.akurasiLokasi || null,
             terlambat: isLate,
             statusSla: isLate ? 'Terlambat' : 'Tepat Waktu'
           });
@@ -1131,22 +1131,30 @@ export default function KabagOfficerDetail() {
                             <Navigation className="w-4 h-4 text-[#145DA0]" />
                             <span>Koordinat GPS Kunjungan</span>
                           </div>
-                          <div className="font-mono text-xs text-slate-800 space-y-0.5">
-                            <p>Latitude: <strong>{curVisit.latitude}</strong></p>
-                            <p>Longitude: <strong>{curVisit.longitude}</strong></p>
-                            <p className="text-[10px] text-emerald-600 font-sans font-semibold pt-0.5">
-                              Akurasi: {curVisit.akurasiLokasi}
-                            </p>
-                          </div>
-                          <a
-                            href={`https://www.google.com/maps?q=${curVisit.latitude},${curVisit.longitude}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[#145DA0] font-bold text-[11px] hover:bg-slate-50 transition-colors shadow-2xs mt-1"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Buka di Google Maps</span>
-                          </a>
+                          {curVisit.latitude && curVisit.longitude ? (
+                            <>
+                              <div className="font-mono text-xs text-slate-800 space-y-0.5">
+                                <p>Latitude: <strong>{curVisit.latitude}</strong></p>
+                                <p>Longitude: <strong>{curVisit.longitude}</strong></p>
+                                {curVisit.akurasiLokasi && (
+                                  <p className="text-[10px] text-emerald-600 font-sans font-semibold pt-0.5">
+                                    Akurasi: {curVisit.akurasiLokasi}
+                                  </p>
+                                )}
+                              </div>
+                              <a
+                                href={`https://www.google.com/maps?q=${curVisit.latitude},${curVisit.longitude}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-[#145DA0] font-bold text-[11px] hover:bg-slate-50 transition-colors shadow-2xs mt-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Buka di Google Maps</span>
+                              </a>
+                            </>
+                          ) : (
+                            <p className="text-xs text-slate-500">Koordinat GPS belum tersedia.</p>
+                          )}
                         </div>
                       </div>
                     </div>

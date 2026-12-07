@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { storageService } from '../../services/storageService';
 import {
   calculateFirstVisitSla,
@@ -32,8 +32,9 @@ import {
 const PAGE_SIZE = 8;
 
 export default function KabagMonitoringList() {
+  const [searchParams] = useSearchParams();
   const [victims, setVictims] = useState([]);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [officerFilter, setOfficerFilter] = useState('ALL');
   const [hospitalFilter, setHospitalFilter] = useState('ALL');
   const [slaFilter, setSlaFilter] = useState('ALL');
@@ -55,13 +56,7 @@ export default function KabagMonitoringList() {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedVictim, setSelectedVictim] = useState(null);
 
-  const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
-  };
+  const filterValidOfficers = (list) => (Array.isArray(list) ? list : []);
 
   const [officers, setOfficers] = useState(() => filterValidOfficers(storageService.getOfficers()));
 
@@ -70,6 +65,14 @@ export default function KabagMonitoringList() {
     setVictims(data);
     setOfficers(filterValidOfficers(storageService.getOfficers()));
   };
+
+  useEffect(() => {
+    const q = searchParams.get('search');
+    if (q !== null) {
+      setSearch(q);
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     storageService.syncWithBackend(true).catch(() => {});
@@ -204,14 +207,24 @@ export default function KabagMonitoringList() {
 
     let list = victims.map((v) => {
       const evalStatus = evaluateVictimVisitStatus(v, now);
-      const visits = [
-        ...(v.riwayatAktivitas || []),
-        ...(v.riwayatKunjungan || [])
-      ];
-      const totalKunjungan = v.kunjunganPertama ? Math.max(1, visits.length) : visits.length;
+      const rawVisits = Array.isArray(v.riwayatAktivitas) && v.riwayatAktivitas.length > 0
+        ? v.riwayatAktivitas
+        : (Array.isArray(v.riwayatKunjungan) ? v.riwayatKunjungan : []);
+      const seenKeys = new Set();
+      const visits = rawVisits.filter((act) => {
+        if (!act || act.statusKunjungan === 'Menunggu') return false;
+        const key = act.id != null
+          ? `id:${act.id}`
+          : `${act.kunjunganKe || ''}|${act.tanggalKunjungan || act.tanggal || act.waktuAktualKunjungan || ''}`;
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      });
+      const hasCompletedFirst = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
+      const totalKunjungan = hasCompletedFirst ? Math.max(1, visits.length) : visits.length;
 
       // Kunjungan terakhir
-      const lastVisit = visits[visits.length - 1] || v.kunjunganPertama || null;
+      const lastVisit = visits[0] || v.kunjunganPertama || null;
       const lastVisitDate = lastVisit?.tanggalKunjungan || lastVisit?.tanggal || lastVisit?.waktuAktualKunjungan || lastVisit?.waktuSelesai || null;
 
       return {
@@ -263,8 +276,8 @@ export default function KabagMonitoringList() {
           case 'petugas':
             return dir * (a.namaPetugas || '').localeCompare(b.namaPetugas || '', 'id', { sensitivity: 'base' });
           case 'jadwal': {
-            const tA = new Date(a.evalStatus?.nextDeadline || a.batasWaktu || 0).getTime();
-            const tB = new Date(b.evalStatus?.nextDeadline || b.batasWaktu || 0).getTime();
+            const tA = new Date(a.evalStatus?.deadline || a.batasWaktu || 0).getTime();
+            const tB = new Date(b.evalStatus?.deadline || b.batasWaktu || 0).getTime();
             return dir * (tA - tB);
           }
           case 'lastVisit': {
@@ -295,10 +308,15 @@ export default function KabagMonitoringList() {
     });
 
     return list;
-  }, [victims, search, officerFilter, hospitalFilter, slaFilter, sortBy]);
+  }, [victims, search, officerFilter, hospitalFilter, slaFilter, sortBy, tableSort]);
 
   // Pagination
   const totalPages = Math.ceil(filteredAndSorted.length / PAGE_SIZE) || 1;
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
   const paginatedData = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE;
     return filteredAndSorted.slice(start, start + PAGE_SIZE);

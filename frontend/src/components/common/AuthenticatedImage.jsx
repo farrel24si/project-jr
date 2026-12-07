@@ -14,39 +14,40 @@ export default function AuthenticatedImage({
   onClick,
   ...props
 }) {
-  const isUploadEndpoint = typeof src === 'string' && (src.includes('/uploads/') || src.startsWith('uploads/'));
+  const safeSrc = typeof src === 'string' ? src : null;
+  const isUploadEndpoint = Boolean(safeSrc && (safeSrc.includes('/uploads/') || safeSrc.startsWith('uploads/')));
 
   const [resolvedSrc, setResolvedSrc] = useState(() => {
-    if (!src) return fallbackSrc;
-    if (src.startsWith('data:') || src.startsWith('blob:')) return src;
-    const cached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
-    if (cached && (!isUploadEndpoint || cached.startsWith('blob:'))) {
+    if (!safeSrc) return fallbackSrc;
+    if (safeSrc.startsWith('data:') || safeSrc.startsWith('blob:')) return safeSrc;
+    const cached = getCachedPhoto(safeSrc) || getCachedPhoto(normalizePhotoKey(safeSrc));
+    if (cached && (!isUploadEndpoint || (typeof cached === 'string' && cached.startsWith('blob:')))) {
       return cached;
     }
     return null;
   });
-  const [isLoading, setIsLoading] = useState(!resolvedSrc && Boolean(src));
+  const [isLoading, setIsLoading] = useState(!resolvedSrc && Boolean(safeSrc));
   const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
 
-    if (!src) {
+    if (!safeSrc) {
       setResolvedSrc(fallbackSrc);
       setIsLoading(false);
       setHasError(!fallbackSrc);
       return;
     }
 
-    if (src.startsWith('data:') || src.startsWith('blob:')) {
-      setResolvedSrc(src);
+    if (safeSrc.startsWith('data:') || safeSrc.startsWith('blob:')) {
+      setResolvedSrc(safeSrc);
       setIsLoading(false);
       setHasError(false);
       return;
     }
 
-    const cached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
-    if (cached && (!isUploadEndpoint || cached.startsWith('blob:'))) {
+    const cached = getCachedPhoto(safeSrc) || getCachedPhoto(normalizePhotoKey(safeSrc));
+    if (cached && (!isUploadEndpoint || (typeof cached === 'string' && cached.startsWith('blob:')))) {
       setResolvedSrc(cached);
       setIsLoading(false);
       setHasError(false);
@@ -57,14 +58,16 @@ export default function AuthenticatedImage({
     setIsLoading(true);
     setHasError(false);
 
-    loadAuthenticatedPhoto(src)
+    loadAuthenticatedPhoto(safeSrc)
       .then((url) => {
         if (!isMounted) return;
         if (url) {
           setResolvedSrc(url);
           setHasError(false);
         } else {
-          const fallbackCached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
+          const fallbackCached = !isUploadEndpoint
+            ? (getCachedPhoto(safeSrc) || getCachedPhoto(normalizePhotoKey(safeSrc)))
+            : null;
           if (fallbackCached) {
             setResolvedSrc(fallbackCached);
             setHasError(false);
@@ -77,7 +80,9 @@ export default function AuthenticatedImage({
       })
       .catch(() => {
         if (!isMounted) return;
-        const fallbackCached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
+        const fallbackCached = !isUploadEndpoint
+          ? (getCachedPhoto(safeSrc) || getCachedPhoto(normalizePhotoKey(safeSrc)))
+          : null;
         if (fallbackCached) {
           setResolvedSrc(fallbackCached);
           setHasError(false);
@@ -91,7 +96,7 @@ export default function AuthenticatedImage({
     return () => {
       isMounted = false;
     };
-  }, [src, fallbackSrc, isUploadEndpoint]);
+  }, [safeSrc, fallbackSrc, isUploadEndpoint]);
 
   const activeSrc = resolvedSrc || fallbackSrc;
 
@@ -103,7 +108,9 @@ export default function AuthenticatedImage({
           alt={alt}
           onClick={onClick}
           onError={() => {
-            const fallbackCached = getCachedPhoto(src) || getCachedPhoto(normalizePhotoKey(src));
+            const fallbackCached = !isUploadEndpoint
+              ? (getCachedPhoto(safeSrc) || getCachedPhoto(normalizePhotoKey(safeSrc)))
+              : null;
             if (fallbackCached && fallbackCached !== activeSrc) {
               setResolvedSrc(fallbackCached);
             } else if (fallbackSrc && fallbackSrc !== activeSrc) {

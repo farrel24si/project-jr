@@ -23,10 +23,10 @@ function pickOfficerPayload(body) {
 }
 
 // Semua role boleh melihat daftar petugas aktif (dibutuhkan untuk assignment).
-// Hanya kabag yang boleh melihat yang nonaktif.
+// Kabag dan admin_pelayanan boleh melihat yang nonaktif.
 router.get('/', authenticate, async (req, res) => {
   try {
-    const includeInactive = req.user.role === 'kabag' && req.query.include_inactive === 'true';
+    const includeInactive = ['kabag', 'admin_pelayanan'].includes(req.user.role) && req.query.include_inactive === 'true';
     const [officers] = await pool.execute(
       `SELECT o.*, u.username, u.role, u.is_active AS akun_aktif
        FROM officers o
@@ -58,7 +58,7 @@ router.get('/:id', authenticate, async (req, res) => {
   }
 });
 
-router.post('/', authenticate, authorize('kabag'), async (req, res) => {
+router.post('/', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const payload = pickOfficerPayload(req.body);
     if (!payload.nama) {
@@ -80,14 +80,14 @@ router.post('/', authenticate, authorize('kabag'), async (req, res) => {
   }
 });
 
-router.put('/:id', authenticate, authorize('kabag', 'petugas'), async (req, res) => {
+router.put('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), async (req, res) => {
   let conn;
   try {
     const body = req.body || {};
-    const isKabag = req.user.role === 'kabag';
+    const isAdminPelayanan = req.user.role === 'admin_pelayanan';
 
     // Petugas hanya boleh memperbarui data kontak/profil dirinya sendiri, tidak boleh mengubah status aktif
-    if (!isKabag) {
+    if (!isAdminPelayanan) {
       if (!req.user.officerId || String(req.user.officerId) !== String(req.params.id) || body.is_active !== undefined) {
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
       }
@@ -124,9 +124,11 @@ router.put('/:id', authenticate, authorize('kabag', 'petugas'), async (req, res)
 
     await conn.execute(`UPDATE officers SET ${setClauses.join(', ')} WHERE id = ?`, values);
 
-    // Petugas dinonaktifkan -> akun login-nya ikut dinonaktifkan secara atomik.
+    // Sinkronkan status aktif akun login saat petugas dinonaktifkan/diaktifkan kembali secara atomik.
     if (body.is_active === false) {
       await conn.execute('UPDATE users SET is_active = 0 WHERE officer_id = ?', [req.params.id]);
+    } else if (body.is_active === true) {
+      await conn.execute('UPDATE users SET is_active = 1 WHERE officer_id = ?', [req.params.id]);
     }
 
     const [[officer]] = await conn.execute('SELECT * FROM officers WHERE id = ?', [req.params.id]);
@@ -145,7 +147,7 @@ router.put('/:id', authenticate, authorize('kabag', 'petugas'), async (req, res)
 });
 
 // Soft delete: riwayat kunjungan tetap valid.
-router.delete('/:id', authenticate, authorize('kabag'), async (req, res) => {
+router.delete('/:id', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   let conn;
   try {
     conn = await pool.getConnection();
@@ -199,7 +201,7 @@ router.get('/:id/hospitals', authenticate, async (req, res) => {
 });
 
 // POST /api/officers/:officerId/hospitals — hubungkan petugas ke RS
-router.post('/:officerId/hospitals', authenticate, authorize('kabag'), async (req, res) => {
+router.post('/:officerId/hospitals', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { hospital_id, is_primary = false } = req.body || {};
     const officerId = req.params.officerId;
@@ -255,7 +257,7 @@ router.post('/:officerId/hospitals', authenticate, authorize('kabag'), async (re
 });
 
 // DELETE /api/officers/:officerId/hospitals/:hospitalId — nonaktifkan relasi
-router.delete('/:officerId/hospitals/:hospitalId', authenticate, authorize('kabag'), async (req, res) => {
+router.delete('/:officerId/hospitals/:hospitalId', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const [result] = await pool.execute(
       `UPDATE officer_hospitals

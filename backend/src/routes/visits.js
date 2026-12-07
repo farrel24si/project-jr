@@ -49,6 +49,43 @@ function deleteUploadedFile(file) {
   }
 }
 
+function hasValidImageMagicBytes(buf, mimetype) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  if (mimetype === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimetype === 'image/png') {
+    return (
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    );
+  }
+  if (mimetype === 'image/webp') {
+    return (
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function verifyUploadedImageFile(file) {
+  if (!file || !file.path) return true;
+  let fd;
+  try {
+    fd = fs.openSync(file.path, 'r');
+    const header = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, header, 0, 16, 0);
+    return hasValidImageMagicBytes(header.subarray(0, bytesRead), file.mimetype);
+  } catch (_) {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+  }
+}
+
 function requirePetugasWithOfficer(req, res, next) {
   if (!req.user || req.user.role !== 'petugas' || !req.user.officerId) {
     return res.status(403).json({
@@ -65,6 +102,14 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
   let conn;
 
   try {
+    if (req.file && !verifyUploadedImageFile(req.file)) {
+      deleteUploadedFile(req.file);
+      return res.status(400).json({
+        success: false,
+        message: 'Isi file foto_bukti tidak sesuai format JPG, PNG, atau WebP.'
+      });
+    }
+
     const isCoordPresent = (v) =>
       v !== undefined && v !== null && String(v).trim() !== '' && typeof v !== 'boolean' && !Array.isArray(v);
     const lat = isCoordPresent(body.lat_petugas) ? Number(body.lat_petugas) : NaN;
@@ -142,7 +187,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 
     const [[hospital]] = caseData.hospital_id
       ? await conn.execute('SELECT * FROM hospitals WHERE id = ? AND is_active = 1 LIMIT 1', [caseData.hospital_id])
-      : [null];
+      : [[null]];
 
     if (!hospital || hospital.latitude === null || hospital.longitude === null) {
       await conn.rollback();
@@ -199,6 +244,18 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
     const fotoUrl = req.file ? `/uploads/${req.file.filename}` : null;
     const statusTerbaru = body.status_kondisi_terbaru || caseData.status_kondisi;
 
+    let catatanKondisi = typeof body.catatan_kondisi === 'string' && body.catatan_kondisi.trim()
+      ? body.catatan_kondisi.trim()
+      : null;
+    if (typeof body.metode_pemantauan === 'string' && body.metode_pemantauan.trim()) {
+      const metodeClean = body.metode_pemantauan.trim();
+      if (!catatanKondisi) {
+        catatanKondisi = `[Metode: ${metodeClean}]`;
+      } else if (!catatanKondisi.includes('[Metode:')) {
+        catatanKondisi = `[Metode: ${metodeClean}] ${catatanKondisi}`;
+      }
+    }
+
     await conn.execute(
       `UPDATE visits SET
         officer_id = ?,
@@ -219,7 +276,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
         parseBoolean(body.cek_komunikasi_keluarga),
         parseBoolean(body.cek_edukasi_santunan),
         parseBoolean(body.cek_arahan_lp),
-        body.catatan_kondisi || null,
+        catatanKondisi,
         fotoUrl,
         lat,
         lng,
@@ -283,11 +340,11 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 
     await conn.commit();
 
-    // Kirim notifikasi DM WhatsApp ke petugas tujuan rujukan (bila ada telepon & visit baru)
+    // Kirim notifikasi DM WhatsApp ke petugas tujuan rujukan secara non-blocking setelah commit
     if (isReferral && targetOfficer && targetOfficer.telepon && targetVisitId) {
       const getSocket = req.app && typeof req.app.get === 'function' ? req.app.get('waSocket') : null;
       const sock = typeof getSocket === 'function' ? getSocket() : null;
-      await notifyNewAssignment(sock, {
+      notifyNewAssignment(sock, {
         caseId: caseData.id,
         visitId: targetVisitId,
         officerId: targetOfficer.id,
@@ -339,5 +396,7 @@ router.use((err, req, res, next) => {
   }
   next();
 });
+
+router._helpers = { hasValidImageMagicBytes };
 
 module.exports = router;

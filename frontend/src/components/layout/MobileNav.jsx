@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { LayoutDashboard, Users, CalendarCheck, History, BarChart3, UserCheck, User } from 'lucide-react';
 
 export default function MobileNav() {
-  const { isPetugas, isKabag } = useAuth();
+  const { isKabag, isPelayanan, currentUser } = useAuth();
 
   const petugasTabs = [
     { to: '/petugas', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -16,13 +16,21 @@ export default function MobileNav() {
 
   const kabagTabs = [
     { to: '/kabag', label: 'Dashboard', icon: LayoutDashboard, end: true },
-    { to: '/kabag/monitoring', label: 'Korban', icon: Users },
+    { to: '/kabag/korban', label: 'Korban', icon: Users },
     { to: '/kabag/kinerja', label: 'Kinerja', icon: BarChart3 },
     { to: '/kabag/petugas', label: 'Petugas', icon: UserCheck },
     { to: '/kabag/profil', label: 'Profil', icon: User }
   ];
 
-  const tabs = isKabag ? kabagTabs : petugasTabs;
+  const pelayananTabs = [
+    { to: '/pelayanan', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/pelayanan/korban', label: 'Korban', icon: Users },
+    { to: '/pelayanan/petugas', label: 'Petugas', icon: UserCheck },
+    { to: '/pelayanan/profil', label: 'Profil', icon: User }
+  ];
+
+  const isPelayananRole = isPelayanan || currentUser?.role === 'admin_pelayanan';
+  const tabs = isPelayananRole ? pelayananTabs : isKabag ? kabagTabs : petugasTabs;
 
   return (
     <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-lg print:hidden">

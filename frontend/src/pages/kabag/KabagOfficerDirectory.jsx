@@ -41,6 +41,7 @@ import VictimDetailDrawer from '../../components/kabag/VictimDetailDrawer';
 import HospitalSearchSelect from '../../components/kabag/HospitalSearchSelect';
 import { isVictimFinished } from '../../utils/monitoringStatus';
 import { getReferralPerspectiveInfo } from '../../utils/referralUtils';
+import { isValidCoordPair } from '../../utils/geoUtils';
 
 /**
  * Helper to determine if a victim is actively under responsibility
@@ -59,15 +60,7 @@ export default function KabagOfficerDirectory() {
 
   // Storage data
   const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      // Petugas resmi sistem yang memiliki ID (PET-*) atau backendOfficerId selalu valid dan tidak boleh difilter
-      if (o.id && (String(o.id).startsWith('PET-') || o.backendOfficerId || o.backendId)) {
-        return true;
-      }
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
+    return Array.isArray(list) ? list : [];
   };
 
   const [officers, setOfficers] = useState(() => filterValidOfficers(storageService.getOfficers()));
@@ -87,8 +80,8 @@ export default function KabagOfficerDirectory() {
   const [newHospitalForm, setNewHospitalForm] = useState({
     nama_rs: '',
     alamat: 'Riau, Indonesia',
-    latitude: '0.5071',
-    longitude: '101.4478',
+    latitude: '',
+    longitude: '',
     radius_meter: '200'
   });
   const [isSavingNewHospital, setIsSavingNewHospital] = useState(false);
@@ -109,41 +102,42 @@ export default function KabagOfficerDirectory() {
       setNewHospitalError('Rumah sakit dengan nama tersebut sudah terdaftar.');
       return;
     }
+    if (!isValidCoordPair(newHospitalForm.latitude, newHospitalForm.longitude)) {
+      setNewHospitalError('Latitude dan Longitude wajib diisi dengan koordinat GPS valid.');
+      return;
+    }
+    const radiusMeter = Number(newHospitalForm.radius_meter);
+    if (!Number.isFinite(radiusMeter) || radiusMeter <= 0) {
+      setNewHospitalError('Radius geofence harus lebih dari 0 meter.');
+      return;
+    }
 
     setIsSavingNewHospital(true);
     try {
       const payload = {
         nama_rs: cleanName,
         alamat: String(newHospitalForm.alamat || '').trim() || 'Riau, Indonesia',
-        latitude: Number(newHospitalForm.latitude) || 0.5071,
-        longitude: Number(newHospitalForm.longitude) || 101.4478,
-        radius_meter: Number(newHospitalForm.radius_meter) || 200
+        latitude: Number(newHospitalForm.latitude),
+        longitude: Number(newHospitalForm.longitude),
+        radius_meter: Math.round(radiusMeter)
       };
-      let created = null;
-      try {
-        created = await api.createHospital(payload);
-      } catch (_) {
-        created = { id: `RS-LOCAL-${Date.now()}`, ...payload };
-      }
+      const created = await api.createHospital(payload);
+      await storageService.getOrFetchHospitals();
+      await loadFreshBackendData();
       if (created && created.nama_rs) {
-        setMasterHospitals((prev) => [...prev, created]);
-        setAvailableHospitals((prev) => Array.from(new Set([...prev, created.nama_rs])));
-        try {
-          const existingCustom = JSON.parse(localStorage.getItem('jr_custom_hospitals_v1') || '[]');
-          const nextCustom = Array.isArray(existingCustom) ? [...existingCustom, created] : [created];
-          localStorage.setItem('jr_custom_hospitals_v1', JSON.stringify(nextCustom));
-        } catch (_) {}
+        setToastMessage(`Rumah sakit "${created.nama_rs}" berhasil disimpan ke database.`);
+        setTimeout(() => setToastMessage(null), 4000);
       }
       setIsAddHospitalModalOpen(false);
       setNewHospitalForm({
         nama_rs: '',
         alamat: 'Riau, Indonesia',
-        latitude: '0.5071',
-        longitude: '101.4478',
+        latitude: '',
+        longitude: '',
         radius_meter: '200'
       });
     } catch (err) {
-      setNewHospitalError(err?.message || 'Gagal menambahkan rumah sakit baru.');
+      setNewHospitalError(err?.message || 'Gagal menambahkan rumah sakit baru ke server.');
     } finally {
       setIsSavingNewHospital(false);
     }
@@ -371,16 +365,15 @@ export default function KabagOfficerDirectory() {
 
   const handleConfirmDeleteFromDirectory = async () => {
     if (!officerToDelete) return;
+    setDeleteModalError(null);
     try {
       const backendId = officerToDelete.backendOfficerId || officerToDelete.backendId || Number(String(officerToDelete.id).replace(/\D/g, ''));
-      if (backendId) {
-        try {
-          await api.deleteOfficer(backendId);
-        } catch (apiErr) {
-          console.warn('[KabagOfficerDirectory] Gagal delete officer backend:', apiErr.message);
-        }
+      if (!backendId) {
+        throw new Error('ID petugas backend tidak ditemukan.');
       }
+      await api.deleteOfficer(backendId);
       storageService.deleteOfficer(officerToDelete.id);
+      await loadFreshBackendData();
       setIsDeleteModalOpen(false);
       if (activeOfficerModal && activeOfficerModal.id === officerToDelete.id) {
         setActiveOfficerModal(null);
@@ -389,7 +382,7 @@ export default function KabagOfficerDirectory() {
       setOfficerToDelete(null);
       setTimeout(() => setToastMessage(null), 4500);
     } catch (err) {
-      setDeleteModalError(err.message || 'Gagal menghapus data petugas.');
+      setDeleteModalError(err.message || 'Gagal menonaktifkan data petugas.');
     }
   };
 
@@ -415,64 +408,50 @@ export default function KabagOfficerDirectory() {
 
   const syncOfficerHospitalsToBackend = async (officerIdOrLocalId, hospitalNames = []) => {
     if (!officerIdOrLocalId) return;
-    let backendId = Number(String(officerIdOrLocalId).replace(/\D/g, ''));
-    if (!backendId || isNaN(backendId)) return;
+    const backendId = Number(String(officerIdOrLocalId).replace(/\D/g, ''));
+    if (!backendId || Number.isNaN(backendId)) return;
 
-    try {
-      const masterHs = await api.getHospitals(true).catch(() => masterHospitals);
-      const currentPlots = await api.getOfficerHospitals(backendId).catch(() => []);
-      const currentHospitalIds = new Set((currentPlots || []).map((p) => p.hospital_id));
+    const masterHs = await api.getHospitals(false);
+    const currentPlots = await api.getOfficerHospitals(backendId).catch(() => []);
+    const currentHospitalIds = new Set((currentPlots || []).map((p) => Number(p.hospital_id)));
 
-      const targetHospitalIds = new Set();
-      for (let i = 0; i < hospitalNames.length; i++) {
-        const rsName = hospitalNames[i];
-        let matched = (masterHs || []).find(
-          (h) => (h.nama_rs || '').toLowerCase().trim() === rsName.toLowerCase().trim() ||
-            (h.nama_rs || '').toLowerCase().includes(rsName.toLowerCase()) ||
-            rsName.toLowerCase().includes((h.nama_rs || '').toLowerCase())
-        );
+    const normalizeName = (s) => String(s || '').toLowerCase().trim().replace(/\s+/g, ' ');
+    const targetHospitalIds = new Set();
 
-        if (!matched) {
-          try {
-            matched = await api.createHospital({
-              nama_rs: rsName,
-              alamat: 'Pekanbaru, Riau',
-              latitude: 0.5071,
-              longitude: 101.4478,
-              radius_meter: 200
-            });
-          } catch (_) { }
-        }
+    for (let i = 0; i < hospitalNames.length; i++) {
+      const rsName = hospitalNames[i];
+      const rsNorm = normalizeName(rsName);
+      const matched = (masterHs || []).find((h) => normalizeName(h.nama_rs) === rsNorm);
 
-        if (matched && matched.id) {
-          const hid = Number(matched.id);
-          targetHospitalIds.add(hid);
+      if (!matched || !matched.id) {
+        throw new Error(`Rumah sakit "${rsName}" tidak ditemukan di master rumah sakit aktif backend.`);
+      }
 
-          // Lepas dari petugas lain jika RS ini sebelumnya dipegang oleh petugas lain (cegah penugasan ganda)
-          for (const otherOff of officers) {
-            const otherBackendId = otherOff.backendOfficerId || otherOff.backendId || Number(String(otherOff.id).replace(/\D/g, ''));
-            if (otherBackendId && otherBackendId !== backendId) {
-              const holds = (otherOff.hospitals || []).some((h) => Number(h.hospital_id || h.id) === hid);
-              if (holds) {
-                await api.removeHospitalFromOfficer(otherBackendId, hid).catch(() => {});
-              }
-            }
-          }
+      const hid = Number(matched.id);
+      targetHospitalIds.add(hid);
 
-          if (!currentHospitalIds.has(hid)) {
-            await api.plotHospitalToOfficer(backendId, hid, i === 0).catch(() => { });
+      // Lepas dari petugas lain jika RS ini sebelumnya dipegang oleh petugas lain
+      for (const otherOff of officers) {
+        const otherBackendId = otherOff.backendOfficerId || otherOff.backendId || Number(String(otherOff.id).replace(/\D/g, ''));
+        if (otherBackendId && otherBackendId !== backendId) {
+          const holds = (otherOff.hospitals || []).some((h) => Number(h.hospital_id || h.id) === hid);
+          if (holds) {
+            await api.removeHospitalFromOfficer(otherBackendId, hid);
           }
         }
       }
 
-      // Lepas relasi RS di backend yang sudah tidak dipilih oleh petugas ini
-      for (const existingPlot of currentPlots || []) {
-        if (!targetHospitalIds.has(existingPlot.hospital_id)) {
-          await api.removeHospitalFromOfficer(backendId, existingPlot.hospital_id).catch(() => { });
-        }
+      if (!currentHospitalIds.has(hid)) {
+        await api.plotHospitalToOfficer(backendId, hid, i === 0);
       }
-    } catch (err) {
-      console.warn('[syncOfficerHospitalsToBackend] Warning:', err.message);
+    }
+
+    // Lepas relasi RS di backend yang sudah tidak dipilih oleh petugas ini
+    for (const existingPlot of currentPlots || []) {
+      const pid = Number(existingPlot.hospital_id);
+      if (!targetHospitalIds.has(pid)) {
+        await api.removeHospitalFromOfficer(backendId, pid);
+      }
     }
   };
 
@@ -543,79 +522,81 @@ export default function KabagOfficerDirectory() {
         email: cleanEmail
       });
 
-      if (officerRes && officerRes.id) {
-        backendOfficerId = officerRes.id;
+      if (!officerRes || !officerRes.id) {
+        throw new Error('Server tidak mengembalikan ID petugas baru.');
+      }
 
-        // 2. Buat akun login petugas di backend MySQL (tabel users)
-        try {
+      backendOfficerId = officerRes.id;
+
+      // 2. Buat akun login petugas di backend MySQL (tabel users)
+      try {
+        await api.createUser({
+          username: cleanUsername,
+          password: finalPassword,
+          role: 'petugas',
+          officer_id: officerRes.id
+        });
+      } catch (userErr) {
+        if (userErr.message && (userErr.message.includes('sudah digunakan') || userErr.message.includes('Duplicate entry'))) {
+          cleanUsername = `${cleanUsername}_${officerRes.id}`;
           await api.createUser({
             username: cleanUsername,
             password: finalPassword,
             role: 'petugas',
             officer_id: officerRes.id
           });
-        } catch (userErr) {
-          console.warn('[KabagOfficerDirectory] Gagal buat user login backend:', userErr.message);
-          // Jika username sudah dipakai, tambahkan suffix ID petugas
-          if (userErr.message && (userErr.message.includes('sudah digunakan') || userErr.message.includes('Duplicate entry'))) {
-            cleanUsername = `${cleanUsername}_${officerRes.id}`;
-            await api.createUser({
-              username: cleanUsername,
-              password: finalPassword,
-              role: 'petugas',
-              officer_id: officerRes.id
-            });
-          }
+        } else {
+          throw userErr;
         }
-
-        // 3. Hubungkan plotting rumah sakit ke backend MySQL (tabel officer_hospitals)
-        await syncOfficerHospitalsToBackend(officerRes.id, newOfficerForm.plottingRs);
       }
+
+      // 3. Hubungkan plotting rumah sakit ke backend MySQL (tabel officer_hospitals)
+      await syncOfficerHospitalsToBackend(officerRes.id, newOfficerForm.plottingRs);
+
+      // 4. Sinkronkan cache lokal dengan state terbaru MySQL
+      const saved = storageService.addOfficer({
+        backendId: backendOfficerId,
+        backendOfficerId: backendOfficerId,
+        username: cleanUsername,
+        nama: newOfficerForm.nama.trim(),
+        nip: newOfficerForm.nip.trim() || undefined,
+        jabatan: newOfficerForm.jabatan.trim() || 'Mobile Service Officer',
+        wilayah: finalWilayah,
+        telepon: cleanPhone,
+        email: cleanEmail,
+        status: newOfficerForm.status,
+        plottingRs: [...newOfficerForm.plottingRs]
+      });
+
+      if (cleanEmail && cleanEmail !== '—') {
+        try {
+          localStorage.setItem(`jr_officer_email_to_username_${cleanEmail.toLowerCase()}`, cleanUsername);
+        } catch {
+          // ignore
+        }
+      }
+
+      await loadFreshBackendData();
+      setIsAddOfficerModalOpen(false);
+
+      setCreatedAccountModal({
+        nama: newOfficerForm.nama.trim(),
+        officerId: saved.id || `PET-${String(backendOfficerId).padStart(2, '0')}`,
+        username: cleanUsername,
+        telepon: cleanPhone,
+        email: cleanEmail,
+        wilayah: finalWilayah,
+        plottingRs: newOfficerForm.plottingRs
+      });
+
+      setNewOfficerForm(initialOfficerForm);
+      setToastMessage(`Akun Petugas ${saved.nama} berhasil disimpan ke server dan siap login.`);
+      setTimeout(() => setToastMessage(null), 4500);
     } catch (err) {
-      console.warn('[KabagOfficerDirectory] Backend createOfficer fallback:', err.message);
+      alert(`Gagal menambah petugas baru: ${err?.message || 'Terjadi kesalahan pada server.'}`);
+    } finally {
+      setIsSubmittingOfficer(false);
     }
-
-    // 4. Simpan ke local storage service (agar langsung reaktif di UI frontend)
-    const saved = storageService.addOfficer({
-      backendId: backendOfficerId,
-      backendOfficerId: backendOfficerId,
-      username: cleanUsername,
-      password: finalPassword,
-      nama: newOfficerForm.nama.trim(),
-      nip: newOfficerForm.nip.trim() || undefined,
-      jabatan: newOfficerForm.jabatan.trim() || 'Mobile Service Officer',
-      wilayah: finalWilayah,
-      telepon: cleanPhone,
-      email: cleanEmail,
-      status: newOfficerForm.status,
-      plottingRs: [...newOfficerForm.plottingRs]
-    });
-
-    if (cleanEmail && cleanEmail !== '—') {
-      try {
-        localStorage.setItem(`jr_officer_email_to_username_${cleanEmail.toLowerCase()}`, cleanUsername);
-      } catch {
-        // ignore
-      }
-    }
-
-    setIsSubmittingOfficer(false);
-    setIsAddOfficerModalOpen(false);
-
-    // Buka modal kredensial akun sukses untuk Kabag
-    setCreatedAccountModal({
-      nama: newOfficerForm.nama.trim(),
-      officerId: saved.id || (backendOfficerId ? `PET-${String(backendOfficerId).padStart(2, '0')}` : 'PET-03'),
-      username: cleanUsername,
-      telepon: cleanPhone,
-      email: cleanEmail,
-      wilayah: finalWilayah,
-      plottingRs: newOfficerForm.plottingRs
-    });
-
-    setNewOfficerForm(initialOfficerForm);
-    setToastMessage(`Akun Petugas ${saved.nama} berhasil diterbitkan dan siap login.`);
-    setTimeout(() => setToastMessage(null), 4500);
   };
 
   // ── MODAL: EDIT PETUGAS & PENUGASAN RS ──
@@ -688,56 +669,11 @@ export default function KabagOfficerDirectory() {
         : editForm.wilayah;
 
     const finalPlottingRs = [...editForm.plottingRs];
-
-    // 1. Simpan perubahan ke storage service lokal
-    const updated = storageService.updateOfficer(editingOfficer.id, {
-      nama: editForm.nama.trim(),
-      nip: editForm.nip.trim() || '—',
-      jabatan: editForm.jabatan.trim() || 'Mobile Service Officer',
-      wilayah: finalWilayah,
-      telepon: cleanPhone || '—',
-      email: cleanEmail || '—',
-      status: editForm.status,
-      plottingRs: finalPlottingRs
-    });
-
-    // Simpan email baru dan arsipkan email lama ke daftar tidak aktif
-    const oldEmail = (editingOfficer.email || '').toLowerCase().trim();
-    const newEmail = cleanEmail.toLowerCase().trim();
-    if (oldEmail && oldEmail !== '—' && newEmail && oldEmail !== newEmail) {
-      try {
-        const retired = JSON.parse(localStorage.getItem('jr_retired_officer_emails') || '[]');
-        if (!retired.includes(oldEmail)) {
-          retired.push(oldEmail);
-          localStorage.setItem('jr_retired_officer_emails', JSON.stringify(retired));
-        }
-        localStorage.removeItem(`jr_officer_email_to_username_${oldEmail}`);
-      } catch {
-        // ignore
-      }
-    }
-
-    if (newEmail && newEmail !== '—') {
-      try {
-        const targetUsername = editingOfficer.username || (editingOfficer.backendOfficerId === 1 ? 'petugas' : `petugas${editingOfficer.backendOfficerId || ''}`);
-        localStorage.setItem(`jr_officer_email_to_username_${newEmail}`, targetUsername);
-      } catch {
-        // ignore
-      }
-    }
-
-    // 2. Langsung perbarui local React state agar tabel & modal langsung menampilkan data & email baru
-    setOfficers((prev) =>
-      prev.map((o) => (String(o.id) === String(editingOfficer.id) ? { ...o, ...updated } : o))
-    );
-    if (activeOfficerModal && String(activeOfficerModal.id) === String(editingOfficer.id)) {
-      setActiveOfficerModal((prev) => (prev ? { ...prev, ...updated } : null));
-    }
-
-    // 3. Sinkronkan ke database backend MySQL (tabel officers & officer_hospitals)
     const targetOfficerId = editingOfficer.backendOfficerId || editingOfficer.backendId || Number(String(editingOfficer.id).replace(/\D/g, ''));
-    if (targetOfficerId) {
-      try {
+
+    try {
+      // 1. Sinkronkan lebih dulu ke database backend MySQL (tabel officers & officer_hospitals)
+      if (targetOfficerId) {
         await api.updateOfficer(targetOfficerId, {
           nama: editForm.nama.trim(),
           nip: editForm.nip.trim() || null,
@@ -747,25 +683,65 @@ export default function KabagOfficerDirectory() {
           email: cleanEmail && cleanEmail !== '—' ? cleanEmail : null,
           is_active: editForm.status !== 'Nonaktif'
         });
-      } catch (e) {
-        console.warn('[KabagOfficerDirectory] updateOfficer backend warning:', e.message);
-      }
-      try {
         await syncOfficerHospitalsToBackend(targetOfficerId, finalPlottingRs);
-      } catch (e) {
-        console.warn('[KabagOfficerDirectory] syncOfficerHospitalsToBackend warning:', e.message);
       }
-    }
 
-    // 4. Siarkan event perubahan petugas agar seluruh komponen (termasuk profil) ikut sinkron
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new Event('jr_officers_updated'));
-    }
+      // 2. Perbarui cache storage lokal
+      const updated = storageService.updateOfficer(editingOfficer.id, {
+        nama: editForm.nama.trim(),
+        nip: editForm.nip.trim() || '—',
+        jabatan: editForm.jabatan.trim() || 'Mobile Service Officer',
+        wilayah: finalWilayah,
+        telepon: cleanPhone || '—',
+        email: cleanEmail || '—',
+        status: editForm.status,
+        plottingRs: finalPlottingRs
+      });
 
-    setIsEditModalOpen(false);
-    setEditingOfficer(null);
-    setToastMessage(`Data dan penugasan RS untuk ${updated.nama} berhasil diperbarui.`);
-    setTimeout(() => setToastMessage(null), 4500);
+      const oldEmail = (editingOfficer.email || '').toLowerCase().trim();
+      const newEmail = cleanEmail.toLowerCase().trim();
+      if (oldEmail && oldEmail !== '—' && newEmail && oldEmail !== newEmail) {
+        try {
+          const retired = JSON.parse(localStorage.getItem('jr_retired_officer_emails') || '[]');
+          if (!retired.includes(oldEmail)) {
+            retired.push(oldEmail);
+            localStorage.setItem('jr_retired_officer_emails', JSON.stringify(retired));
+          }
+          localStorage.removeItem(`jr_officer_email_to_username_${oldEmail}`);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (newEmail && newEmail !== '—') {
+        try {
+          const targetUsername = editingOfficer.username || (editingOfficer.backendOfficerId === 1 ? 'petugas' : `petugas${editingOfficer.backendOfficerId || ''}`);
+          localStorage.setItem(`jr_officer_email_to_username_${newEmail}`, targetUsername);
+        } catch {
+          // ignore
+        }
+      }
+
+      setOfficers((prev) =>
+        prev.map((o) => (String(o.id) === String(editingOfficer.id) ? { ...o, ...updated } : o))
+      );
+      if (activeOfficerModal && String(activeOfficerModal.id) === String(editingOfficer.id)) {
+        setActiveOfficerModal((prev) => (prev ? { ...prev, ...updated } : null));
+      }
+
+      await loadFreshBackendData();
+
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new Event('jr_officers_updated'));
+      }
+
+      setIsEditModalOpen(false);
+      setEditingOfficer(null);
+      setToastMessage(`Data dan penugasan RS untuk ${updated?.nama || editForm.nama.trim()} berhasil diperbarui.`);
+      setTimeout(() => setToastMessage(null), 4500);
+    } catch (err) {
+      alert(`Gagal memperbarui data petugas: ${err?.message || 'Terjadi kesalahan pada server.'}`);
+    }
   };
 
   // ── MODAL: KELOLA PENUGASAN RS (MULTI-SELECT) ──
@@ -819,25 +795,15 @@ export default function KabagOfficerDirectory() {
   const handleAddCustomAssignmentHospital = async () => {
     const clean = newAssignmentRsInput.trim();
     if (!clean) return;
-
-    try {
-      // Buat RS baru di backend jika belum ada
-      const created = await api.createHospital({
-        nama_rs: clean,
-        alamat: 'Riau, Indonesia',
-        latitude: 0.5071,
-        longitude: 101.4478,
-        radius_meter: 200
-      });
-      if (created && created.id) {
-        setMasterHospitals((prev) => [...prev, created]);
-        setAvailableHospitals((prev) => [...prev, created.nama_rs]);
-        setAssignmentSelectedHospitalIds((prev) => new Set([...prev, created.id]));
-      }
-    } catch (err) {
-      console.warn('[handleAddCustomAssignmentHospital] Backend create error:', err.message);
+    const matched = masterHospitals.find(
+      (h) => String(h?.nama_rs || '').toLowerCase().trim() === clean.toLowerCase()
+    );
+    if (matched && matched.id) {
+      setAssignmentSelectedHospitalIds((prev) => new Set([...prev, matched.id]));
+      setNewAssignmentRsInput('');
+      return;
     }
-    setNewAssignmentRsInput('');
+    alert('Rumah sakit belum terdaftar di master MySQL. Silakan tambahkan lewat tombol "Tambah RS" dengan koordinat GPS yang valid terlebih dahulu.');
   };
 
   const handleSaveHospitalAssignment = async () => {
@@ -1046,19 +1012,20 @@ export default function KabagOfficerDirectory() {
   // Quick toggle status aktif/nonaktif
   const handleQuickToggleStatus = async (officer) => {
     const nextStatus = officer.status === 'Nonaktif' ? 'Aktif Lapangan' : 'Nonaktif';
-    const updated = storageService.updateOfficer(officer.id, { status: nextStatus });
     const targetOfficerId = officer.backendOfficerId || officer.backendId || Number(String(officer.id).replace(/\D/g, ''));
-    if (targetOfficerId) {
-      try {
+    try {
+      if (targetOfficerId) {
         await api.updateOfficer(targetOfficerId, {
           is_active: nextStatus !== 'Nonaktif'
         });
-      } catch (err) {
-        console.warn('[KabagOfficerDirectory] toggle status backend warning:', err.message);
       }
+      const updated = storageService.updateOfficer(officer.id, { status: nextStatus });
+      await loadFreshBackendData();
+      setToastMessage(`Status petugas ${updated?.nama || officer.nama} diubah menjadi "${nextStatus}".`);
+      setTimeout(() => setToastMessage(null), 4000);
+    } catch (err) {
+      alert(`Gagal mengubah status petugas: ${err?.message || 'Terjadi kesalahan pada server.'}`);
     }
-    setToastMessage(`Status petugas ${updated.nama} diubah menjadi "${nextStatus}".`);
-    setTimeout(() => setToastMessage(null), 4000);
   };
 
   // Fungsi kanonikal untuk mendapatkan petugas penanggung jawab satu RS (Utamakan ID)
@@ -1222,12 +1189,12 @@ export default function KabagOfficerDirectory() {
       // Search matches
       const matchSearch =
         !q ||
-        off.nama.toLowerCase().includes(q) ||
-        off.nip.toLowerCase().includes(q) ||
-        off.wilayah.toLowerCase().includes(q) ||
-        (off.telepon && off.telepon.toLowerCase().includes(q)) ||
-        (off.email && off.email.toLowerCase().includes(q)) ||
-        (off.plottingRs && off.plottingRs.some((rs) => rs.toLowerCase().includes(q)));
+        String(off.nama || '').toLowerCase().includes(q) ||
+        String(off.nip || '').toLowerCase().includes(q) ||
+        String(off.wilayah || '').toLowerCase().includes(q) ||
+        (off.telepon && String(off.telepon).toLowerCase().includes(q)) ||
+        (off.email && String(off.email).toLowerCase().includes(q)) ||
+        (off.plottingRs && off.plottingRs.some((rs) => String(rs || '').toLowerCase().includes(q)));
 
       if (!matchSearch) return false;
 
@@ -2073,7 +2040,7 @@ export default function KabagOfficerDirectory() {
                       <div className="flex items-center justify-between gap-2 mb-1">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">PIC Rumah Sakit ({(off.plottingRs || []).length})</span>
                       </div>
-                      {renderHospitalSummary(off.plottingRs)}
+                      {renderHospitalSummary(off.plottingRs, off)}
                     </div>
                     <div className="pt-2 border-t border-slate-100">
                       <div className="flex items-baseline justify-between mb-1">
@@ -2322,23 +2289,25 @@ export default function KabagOfficerDirectory() {
                 Menampilkan <strong>{modalDisplayedVictims.length}</strong> korban tanggung jawab
               </span>
               <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeleteModalError(null);
-                    setOfficerToDelete(activeOfficerModal);
-                    setIsDeleteModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                  <span>Hapus Petugas</span>
-                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteModalError(null);
+                      setOfficerToDelete(activeOfficerModal);
+                      setIsDeleteModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                    <span>Hapus Petugas</span>
+                  </button>
+                )}
                 <Link
-                  to={`/kabag/kinerja?tab=detail&officerId=${activeOfficerModal.id}`}
+                  to={isPelayanan ? `${basePath}/korban?officerId=${activeOfficerModal.id}` : `/kabag/kinerja?tab=detail&officerId=${activeOfficerModal.id}`}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-[#0A3981] hover:bg-blue-50 border border-blue-200 transition-colors"
                 >
-                  Evaluasi Kinerja Petugas Ini
+                  {isPelayanan ? 'Lihat Korban Ditangani' : 'Evaluasi Kinerja Petugas Ini'}
                 </Link>
                 <button
                   type="button"
@@ -3097,18 +3066,22 @@ export default function KabagOfficerDirectory() {
             </div>
 
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  const off = showAllHospitalsOfficer;
-                  setShowAllHospitalsOfficer(null);
-                  handleOpenHospitalAssignmentModal(off);
-                }}
-                className="text-xs font-bold text-[#145DA0] hover:underline flex items-center gap-1"
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Kelola Penugasan RS</span>
-              </button>
+              {canManage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const off = showAllHospitalsOfficer;
+                    setShowAllHospitalsOfficer(null);
+                    handleOpenHospitalAssignmentModal(off);
+                  }}
+                  className="text-xs font-bold text-[#145DA0] hover:underline flex items-center gap-1"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Kelola Penugasan RS</span>
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => setShowAllHospitalsOfficer(null)}

@@ -4,6 +4,7 @@ import AuthenticatedImage from '../common/AuthenticatedImage';
 import { parseCatatanKondisi } from '../../services/backendMapper';
 import { getCachedPhoto } from '../../services/photoService';
 import { formatDateIndo, formatDateTimeIndo } from '../../utils/dateUtils';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import {
   Calendar,
   Clock,
@@ -354,7 +355,7 @@ export default function ModalDetailKunjunganReadOnly({
               </div>
 
               {/* Koordinat GPS */}
-              {(activity.latitude || activity.lat_petugas) && (
+              {isValidCoordPair(activity.latitude ?? activity.lat_petugas, activity.longitude ?? activity.lng_petugas) && (
                 <div className="bg-white border border-slate-200/90 rounded-2xl p-4 space-y-2.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
                     <span className="flex items-center gap-1.5">

@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import AuthenticatedImage from '../common/AuthenticatedImage';
 import RiwayatPerawatanTimeline, { resolveReferralHospitals } from '../common/RiwayatPerawatanTimeline';
 import ModalDetailKunjunganReadOnly from '../petugas/ModalDetailKunjunganReadOnly';
+import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
+import { storageService } from '../../services/storageService';
 import { calculateFirstVisitSla, calculateMonitoringSla } from '../../services/slaService';
 import { cleanPhoneNumber, cleanSumberInformasi } from '../../services/backendMapper';
 import { formatDateTimeIndo } from '../../utils/dateUtils';
-import { isVictimFinished, isPenolakanJaminanVictim, getCompletionReason } from '../../utils/monitoringStatus';
+import { isSameHospital } from '../../utils/referralUtils';
+import { isVictimFinished, isPenolakanJaminanVictim, isArchivedVictim, getCompletionReason } from '../../utils/monitoringStatus';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
 import { 
   Building2, 
@@ -16,6 +20,9 @@ import {
   User, 
   Activity, 
   AlertOctagon,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
   X
 } from 'lucide-react';
 
@@ -49,9 +56,39 @@ function getLastVisitTimestamp(v) {
   );
 }
 
-export default function VictimDetailDrawer({ isOpen, onClose, victim }) {
+export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim, onRefresh }) {
+  const { currentUser } = useAuth();
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [selectedVisitForDetail, setSelectedVisitForDetail] = useState(null);
+  const [overrideVictim, setOverrideVictim] = useState(null);
+
+  const victim = overrideVictim || propVictim;
+
+  const rawReferrals = Array.isArray(victim?.referrals) && victim.referrals.length > 0
+    ? victim.referrals
+    : (Array.isArray(victim?.riwayatRujukan) ? victim.riwayatRujukan : []);
+  const latestBackendRef = [...rawReferrals].reverse().find((r) => Number(r?.referralId ?? r?.id) > 0) || null;
+  const referralIdNum = Number(latestBackendRef?.referralId ?? latestBackendRef?.id ?? 0);
+  const caseIdNum = Number(victim?.backendCaseId ?? victim?.caseId ?? victim?.id ?? 0);
+
+  const [selectedOverrideOfficerId, setSelectedOverrideOfficerId] = useState('');
+  const [isSavingOverride, setIsSavingOverride] = useState(false);
+  const [overrideFeedback, setOverrideFeedback] = useState({ type: '', message: '' });
+
+  useEffect(() => {
+    setOverrideVictim(null);
+    setOverrideFeedback({ type: '', message: '' });
+  }, [propVictim?.id, isOpen]);
+
+  useEffect(() => {
+    const defaultOffId =
+      latestBackendRef?.new_officer_id ||
+      latestBackendRef?.newOfficerId ||
+      latestBackendRef?.petugasTujuanId ||
+      victim?.petugasId ||
+      '';
+    setSelectedOverrideOfficerId(defaultOffId ? String(defaultOffId) : '');
+  }, [victim?.id, victim?.petugasId, referralIdNum]);
 
   if (!victim) return null;
 
@@ -68,17 +105,16 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim }) {
 
   const { isReferred, rsAsal, rsTujuan, rsSaatIni } = resolveReferralHospitals(victim);
 
-  const isDischarged = isVictimFinished(victim) && !Boolean(
-    victim.kondisiTerakhir === 'Meninggal Dunia' ||
-    victim.status_kondisi === 'Meninggal Dunia' ||
-    Boolean(victim.tanggalMeninggal)
-  );
+  const isArchived = isArchivedVictim(victim);
+  const isRejectedJr = isPenolakanJaminanVictim(victim);
 
   const isDeceased = Boolean(
     victim.kondisiTerakhir === 'Meninggal Dunia' ||
     victim.status_kondisi === 'Meninggal Dunia' ||
     victim.tanggalMeninggal
   );
+
+  const isDischarged = isVictimFinished(victim) && !isArchived && !isRejectedJr && !isDeceased;
 
   const isReferredOut =
     (typeof victim.kondisiTerakhir === 'string' && victim.kondisiTerakhir.startsWith('Dirujuk')) ||
@@ -89,6 +125,33 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim }) {
 
   // Single primary status badge matching Petugas detail style
   const renderPrimaryStatusBadge = () => {
+    if (isArchived) {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300">
+          <span className="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span>Diarsipkan</span>
+        </span>
+      );
+    }
+
+    if (isRejectedJr) {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-stone-100 text-stone-800 border border-stone-300">
+          <span className="w-2 h-2 rounded-full bg-stone-500"></span>
+          <span>Tidak Bersedia Menggunakan Jaminan Jasa Raharja</span>
+        </span>
+      );
+    }
+
+    if (isDeceased) {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">
+          <span className="w-2 h-2 rounded-full bg-red-500"></span>
+          <span>Meninggal Dunia</span>
+        </span>
+      );
+    }
+
     if (isDischarged) {
       return (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -322,16 +385,6 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim }) {
                   {victim.jenis_laka || victim.jenisLaka || 'Belum Diketahui'}
                 </span>
               </div>
-              <div className="py-2 flex items-center justify-between gap-3">
-                <span className="text-slate-500 font-medium">Status Keterjaminan</span>
-                <span className={`font-bold text-right px-2 py-0.5 rounded text-[11px] ${
-                  (victim.status_keterjaminan === 'Terjamin JR' || victim.statusKeterjaminan === 'Terjamin JR')
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                }`}>
-                  {victim.status_keterjaminan || victim.statusKeterjaminan || 'Belum Dikonfirmasi'}
-                </span>
-              </div>
               {(victim.no_gl || victim.noGl) && (
                 <div className="py-2 flex items-center justify-between gap-3">
                   <span className="text-slate-500 font-medium">No. Surat Jaminan (GL)</span>
@@ -397,6 +450,125 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim }) {
                 </span>
               </div>
             </div>
+
+            {['kabag', 'admin_pelayanan'].includes(currentUser?.role) &&
+              Number.isInteger(caseIdNum) && caseIdNum > 0 &&
+              Number.isInteger(referralIdNum) && referralIdNum > 0 && (() => {
+                const targetHospitalId = Number(
+                  latestBackendRef?.target_hospital_id ||
+                  latestBackendRef?.targetHospitalId ||
+                  victim.hospitalId ||
+                  0
+                );
+                const targetHospitalName =
+                  latestBackendRef?.target_hospital_nama ||
+                  latestBackendRef?.keRs ||
+                  rsTujuan ||
+                  victim.rumahSakit;
+                const activeOfficers = storageService.getOfficers().filter((o) => o && o.status !== 'Nonaktif');
+                const matchedOfficers = activeOfficers.filter((o) => {
+                  const byId = targetHospitalId > 0 && Array.isArray(o.hospitals) && o.hospitals.some((h) => Number(h.id) === targetHospitalId);
+                  const byName = targetHospitalName && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isSameHospital(rs, targetHospitalName));
+                  return byId || byName;
+                });
+                const officerOptions = matchedOfficers.length > 0 ? matchedOfficers : activeOfficers;
+
+                const handleOverrideSubmit = async () => {
+                  const officerIdNum = Number(selectedOverrideOfficerId);
+                  if (!Number.isInteger(officerIdNum) || officerIdNum <= 0) {
+                    setOverrideFeedback({ type: 'error', message: 'Pilih petugas tujuan terlebih dahulu.' });
+                    return;
+                  }
+                  setIsSavingOverride(true);
+                  setOverrideFeedback({ type: '', message: '' });
+                  try {
+                    const res = await api.updateReferralAssignee(caseIdNum, referralIdNum, officerIdNum);
+                    const updated = await storageService.fetchVictimDetail(caseIdNum);
+                    if (updated) {
+                      setOverrideVictim(updated);
+                    }
+                    storageService.syncWithBackend(true).catch(() => {});
+                    if (typeof onRefresh === 'function') {
+                      onRefresh(updated);
+                    }
+                    setOverrideFeedback({
+                      type: 'success',
+                      message: res?.message || 'Petugas rujukan berhasil diperbarui.'
+                    });
+                  } catch (err) {
+                    setOverrideFeedback({
+                      type: 'error',
+                      message: err?.message || 'Gagal memperbarui petugas rujukan.'
+                    });
+                  } finally {
+                    setIsSavingOverride(false);
+                  }
+                };
+
+                return (
+                  <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                        Override Petugas Rujukan
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-medium truncate max-w-[180px]" title={targetHospitalName}>
+                        {targetHospitalName}
+                      </span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={selectedOverrideOfficerId}
+                        onChange={(e) => setSelectedOverrideOfficerId(e.target.value)}
+                        disabled={isSavingOverride}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#145DA0]"
+                      >
+                        <option value="">-- Pilih Petugas RS Tujuan --</option>
+                        {officerOptions.map((off) => (
+                          <option key={off.id} value={String(off.id)}>
+                            {off.nama}{off.wilayah ? ` (${off.wilayah})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handleOverrideSubmit}
+                        disabled={isSavingOverride || !selectedOverrideOfficerId}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A3981] hover:bg-[#072B62] disabled:opacity-50 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                      >
+                        {isSavingOverride ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Menyimpan...</span>
+                          </>
+                        ) : (
+                          <span>Simpan Override</span>
+                        )}
+                      </button>
+                    </div>
+                    {matchedOfficers.length === 0 && activeOfficers.length > 0 && (
+                      <p className="text-[10px] text-amber-700">
+                        Belum ada petugas terplotting lokal di RS tujuan; backend akan memvalidasi plotting aktif saat disimpan.
+                      </p>
+                    )}
+                    {overrideFeedback.message && (
+                      <div
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border ${
+                          overrideFeedback.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border-rose-200'
+                        }`}
+                      >
+                        {overrideFeedback.type === 'success' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{overrideFeedback.message}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
           </div>
         </div>
 

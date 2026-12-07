@@ -81,7 +81,7 @@ Pada modal **Tambah Korban** (`frontend/src/components/petugas/FormInputKorbanMo
    - Lonceng notifikasi aktif untuk korban baru (`Belum Dipantau`), pasien mendekati tenggat / terlambat SLA, serta rujukan masuk.
    - Pill tanggal dan jam **WIB** real-time terintegrasi langsung di navbar.
 2. **Identitas & Halaman Profil (`index.html`, `Sidebar.jsx`, `KabagProfilePage.jsx`, `PetugasProfilePage.jsx`):**
-   - Open Graph & favicon memakai logo bulat resmi SIMKORP berlatar putih (`/img/logo-SIMKORP-bulat.png`).
+   - Open Graph & favicon memakai logo bulat resmi SIMKOR-LAKA berlatar putih (`/img/logo-SIMKORP-bulat.png`).
    - Halaman profil menggunakan judul bersih **Akun Saya** tanpa ikon/emoji berlebihan.
 3. **Detail Korban Lebih Ringkas (`PetugasVictimDetail.jsx`, `VictimDetailDrawer.jsx`):**
    - Menghilangkan baris *Sumber Informasi* dan *Jenis Kelamin* (menampilkan *Usia*) agar kartu informasi lebih bersih.

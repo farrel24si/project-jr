@@ -1,3 +1,5 @@
+import { isValidCoordPair } from '../utils/geoUtils';
+
 /**
  * Photo Utilities with Official Jasa Raharja Watermark Stamp
  * Imprints Officer Name, Timestamp, Hospital Location, and GPS Coordinates
@@ -319,7 +321,7 @@ export function stampPhotoWatermark(
         const gpsTextWidth = ctx.measureText('Titik GPS: ').width;
         ctx.font = `bold ${fontSize}px monospace`;
         ctx.fillStyle = '#4ADE80';
-        const hasCoords = Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude));
+        const hasCoords = isValidCoordPair(latitude, longitude);
         let gpsString = 'GPS Sedang Dikalibrasi';
         if (hasCoords) {
           const latStr = Number(latitude).toFixed(6);

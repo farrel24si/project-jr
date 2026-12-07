@@ -4,6 +4,7 @@ import Modal from '../common/Modal';
 import { storageService } from '../../services/storageService';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import CameraCapture from './CameraCapture';
 import GpsCapture from './GpsCapture';
 import PatientTransitionModal from './PatientTransitionModal';
@@ -85,6 +86,21 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
     );
   }, [currentUser, isOpen]);
 
+  const [masterHospitals, setMasterHospitals] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    storageService.getOrFetchHospitals()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setMasterHospitals(list);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isOpen]);
+
   // Pilihan Rumah Sakit khusus yang menjadi tanggung jawab petugas yang sedang login
   const availableHospitals = useMemo(() => {
     if (currentUser?.role === 'petugas') {
@@ -98,9 +114,8 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         return Array.from(new Set(plotting.filter(Boolean)));
       }
     }
-    const storedHospitals = typeof storageService.getHospitals === 'function' ? storageService.getHospitals() : [];
-    return storedHospitals.map((h) => (typeof h === 'string' ? h : h.nama_rs || h.nama)).filter(Boolean);
-  }, [loggedInOfficer, currentUser, isOpen]);
+    return masterHospitals.map((h) => (typeof h === 'string' ? h : h.nama_rs || h.nama)).filter(Boolean);
+  }, [loggedInOfficer, currentUser, isOpen, masterHospitals]);
 
   const [selectedPreviewPhoto, setSelectedPreviewPhoto] = useState(null);
 
@@ -108,7 +123,7 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
   const [formData, setFormData] = useState({
     nama: '',
     nik: '',
-    usia: '30',
+    usia: '',
     jenisKelamin: 'Laki-laki',
     telepon: '',
     alamat: '',
@@ -131,6 +146,12 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
 
   const [photoData, setPhotoData] = useState(null);
   const [gpsData, setGpsData] = useState(null);
+
+  const selectedHospitalRecord = useMemo(() => {
+    const cleanTarget = String(formData?.rumahSakit || '').trim().toLowerCase();
+    if (!cleanTarget) return null;
+    return masterHospitals.find((h) => String(h?.nama_rs || h?.nama || '').trim().toLowerCase() === cleanTarget) || null;
+  }, [masterHospitals, formData?.rumahSakit]);
 
   // Duplication warning state
   const [duplicateMatches, setDuplicateMatches] = useState([]);
@@ -168,7 +189,7 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       setFormData({
         nama: '',
         nik: '',
-        usia: '30',
+        usia: '',
         jenisKelamin: 'Laki-laki',
         telepon: '',
         alamat: '',
@@ -416,8 +437,7 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       }
       const hasValidGps =
         gpsData &&
-        Number.isFinite(Number(gpsData.latitude ?? gpsData.lat_petugas)) &&
-        Number.isFinite(Number(gpsData.longitude ?? gpsData.lng_petugas));
+        isValidCoordPair(gpsData.latitude ?? gpsData.lat_petugas, gpsData.longitude ?? gpsData.lng_petugas);
 
       if (!hasValidGps) {
         return { isValid: false, message: 'Harap deteksi titik koordinat GPS perangkat terlebih dahulu.' };
@@ -499,8 +519,15 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         rumahSakit: formData.rumahSakit,
         tanggalKecelakaan: formData.tanggalKecelakaan
       });
-      const existingTarget = freshMatches.find((m) => m.exactNikMatch) ||
+      let existingTarget = freshMatches.find((m) => m.exactNikMatch) ||
         (ignoredDuplicateId !== 'CONFIRMED_DIFFERENT' ? freshMatches[0] : null);
+
+      if (!existingTarget && cleanNikSubmit.length === 16) {
+        const lookupRes = await api.lookupCaseByNik(cleanNikSubmit).catch(() => null);
+        if (lookupRes?.found && lookupRes.data) {
+          existingTarget = mapLookupCaseToMatch(lookupRes.data);
+        }
+      }
 
       const assignedPetugasId = currentAssignedOfficer ? currentAssignedOfficer.id : null;
       const assignedPetugasNama = currentAssignedOfficer ? currentAssignedOfficer.nama : 'Belum Ada Petugas Penanggung Jawab';
@@ -587,10 +614,15 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         return;
       }
 
+      const parsedUsia =
+        String(formData.usia || '').trim() !== '' && Number.isFinite(Number(formData.usia))
+          ? Math.max(0, Math.round(Number(formData.usia)))
+          : null;
+
       const victimPayload = {
         nama: formData.nama.trim(),
         nik: formData.nik.trim() || '—',
-        usia: Number(formData.usia) || 30,
+        usia: parsedUsia,
         jenisKelamin: formData.jenisKelamin,
         telepon: formData.telepon.trim() || '—',
         alamat: formData.alamat.trim() || '—',
@@ -1249,6 +1281,15 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
                       onLocationCaptured={setGpsData}
                       initialLocation={gpsData}
                       hospitalName={formData.rumahSakit}
+                      hospitalCoords={
+                        selectedHospitalRecord && isValidCoordPair(selectedHospitalRecord.latitude, selectedHospitalRecord.longitude)
+                          ? {
+                              latitude: Number(selectedHospitalRecord.latitude),
+                              longitude: Number(selectedHospitalRecord.longitude),
+                              radius_meter: Number(selectedHospitalRecord.radius_meter || 200)
+                            }
+                          : null
+                      }
                     />
 
                     <CameraCapture

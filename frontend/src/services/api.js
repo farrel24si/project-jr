@@ -31,23 +31,57 @@ export function clearAuthToken() {
   setAuthToken(null);
 }
 
+async function safeJson(res) {
+  try {
+    return await res.json();
+  } catch (_) {
+    return {};
+  }
+}
+
+function normalizeDateGlForApi(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (ymd) {
+    return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+  }
+  return trimmed;
+}
+
 async function fetchWithFallback(endpoint, options = {}) {
   const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`;
   const token = getAuthToken();
-  const isLocalSessionToken = Boolean(token && token.startsWith('local-'));
 
-  const headers = new Headers(options.headers || {});
-  if (token && !isLocalSessionToken && !headers.has('Authorization')) {
+  const { timeoutMs = 25000, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+  if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(url, {
-    ...options,
-    headers
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res;
+  try {
+    res = await fetch(url, {
+      ...fetchOptions,
+      headers,
+      signal: fetchOptions.signal || controller.signal
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Permintaan ke server melebihi batas waktu (timeout). Periksa koneksi internet Anda.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   // Jika unauthorized (401) dan bukan endpoint login, bersihkan token dan kirim sinyal sesi berakhir
-  if (res.status === 401 && !endpoint.includes('/api/auth/login') && !isLocalSessionToken) {
+  if (res.status === 401 && !endpoint.includes('/api/auth/login')) {
     clearAuthToken();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('jr_auth_expired', { detail: { endpoint } }));
@@ -67,7 +101,7 @@ export const api = {
    */
   async getHealth() {
     const res = await fetchWithFallback('/api/health');
-    return await res.json();
+    return await safeJson(res);
   },
 
   /**
@@ -97,7 +131,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password })
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Login gagal.');
     }
@@ -116,7 +150,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil data user.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || null;
   },
 
@@ -129,7 +163,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil data kasus dari server.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || [];
   },
 
@@ -145,7 +179,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil detail kasus.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || null;
   },
 
@@ -160,7 +194,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(caseData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menyimpan kasus baru ke server.');
     }
@@ -177,9 +211,10 @@ export const api = {
   async submitVisit(visitId, formData) {
     const res = await fetchWithFallback(`/api/visits/${visitId}/submit`, {
       method: 'POST',
-      body: formData
+      body: formData,
+      timeoutMs: 45000
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menyimpan kunjungan ke server.');
     }
@@ -197,11 +232,24 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ officer_id: Number(officerId) })
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal memperbarui petugas rujukan.');
     }
     return json;
+  },
+
+  async updateCase(caseId, payload) {
+    const res = await fetchWithFallback(`/api/cases/${caseId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    const json = await safeJson(res);
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || 'Gagal memperbarui data korban ke server.');
+    }
+    return json.data || json;
   },
 
   /**
@@ -212,9 +260,13 @@ export const api = {
     const res = await fetchWithFallback(`/api/cases/${caseId}/keterjaminan`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status_keterjaminan, no_gl, tgl_gl })
+      body: JSON.stringify({
+        status_keterjaminan,
+        no_gl,
+        tgl_gl: normalizeDateGlForApi(tgl_gl)
+      })
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal memperbarui status keterjaminan.');
     }
@@ -247,7 +299,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil data rumah sakit.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || [];
   },
 
@@ -261,7 +313,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(hospitalData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menambah rumah sakit.');
     }
@@ -278,7 +330,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(hospitalData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal memperbarui rumah sakit.');
     }
@@ -293,7 +345,7 @@ export const api = {
     const res = await fetchWithFallback(`/api/hospitals/${id}`, {
       method: 'DELETE'
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menonaktifkan rumah sakit.');
     }
@@ -309,7 +361,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil data petugas.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || [];
   },
 
@@ -322,7 +374,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil detail petugas.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || null;
   },
 
@@ -336,7 +388,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(officerData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menambah petugas.');
     }
@@ -353,7 +405,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(officerData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal memperbarui data petugas.');
     }
@@ -368,7 +420,7 @@ export const api = {
     const res = await fetchWithFallback(`/api/officers/${id}`, {
       method: 'DELETE'
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menonaktifkan petugas.');
     }
@@ -384,7 +436,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil plotting RS petugas.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || [];
   },
 
@@ -398,7 +450,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ hospital_id: Number(hospitalId), is_primary: Boolean(isPrimary) })
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menambahkan plotting rumah sakit.');
     }
@@ -413,7 +465,7 @@ export const api = {
     const res = await fetchWithFallback(`/api/officers/${officerId}/hospitals/${hospitalId}`, {
       method: 'DELETE'
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menghapus plotting rumah sakit.');
     }
@@ -429,7 +481,7 @@ export const api = {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: Gagal mengambil data user.`);
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     return json.data || [];
   },
 
@@ -443,7 +495,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(userData)
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal membuat akun user.');
     }
@@ -458,7 +510,7 @@ export const api = {
     const res = await fetchWithFallback(`/api/users/${id}`, {
       method: 'DELETE'
     });
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal menonaktifkan akun user.');
     }

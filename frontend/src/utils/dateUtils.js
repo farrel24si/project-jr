@@ -73,76 +73,55 @@ export function formatDateIndo(dateInput) {
 }
 
 /**
- * Jadwal jam kerja & operasional lapangan Mobile Service Jasa Raharja yang realistis
- * Digunakan jika timestamp data bawaan bernilai tengah malam (00.00 / date-only)
- * sehingga waktu kunjungan dan pelaporan selalu menampilkan jam kerja aktif yang natural.
+ * Mengecek apakah input tanggal memiliki komponen waktu eksplisit (bukan date-only)
  */
-const REALISTIC_TIME_SLOTS = [
-  { h: 9, m: 15 },
-  { h: 9, m: 35 },
-  { h: 10, m: 15 },
-  { h: 10, m: 45 },
-  { h: 11, m: 10 },
-  { h: 11, m: 30 },
-  { h: 13, m: 20 },
-  { h: 13, m: 50 },
-  { h: 14, m: 15 },
-  { h: 14, m: 45 },
-  { h: 15, m: 20 },
-  { h: 15, m: 40 },
-  { h: 16, m: 10 }
-];
-
-/**
- * Mengambil jam & menit yang realistis dan konsisten (deterministik):
- * - Jika data sudah memiliki jam selain 00:00, jam tersebut dipertahankan.
- * - Jika data bernilai 00:00 (default ISO/tanggal saja), otomatis diisi jam kerja operasional.
- */
-export function getRealisticTime(dateInput, seed = '') {
-  const d = parseDateSafe(dateInput);
-  if (!d) return { hours: 9, minutes: 30 };
-
-  // Jika jam dan menit bukan 00:00 (berarti ada jam spesifik tersimpan), gunakan waktu tersebut
-  if (d.getHours() !== 0 || d.getMinutes() !== 0) {
-    return { hours: d.getHours(), minutes: d.getMinutes() };
+function hasExplicitTime(dateInput) {
+  if (!dateInput) return false;
+  if (typeof dateInput === 'number') return true;
+  if (dateInput instanceof Date) {
+    return dateInput.getHours() !== 0 || dateInput.getMinutes() !== 0;
   }
-
-  // Jika bernilai 00:00, tentukan slot jam operasional berdasarkan tanggal secara konsisten
-  const day = d.getDate();
-  const month = d.getMonth() + 1;
-  const year = d.getFullYear();
-  let hash = day * 37 + month * 19 + (year % 100) * 11;
-
-  if (seed) {
-    const s = String(seed);
-    for (let i = 0; i < s.length; i++) {
-      hash = (hash * 31 + s.charCodeAt(i)) & 0x7fffffff;
-    }
-  }
-
-  const slot = REALISTIC_TIME_SLOTS[Math.abs(hash) % REALISTIC_TIME_SLOTS.length];
-  return { hours: slot.h, minutes: slot.m };
+  const s = String(dateInput).trim();
+  if (/T\d{2}:\d{2}/.test(s)) return true;
+  if (/\s\d{1,2}[:.]\d{2}/.test(s)) return true;
+  return false;
 }
 
 /**
- * Format jam Indonesia seragam: contoh "09.30 WIB"
- * Tidak akan pernah menampilkan "00.00 WIB" untuk aktivitas operasional lapangan.
+ * Mengambil jam & menit aktual dari tanggal yang telah di-parse.
  */
-export function formatTimeIndo(dateInput, defaultTime = '09.30 WIB', seed = '') {
+export function getRealisticTime(dateInput) {
+  const d = parseDateSafe(dateInput);
+  if (!d) return { hours: 0, minutes: 0 };
+  return { hours: d.getHours(), minutes: d.getMinutes() };
+}
+
+/**
+ * Format jam Indonesia seragam: contoh "09.30 WIB".
+ * Mengembalikan fallback ('—' default) bila input tidak punya informasi waktu.
+ */
+export function formatTimeIndo(dateInput, defaultTime = '—') {
   const d = parseDateSafe(dateInput);
   if (!d) return defaultTime;
+  if (!hasExplicitTime(dateInput) && d.getHours() === 0 && d.getMinutes() === 0) {
+    return defaultTime;
+  }
 
-  const { hours, minutes } = getRealisticTime(d, seed);
-  const hStr = String(hours).padStart(2, '0');
-  const mStr = String(minutes).padStart(2, '0');
+  const hStr = String(d.getHours()).padStart(2, '0');
+  const mStr = String(d.getMinutes()).padStart(2, '0');
   return `${hStr}.${mStr} WIB`;
 }
 
 /**
  * Format tanggal dan waktu seragam: contoh "11 November 2026, 09.30 WIB"
+ * Jika input hanya berupa tanggal tanpa jam, tampilkan tanggal saja tanpa mengarang jam.
  */
-export function formatDateTimeIndo(dateInput, seed = '') {
+export function formatDateTimeIndo(dateInput) {
   const d = parseDateSafe(dateInput);
   if (!d) return dateInput ? String(dateInput) : '—';
-  return `${formatDateIndo(d)}, ${formatTimeIndo(d, '09.30 WIB', seed)}`;
+  const formattedTime = formatTimeIndo(dateInput, '');
+  if (!formattedTime) {
+    return formatDateIndo(d);
+  }
+  return `${formatDateIndo(d)}, ${formattedTime}`;
 }

@@ -15,12 +15,15 @@ import {
   X
 } from 'lucide-react';
 import { stampPhotoWatermark, compressImage, fileToSafeDataUrl, canvasToWebpDataUrl } from '../../services/photoUtils';
+import { isValidCoordPair } from '../../utils/geoUtils';
+
+const EMPTY_PHOTOS = [];
 
 export default function CameraCapture({
   onPhotoCaptured,
   onPhotosChanged,
   initialPhoto = null,
-  initialPhotos = [],
+  initialPhotos = EMPTY_PHOTOS,
   metadata = {}
 }) {
   // Inisialisasi daftar foto dari initialPhotos atau initialPhoto
@@ -58,13 +61,15 @@ export default function CameraCapture({
     }
   }, [initialPhoto, initialPhotos]);
 
-  // Update jam realtime setiap detik untuk live stream
+  // Update jam realtime setiap detik hanya saat kamera live stream aktif
   useEffect(() => {
+    if (!isStreaming) return undefined;
+    setRealtimeNow(new Date());
     const timer = setInterval(() => {
       setRealtimeNow(new Date());
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isStreaming]);
 
   const triggerNotify = (newPhotos) => {
     setPhotos(newPhotos);
@@ -115,12 +120,16 @@ export default function CameraCapture({
       streamRef.current = stream;
       setIsStreaming(true);
     } catch (err) {
-      console.warn('Camera access error, fallback to device camera input:', err);
-      if (cameraInputRef.current) {
-        cameraInputRef.current.click();
-      } else {
-        setErrorMessage('Izin kamera ditolak atau kamera tidak terdeteksi pada perangkat Anda.');
-      }
+      console.warn('Camera access error:', err);
+      const isDenied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      const isNonSecure = err?.message === 'NON_SECURE_CONTEXT';
+      setErrorMessage(
+        isNonSecure
+          ? 'Akses kamera memerlukan koneksi aman HTTPS. Silakan gunakan tombol "Buka Kamera HP" di bawah.'
+          : isDenied
+            ? 'Izin kamera browser ditolak. Izinkan akses kamera di pengaturan browser atau tekan tombol "Buka Kamera HP" di bawah.'
+            : (err?.message || 'Kamera langsung tidak dapat dibuka. Gunakan tombol "Buka Kamera HP" di bawah.')
+      );
       setIsStreaming(false);
     } finally {
       setIsInitializing(false);
@@ -144,6 +153,7 @@ export default function CameraCapture({
       streamRef.current = null;
     }
     setIsStreaming(false);
+    setReplacingIndex(null);
   };
 
   const processAndApplyWatermark = async (rawUrl, targetIndex = null) => {
@@ -151,12 +161,11 @@ export default function CameraCapture({
     setProcessingStatus('Membubuhkan Watermark Resmi & Kompresi...');
     try {
       const nowRealtimeIso = new Date().toISOString();
-      const latVal = metadata.latitude !== undefined && metadata.latitude !== null
-        ? Number(metadata.latitude)
-        : (metadata.lat_petugas !== undefined && metadata.lat_petugas !== null ? Number(metadata.lat_petugas) : null);
-      const lngVal = metadata.longitude !== undefined && metadata.longitude !== null
-        ? Number(metadata.longitude)
-        : (metadata.lng_petugas !== undefined && metadata.lng_petugas !== null ? Number(metadata.lng_petugas) : null);
+      const rawLat = metadata.latitude ?? metadata.lat_petugas;
+      const rawLng = metadata.longitude ?? metadata.lng_petugas;
+      const coordsValid = isValidCoordPair(rawLat, rawLng);
+      const latVal = coordsValid ? Number(rawLat) : null;
+      const lngVal = coordsValid ? Number(rawLng) : null;
       const accVal = metadata.akurasiLokasi !== undefined && metadata.akurasiLokasi !== null
         ? Number(metadata.akurasiLokasi)
         : (metadata.akurasi_lokasi_meter !== undefined && metadata.akurasi_lokasi_meter !== null ? Number(metadata.akurasi_lokasi_meter) : null);
@@ -165,10 +174,10 @@ export default function CameraCapture({
         petugasNama: metadata.petugasNama || 'Petugas Lapangan Jasa Raharja',
         waktu: nowRealtimeIso,
         lokasi: metadata.rumahSakit || 'Rumah Sakit',
-        latitude: Number.isFinite(latVal) ? latVal : null,
-        longitude: Number.isFinite(lngVal) ? lngVal : null,
+        latitude: latVal,
+        longitude: lngVal,
         akurasiLokasi: Number.isFinite(accVal) ? accVal : null,
-        sumberKoordinat: metadata.sumberKoordinat || metadata.sumber_koordinat || (metadata.isSimulated ? 'Koordinat Rumah Sakit' : (Number.isFinite(latVal) ? 'GPS Perangkat' : null)),
+        sumberKoordinat: metadata.sumberKoordinat || metadata.sumber_koordinat || (metadata.isSimulated ? 'Koordinat Rumah Sakit' : (coordsValid ? 'GPS Perangkat' : null)),
         isSimulated: Boolean(metadata.isSimulated),
         korbanNama: metadata.korbanNama && typeof metadata.korbanNama === 'string' ? metadata.korbanNama.trim() : (metadata.korbanNama || null)
       };
@@ -192,11 +201,15 @@ export default function CameraCapture({
 
   const takePhotoFromLiveStream = async () => {
     if (!videoRef.current) return;
+    const video = videoRef.current;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      setErrorMessage('Kamera belum siap memotret. Tunggu gambar tampil penuh lalu coba lagi.');
+      return;
+    }
     try {
-      const video = videoRef.current;
       const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
@@ -369,9 +382,9 @@ export default function CameraCapture({
             <p className="text-slate-300">
               Lokasi: <strong className="text-white">{metadata.rumahSakit || 'Rumah Sakit'}</strong>
             </p>
-            {metadata.latitude ? (
+            {isValidCoordPair(metadata.latitude ?? metadata.lat_petugas, metadata.longitude ?? metadata.lng_petugas) ? (
               <p className="text-emerald-400 font-mono font-bold">
-                Titik GPS: {Number(metadata.latitude).toFixed(6)}, {Number(metadata.longitude).toFixed(6)}
+                Titik GPS: {Number(metadata.latitude ?? metadata.lat_petugas).toFixed(6)}, {Number(metadata.longitude ?? metadata.lng_petugas).toFixed(6)}
                 {metadata.akurasiLokasi ? ` (±${metadata.akurasiLokasi}m)` : ''}
               </p>
             ) : (

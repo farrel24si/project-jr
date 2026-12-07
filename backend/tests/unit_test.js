@@ -1,13 +1,16 @@
+process.env.JR_DISABLE_WA_CACHE_DISK = 'true';
 const assert = require('assert');
 const { spawnSync } = require('child_process');
 const path = require('path');
-const { parseLaporanRS, normalizeStatus, normalizeDateDDMMYYYY, generateNomorTiket } = require('../src/bot/parser');
+const { parseLaporanRS, normalizeStatus, normalizeJenisLaka, normalizeDateDDMMYYYY, generateNomorTiket } = require('../src/bot/parser');
 const {
   detectHospitalFromGroup,
   resolveHospitalFromGroup,
   handleMessage,
+  extractText,
   cacheSentMessage,
-  getCachedSentMessage
+  getCachedSentMessage,
+  _sentMessagesCache
 } = require('../src/bot/whatsapp');
 const { mapKeterjaminanFromJenisLaka } = require('../src/services/caseCreation');
 const { haversine } = require('../src/utils/geo');
@@ -487,13 +490,22 @@ Jenis Laka: Tunggal`);
 RS: RS Syafira Pekanbaru
 Nama: B
 jenis_laka: tidak tunggal`);
-  assert.strictEqual(tidakTunggal.data.jenis_laka, 'Tidak Tunggal');
+  assert.strictEqual(tidakTunggal.data.jenis_laka, 'tidak tunggal');
 
-  const asing = parseLaporanRS(`#LAPORLAKA
+  const bebas = parseLaporanRS(`#LAPORLAKA
 RS: RS Syafira Pekanbaru
 Nama: C
-Jenis Laka: entah`);
-  assert.strictEqual(asing.data.jenis_laka, 'Belum Diketahui');
+Jenis Laka: Tabrakan motor vs truk`);
+  assert.strictEqual(bebas.data.jenis_laka, 'Tabrakan motor vs truk');
+
+  const kosong = parseLaporanRS(`#LAPORLAKA
+RS: RS Syafira Pekanbaru
+Nama: D
+Jenis Laka:   `);
+  assert.strictEqual(kosong.data.jenis_laka, 'Belum Diketahui');
+
+  const panjang = normalizeJenisLaka('X'.repeat(200));
+  assert.strictEqual(panjang.length, 150);
 
   console.log('PASS testParseJenisLaka');
 }
@@ -751,13 +763,13 @@ async function testSentMessageRetryCache() {
 }
 
 function testMapKeterjaminanFromJenisLaka() {
-  assert.strictEqual(mapKeterjaminanFromJenisLaka('Tidak Tunggal'), 'Terjamin JR');
+  assert.strictEqual(mapKeterjaminanFromJenisLaka('Tidak Tunggal'), 'Belum Dikonfirmasi');
   assert.strictEqual(mapKeterjaminanFromJenisLaka('Tunggal'), 'Belum Dikonfirmasi');
   assert.strictEqual(mapKeterjaminanFromJenisLaka('Belum Diketahui'), 'Belum Dikonfirmasi');
   assert.strictEqual(mapKeterjaminanFromJenisLaka(null), 'Belum Dikonfirmasi');
   assert.strictEqual(mapKeterjaminanFromJenisLaka(undefined), 'Belum Dikonfirmasi');
   assert.strictEqual(mapKeterjaminanFromJenisLaka(''), 'Belum Dikonfirmasi');
-  assert.strictEqual(mapKeterjaminanFromJenisLaka('Nilai Tidak Dikenal'), 'Belum Dikonfirmasi');
+  assert.strictEqual(mapKeterjaminanFromJenisLaka('Tabrakan motor vs mobil'), 'Belum Dikonfirmasi');
   console.log('PASS testMapKeterjaminanFromJenisLaka');
 }
 
@@ -825,6 +837,201 @@ async function testLookupNikRouteHandler() {
 
 // --------- Guarantee Letter billing item unit tests (Fase 3) -----------
 
+// --------- Batch 1 Regression Tests -----------
+
+function testExtractTextUnwrapsEphemeralAndViewOnce() {
+  // Disappearing Messages (ephemeralMessage) + nested viewOnceMessage
+  const eph = {
+    ephemeralMessage: {
+      message: {
+        extendedTextMessage: { text: '#LAPORLAKA\nNama: Korban Eph' }
+      }
+    }
+  };
+  assert.strictEqual(extractText(eph), '#LAPORLAKA\nNama: Korban Eph');
+
+  const viewOnce = {
+    viewOnceMessageV2: {
+      message: {
+        imageMessage: { caption: '#FORMAT' }
+      }
+    }
+  };
+  assert.strictEqual(extractText(viewOnce), '#FORMAT');
+
+  const docCap = {
+    ephemeralMessage: {
+      message: {
+        documentWithCaptionMessage: {
+          message: {
+            documentMessage: { caption: 'Laporan lampiran' }
+          }
+        }
+      }
+    }
+  };
+  assert.strictEqual(extractText(docCap), 'Laporan lampiran');
+  console.log('PASS testExtractTextUnwrapsEphemeralAndViewOnce');
+}
+
+async function testSentMessageCacheEviction() {
+  _sentMessagesCache.clear();
+  for (let i = 0; i < 510; i++) {
+    cacheSentMessage({
+      key: { remoteJid: `628111111${i}@s.whatsapp.net`, id: `EVICT-${i}` },
+      message: { conversation: `Msg ${i}` }
+    });
+  }
+  assert.strictEqual(_sentMessagesCache.size, 500, 'Cache tidak boleh melebihi 500 entri');
+  const evicted = await getCachedSentMessage({ id: 'EVICT-0' });
+  assert.strictEqual(evicted, undefined, 'Entri terlama harus ter-evict');
+  const kept = await getCachedSentMessage({ id: 'EVICT-509' });
+  assert.deepStrictEqual(kept, { conversation: 'Msg 509' });
+  _sentMessagesCache.clear();
+  console.log('PASS testSentMessageCacheEviction');
+}
+
+function testImageMagicBytesValidation() {
+  const visitsRouter = require('../src/routes/visits');
+  const { hasValidImageMagicBytes } = visitsRouter._helpers;
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const webp = Buffer.from('RIFF1234WEBP', 'ascii');
+  const fake = Buffer.from('<html>not an image</html>', 'utf8');
+
+  assert.strictEqual(hasValidImageMagicBytes(jpg, 'image/jpeg'), true);
+  assert.strictEqual(hasValidImageMagicBytes(png, 'image/png'), true);
+  assert.strictEqual(hasValidImageMagicBytes(webp, 'image/webp'), true);
+  assert.strictEqual(hasValidImageMagicBytes(fake, 'image/jpeg'), false);
+  assert.strictEqual(hasValidImageMagicBytes(png, 'image/jpeg'), false);
+  console.log('PASS testImageMagicBytesValidation');
+}
+
+function testCasesOptionalFieldsNullUmurAndFreeTextJenisLaka() {
+  const casesRouter = require('../src/routes/cases');
+  const { validOptionalFields, normalizeCaseDateInput } = casesRouter._helpers;
+  assert.strictEqual(validOptionalFields({ umur: null, jenis_laka: 'Tabrakan beruntun 3 motor' }), true);
+  assert.strictEqual(validOptionalFields({ umur: -1 }), false);
+  assert.strictEqual(validOptionalFields({ jenis_laka: 'A'.repeat(151) }), false);
+  assert.strictEqual(normalizeCaseDateInput('2026-12-07'), '07/12/2026');
+  console.log('PASS testCasesOptionalFieldsNullUmurAndFreeTextJenisLaka');
+}
+
+async function testRbacRejectsNullOfficerId() {
+  const casesRouter = require('../src/routes/cases');
+  const evidenceRouter = require('../src/routes/evidence');
+  const pool = require('../src/config/db');
+  const originalExecute = pool.execute;
+
+  const caseByIdLayer = casesRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/:id' && layer.route.methods.get
+  );
+  const caseByIdHandler = caseByIdLayer.route.stack[caseByIdLayer.route.stack.length - 1].handle;
+
+  const evidenceLayer = evidenceRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/:filename' && layer.route.methods.get
+  );
+  const evidenceHandler = evidenceLayer.route.stack[evidenceLayer.route.stack.length - 1].handle;
+
+  try {
+    let callCount = 0;
+    pool.execute = async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return [[{ id: 1, assigned_officer_id: null, nik: null, rumah_sakit: 'RS Prima' }]];
+      }
+      return [[]];
+    };
+    let statusCase = 200;
+    let bodyCase = null;
+    await caseByIdHandler(
+      { params: { id: '1' }, user: { role: 'petugas', officerId: null } },
+      { status(c) { statusCase = c; return this; }, json(b) { bodyCase = b; return this; } }
+    );
+    assert.strictEqual(statusCase, 403, 'Petugas dengan officerId null harus ditolak pada GET /cases/:id');
+    assert.strictEqual(bodyCase.success, false);
+
+    pool.execute = async () => [[{ foto_bukti_url: '/uploads/VISIT_1.jpg', visit_officer_id: null, case_id: 1, assigned_officer_id: null, case_nik: null }]];
+    let statusEv = 200;
+    let bodyEv = null;
+    await evidenceHandler(
+      { params: { filename: 'VISIT_1.jpg' }, user: { role: 'petugas', officerId: null } },
+      { status(c) { statusEv = c; return this; }, json(b) { bodyEv = b; return this; }, set() {} }
+    );
+    assert.strictEqual(statusEv, 403, 'Petugas dengan officerId null harus ditolak pada GET /uploads/:filename');
+    assert.strictEqual(bodyEv.success, false);
+  } finally {
+    pool.execute = originalExecute;
+  }
+  console.log('PASS testRbacRejectsNullOfficerId');
+}
+
+async function testPatchCaseEditKorbanValidationAndRbac() {
+  const casesRouter = require('../src/routes/cases');
+  const { validatePatchCasePayload } = casesRouter._helpers;
+  const pool = require('../src/config/db');
+  const originalGetConnection = pool.getConnection;
+
+  const patchLayer = casesRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/:id' && layer.route.methods.patch
+  );
+  assert.ok(patchLayer, 'Route PATCH /cases/:id harus terdaftar');
+
+  // Pastikan middleware authorize menolak kabag (read-only) dan mengizinkan admin_pelayanan & petugas
+  const authzMiddleware = patchLayer.route.stack[1].handle;
+  let kabagStatus = 200;
+  authzMiddleware(
+    { user: { role: 'kabag' } },
+    { status(c) { kabagStatus = c; return this; }, json() { return this; } },
+    () => { throw new Error('Kabag tidak boleh lolos authorize PATCH /cases/:id'); }
+  );
+  assert.strictEqual(kabagStatus, 403);
+
+  const valid = validatePatchCasePayload({
+    nama_korban: 'Budi Edit',
+    nik: '1471012345678901',
+    umur: '28',
+    lokasi_kejadian: 'Jl. Riau Ujung',
+    tgl_laka: '2026-12-01',
+    jenis_laka: 'Laka ganda'
+  });
+  assert.strictEqual(valid.error, undefined);
+  assert.strictEqual(valid.updates.nama_korban, 'Budi Edit');
+  assert.strictEqual(valid.updates.umur, 28);
+  assert.strictEqual(valid.updates.kronologi, 'Jl. Riau Ujung');
+  assert.strictEqual(valid.updates.tgl_laka, '01/12/2026');
+  assert.strictEqual(valid.updates.jenis_laka, 'Laka ganda');
+
+  const invalidNik = validatePatchCasePayload({ nik: '12345' });
+  assert.ok(invalidNik.error);
+
+  const handler = patchLayer.route.stack[patchLayer.route.stack.length - 1].handle;
+  let rolledBack = false;
+  let released = false;
+  try {
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async () => [[{ id: 15, assigned_officer_id: 9 }]],
+      commit: async () => {},
+      rollback: async () => { rolledBack = true; },
+      release: () => { released = true; }
+    });
+
+    let statusUnassigned = 200;
+    await handler(
+      { params: { id: '15' }, body: { nama_korban: 'X' }, user: { role: 'petugas', officerId: 2 } },
+      { status(c) { statusUnassigned = c; return this; }, json() { return this; } }
+    );
+    assert.strictEqual(statusUnassigned, 403);
+    assert.strictEqual(rolledBack, true);
+    assert.strictEqual(released, true);
+  } finally {
+    pool.getConnection = originalGetConnection;
+  }
+
+  console.log('PASS testPatchCaseEditKorbanValidationAndRbac');
+}
+
 const tests = [
   testAuthRefusesMissingJwtSecret,
   testNormalizeWhatsAppNumber,
@@ -862,7 +1069,13 @@ const tests = [
   testDetectHospitalShortKeywordsWithoutPekanbaru,
   testSentMessageRetryCache,
   testMapKeterjaminanFromJenisLaka,
-  testLookupNikRouteHandler
+  testLookupNikRouteHandler,
+  testExtractTextUnwrapsEphemeralAndViewOnce,
+  testSentMessageCacheEviction,
+  testImageMagicBytesValidation,
+  testCasesOptionalFieldsNullUmurAndFreeTextJenisLaka,
+  testRbacRejectsNullOfficerId,
+  testPatchCaseEditKorbanValidationAndRbac
 ];
 
 let failed = 0;

@@ -1,7 +1,8 @@
 import React from 'react';
-import { Target, Clock, ShieldCheck, AlertCircle, CheckCircle2, TrendingUp, Info, Zap } from 'lucide-react';
+import { Target, Clock, ShieldCheck, AlertCircle, CheckCircle2, Info, Zap } from 'lucide-react';
+import { parseDateSafe } from '../../utils/dateUtils';
 
-export default function KpiSlaOverview({ victims = [], role = 'petugas', officerName = '' }) {
+export default function KpiSlaOverview({ victims = [] }) {
   const total = victims.length;
   let visitedOnTime = 0;
   let visitedLate = 0;
@@ -11,26 +12,31 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
   let visitedCount = 0;
 
   victims.forEach((v) => {
-    const received = new Date(v.tanggalInformasiDiterima).getTime();
-    const deadline = received + 72 * 60 * 60 * 1000;
+    const receivedDate = parseDateSafe(v.tanggalInformasiDiterima);
+    const received = receivedDate ? receivedDate.getTime() : NaN;
+    const deadline = Number.isFinite(received) ? received + 72 * 60 * 60 * 1000 : NaN;
 
-    if (v.kunjunganPertama && v.kunjunganPertama.tanggalKunjungan) {
+    if (v.kunjunganPertama && v.kunjunganPertama.tanggalKunjungan && v.kunjunganPertama.statusKunjungan !== 'Menunggu') {
+      const visitDate = parseDateSafe(v.kunjunganPertama.tanggalKunjungan);
+      const visitTime = visitDate ? visitDate.getTime() : NaN;
       visitedCount++;
-      const visitTime = new Date(v.kunjunganPertama.tanggalKunjungan).getTime();
-      const diffHours = (visitTime - received) / (1000 * 60 * 60);
-      totalHoursToVisit += Math.max(0, diffHours);
 
-      if (visitTime <= deadline) {
-        visitedOnTime++;
-      } else {
-        visitedLate++;
+      if (Number.isFinite(visitTime) && Number.isFinite(received)) {
+        const diffHours = (visitTime - received) / (1000 * 60 * 60);
+        totalHoursToVisit += Math.max(0, diffHours);
+
+        if (visitTime <= deadline) {
+          visitedOnTime++;
+        } else {
+          visitedLate++;
+        }
       }
 
       if (v.kunjunganPertama.fotoUrl && v.kunjunganPertama.latitude) {
         totalDocComplete++;
       }
-    } else {
-      const now = new Date().getTime();
+    } else if (Number.isFinite(deadline)) {
+      const now = Date.now();
       if (now > deadline) {
         unvisitedLate++;
       }
@@ -40,18 +46,19 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
   const totalEvaluated = visitedOnTime + visitedLate + unvisitedLate;
   const slaCompliancePct = totalEvaluated > 0
     ? Math.round((visitedOnTime / totalEvaluated) * 100)
-    : 100;
+    : null;
 
   const docCompletenessPct = visitedCount > 0
     ? Math.round((totalDocComplete / visitedCount) * 100)
-    : 100;
+    : null;
 
-  const avgDaysToVisit = visitedCount > 0
-    ? (totalHoursToVisit / visitedCount / 24).toFixed(1)
+  const timedVisitCount = visitedOnTime + visitedLate;
+  const avgDaysToVisit = timedVisitCount > 0
+    ? (totalHoursToVisit / timedVisitCount / 24).toFixed(1)
     : '—';
 
   const targetSla = 90;
-  const isTargetAchieved = slaCompliancePct >= targetSla;
+  const isTargetAchieved = slaCompliancePct !== null && slaCompliancePct >= targetSla;
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
@@ -82,8 +89,8 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
             <span className="text-[10px] text-slate-400">Target {targetSla}%</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className={`text-3xl font-bold tracking-tight ${isTargetAchieved ? 'text-slate-900' : 'text-rose-700'}`}>
-              {slaCompliancePct}%
+            <span className={`text-3xl font-bold tracking-tight ${slaCompliancePct === null ? 'text-slate-400' : isTargetAchieved ? 'text-slate-900' : 'text-rose-700'}`}>
+              {slaCompliancePct !== null ? `${slaCompliancePct}%` : '—'}
             </span>
             <span className="text-xs text-slate-400">
               ({visitedOnTime}/{totalEvaluated || total} korban)
@@ -91,12 +98,14 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
           </div>
           <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all ${isTargetAchieved ? 'bg-emerald-500' : 'bg-rose-500'}`}
-              style={{ width: `${Math.min(slaCompliancePct, 100)}%` }}
+              className={`h-full rounded-full transition-all ${slaCompliancePct === null ? 'bg-slate-300' : isTargetAchieved ? 'bg-emerald-500' : 'bg-rose-500'}`}
+              style={{ width: `${slaCompliancePct !== null ? Math.min(slaCompliancePct, 100) : 0}%` }}
             />
           </div>
           <p className="text-[11px] flex items-center gap-1">
-            {isTargetAchieved ? (
+            {slaCompliancePct === null ? (
+              <span className="text-slate-500 font-medium">Belum ada data untuk dievaluasi</span>
+            ) : isTargetAchieved ? (
               <span className="text-emerald-700 font-medium inline-flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" /> Memenuhi target minimum
               </span>
@@ -145,8 +154,8 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
             <span className="text-[10px] text-slate-400">Wajib 100%</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-slate-900 tracking-tight">
-              {docCompletenessPct}%
+            <span className={`text-3xl font-bold tracking-tight ${docCompletenessPct === null ? 'text-slate-400' : 'text-slate-900'}`}>
+              {docCompletenessPct !== null ? `${docCompletenessPct}%` : '—'}
             </span>
             <span className="text-xs text-slate-400">
               ({totalDocComplete}/{visitedCount} kunjungan)
@@ -154,8 +163,8 @@ export default function KpiSlaOverview({ victims = [], role = 'petugas', officer
           </div>
           <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
             <div
-              className="h-full bg-emerald-500 rounded-full transition-all"
-              style={{ width: `${Math.min(docCompletenessPct, 100)}%` }}
+              className={`h-full rounded-full transition-all ${docCompletenessPct === null ? 'bg-slate-300' : 'bg-emerald-500'}`}
+              style={{ width: `${docCompletenessPct !== null ? Math.min(docCompletenessPct, 100) : 0}%` }}
             />
           </div>
         </div>

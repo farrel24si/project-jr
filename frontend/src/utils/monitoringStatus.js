@@ -151,12 +151,22 @@ export function isDeceasedVictim(v) {
 }
 
 /**
+ * Cek apakah kasus berstatus Diarsipkan
+ */
+export function isArchivedVictim(v) {
+  if (!v) return false;
+  if (v.isArchived === true) return true;
+  const sp = String(v.statusPemantauan || v.status_pemantauan || '').trim().toLowerCase();
+  return sp.includes('arsip');
+}
+
+/**
  * Cek apakah korban telah selesai karena pulang RS (Selesai Pulang).
  * Jika status diaktifkan kembali untuk perawatan lanjutan (kondisi aktif), mengembalikan false.
  */
 export function isPulangVictim(v) {
   if (!v) return false;
-  if (isDeceasedVictim(v) || isPenolakanJaminanVictim(v)) return false;
+  if (isArchivedVictim(v) || isDeceasedVictim(v) || isPenolakanJaminanVictim(v)) return false;
 
   const kt = String(v.kondisiTerakhir || '').trim().toLowerCase();
   const sk = String(v.status_kondisi || '').trim().toLowerCase();
@@ -174,7 +184,7 @@ export function isPulangVictim(v) {
   if (
     kt === 'sudah pulang' || kt === 'pulang' || kt === 'selesai' || kt === 'selesai pulang' ||
     sk === 'sudah pulang' || sk === 'pulang' || sk === 'selesai' || sk === 'selesai pulang' ||
-    sp === 'selesai pulang' || sp === 'selesai' || sp === 'selesai dipantau' || sp.includes('arsip') ||
+    sp === 'selesai pulang' || sp === 'selesai' || sp === 'selesai dipantau' ||
     spr === 'pulang'
   ) {
     return true;
@@ -208,11 +218,11 @@ export function isPulangVictim(v) {
 }
 
 /**
- * Cek apakah pemantauan korban sudah berakhir (Selesai Pulang / Selesai MD / Selesai Tidak Bersedia)
+ * Cek apakah pemantauan korban sudah berakhir (Selesai Pulang / Selesai MD / Selesai Tidak Bersedia / Diarsipkan)
  */
 export function isVictimFinished(v) {
   if (!v) return false;
-  return isPenolakanJaminanVictim(v) || isDeceasedVictim(v) || isPulangVictim(v);
+  return isArchivedVictim(v) || isPenolakanJaminanVictim(v) || isDeceasedVictim(v) || isPulangVictim(v);
 }
 
 /**
@@ -228,6 +238,10 @@ export function canReactivateMonitoring(v) {
  */
 export function getMonitoringStatus(v) {
   if (!v) return MONITORING_STATUS.BELUM_DIPANTAU;
+
+  if (isArchivedVictim(v)) {
+    return 'Diarsipkan';
+  }
 
   if (isPenolakanJaminanVictim(v)) {
     return MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;

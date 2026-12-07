@@ -14,7 +14,8 @@ import MonitoringStatusBadge from '../../components/common/MonitoringStatusBadge
 import {
   MONITORING_STATUS,
   getMonitoringStatus,
-  isVictimFinished
+  isVictimFinished,
+  isPenolakanJaminanVictim
 } from '../../utils/monitoringStatus';
 import FormPemantauanModal from '../../components/petugas/FormPemantauanModal';
 import SortableHeader from '../../components/common/SortableHeader';
@@ -81,6 +82,7 @@ function getTlTerakhir(v) {
 export default function PetugasMonitoringList() {
   const { currentUser } = useAuth();
   const officerId = currentUser?.profile?.id || 'PET-01';
+  const activeOfficerIdent = currentUser?.profile || officerId;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = searchParams.get('tab') || 'active';
@@ -254,11 +256,11 @@ export default function PetugasMonitoringList() {
       const regNo = String(v.nomorLaporan || v.nomorTiket || v.noRegister || v.caseId || '');
 
       const matchSearch =
-        v.nama.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        v.rumahSakit.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (v.rumahSakitAsal && v.rumahSakitAsal.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (v.rumahSakitTujuan && v.rumahSakitTujuan.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (v.nik && v.nik.includes(searchTerm)) ||
+        String(v.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        String(v.rumahSakit || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (v.rumahSakitAsal && String(v.rumahSakitAsal).toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (v.rumahSakitTujuan && String(v.rumahSakitTujuan).toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (v.nik && String(v.nik).includes(searchTerm)) ||
         regNo.toLowerCase().includes(searchTerm.toLowerCase());
       if (!matchSearch) return false;
 
@@ -275,7 +277,7 @@ export default function PetugasMonitoringList() {
         } else if (conditionFilter === 'Dirujuk') {
           if (!condLow.startsWith('dirujuk') && !refCondInfo?.isReferred) return false;
         } else if (conditionFilter === 'Sudah Pulang') {
-          if (!finished || condLow.includes('meninggal')) return false;
+          if (!finished || condLow.includes('meninggal') || isPenolakanJaminanVictim(v) || condLow.includes('tidak bersedia')) return false;
         } else if (conditionFilter === 'Meninggal Dunia') {
           if (!condLow.includes('meninggal') && !v.tanggalMeninggal) return false;
         } else if (v.kondisiTerakhir !== conditionFilter) {
@@ -307,10 +309,7 @@ export default function PetugasMonitoringList() {
       const role = storageService.getOfficerVictimRole(activeOfficerIdent, v);
       if (role === 'ORIGIN_OFFICER') return true;
       const refInfo = getReferralPerspectiveInfo(v, hospitalFilter, currentUser);
-      if (refInfo?.isReferred && refInfo?.isOriginView) return true;
-      const kondisi = String(v?.kondisiTerakhir || '').trim().toLowerCase();
-      const statusP = String(v?.statusPemantauan || '').trim().toLowerCase();
-      return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+      return Boolean(refInfo?.isReferred && refInfo?.isOriginView);
     };
     if (!sortConfig.key) {
       return list.sort((a, b) => {

@@ -64,24 +64,21 @@ function RoleRootRedirect() {
 
 export default function App() {
   useEffect(() => {
-    // Sinkronisasi awal saat web dibuka
+    // Sinkronisasi awal saat web dibuka (polling berkala dikelola tunggal oleh AuthContext)
     storageService.syncWithBackend(true).catch(() => {});
 
-    const handleSync = () => {
+    const handleVisibleSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       storageService.syncWithBackend(true).catch(() => {});
     };
 
-    // Auto-poll setiap 4 detik agar laporan baru dari WhatsApp langsung muncul otomatis
-    const interval = setInterval(handleSync, 4000);
-
-    // Sinkronisasi instan saat tab browser dibuka / kembali dari WhatsApp
-    window.addEventListener('focus', handleSync);
-    document.addEventListener('visibilitychange', handleSync);
+    // Sinkronisasi instan saat tab browser kembali aktif
+    window.addEventListener('focus', handleVisibleSync);
+    document.addEventListener('visibilitychange', handleVisibleSync);
 
     return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', handleSync);
-      document.removeEventListener('visibilitychange', handleSync);
+      window.removeEventListener('focus', handleVisibleSync);
+      document.removeEventListener('visibilitychange', handleVisibleSync);
     };
   }, []);
 

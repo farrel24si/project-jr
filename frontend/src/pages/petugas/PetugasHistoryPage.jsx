@@ -5,7 +5,7 @@ import { storageService } from '../../services/storageService';
 import ModalDetailKunjunganReadOnly from '../../components/petugas/ModalDetailKunjunganReadOnly';
 import SortableHeader from '../../components/common/SortableHeader';
 import { getOfficerInitials } from '../../components/OfficerAvatar';
-import { formatDateIndo, formatTimeIndo } from '../../utils/dateUtils';
+import { formatDateIndo, formatTimeIndo, parseDateSafe } from '../../utils/dateUtils';
 import {
   History,
   Search,
@@ -56,7 +56,7 @@ export default function PetugasHistoryPage() {
 
   const loadData = () => {
     const activeOfficerIdent = officerId || currentUser?.profile?.id || currentUser?.profile?.backendOfficerId || currentUser?.profile?.nama;
-    const myVictims = storageService.getVictimsByOfficer(activeOfficerIdent);
+    const myVictims = storageService.getOfficerVictimsForPortal(activeOfficerIdent);
     setVictims(myVictims);
   };
 
@@ -74,13 +74,15 @@ export default function PetugasHistoryPage() {
 
     const pushActivity = (v, item, rawDate, fallbackKey, defaultJenis) => {
       if (!item || item.statusKunjungan === 'Menunggu' || !rawDate) return;
+      const parsedDate = parseDateSafe(rawDate);
+      if (!parsedDate) return;
       const uniqueKey = item.id || fallbackKey;
       if (seen.has(uniqueKey)) return;
       seen.add(uniqueKey);
       list.push({
         ...item,
         id: uniqueKey,
-        rawDate: new Date(rawDate),
+        rawDate: parsedDate,
         jenisAktivitas: defaultJenis,
         victimId: v.id,
         korbanNama: v.nama,

@@ -60,10 +60,7 @@ function getMonitoringStatusLabel(victim) {
 }
 
 function isOutgoingReferral(victim, refInfo) {
-  if (refInfo?.isReferred && refInfo?.isOriginView) return true;
-  const kondisi = String(victim?.kondisiTerakhir || '').trim().toLowerCase();
-  const statusP = String(victim?.statusPemantauan || '').trim().toLowerCase();
-  return kondisi.startsWith('dirujuk ke ') || statusP.startsWith('dirujuk ke ');
+  return Boolean(refInfo?.isReferred && refInfo?.isOriginView);
 }
 
 function resolveVictimHospitalForSheet(victim, refInfo) {

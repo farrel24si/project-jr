@@ -96,7 +96,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   - Objek `user` pada response login juga memuat `email`, `telepon`, dan `nip` (bernilai `null` untuk akun tanpa data petugas, misalnya Kabag).
   - **Rate limit:** lebih dari 15 login gagal dalam 15 menit dari IP yang sama dibalas `429` dengan pesan `Terlalu banyak percobaan login gagal. Silakan coba lagi beberapa saat.` Percobaan yang berhasil mereset hitungan.
   - `username` dan `password` wajib bertipe string; tipe lain dibalas `400`.
-  - Role yang tersedia: `'kabag'` (akses seluruh fitur & master data) dan `'petugas'` (akses terbatas tugas lapangan).
+  - Role yang tersedia: `'kabag'` (monitoring global seluruh kasus, audit *read-only* master data, serta override petugas rujukan), `'admin_pelayanan'` (monitoring global seluruh kasus, edit biodata korban, override petugas rujukan, serta CRUD penuh master data RS/petugas/plotting/user), dan `'petugas'` (akses tugas lapangan sesuai plotting RS).
 
 ### 2.2 Cek Sesi Akun Aktif
 - **Method / Endpoint**: `GET /auth/me`
@@ -138,8 +138,8 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 - **Auth**: Bearer Token
 - **Query Parameter**: Belum didukung pada route aktif. Daftar mengembalikan seluruh kasus yang diizinkan role; frontend lakukan filter tampilan lokal bila diperlukan.
 - **Behavior Role**:
-  - Role `kabag`: Mengembalikan seluruh laporan kasus di database.
-  - Role `petugas`: Otomatis difilter hanya menampilkan kasus yang ditugaskan ke dirinya (`assigned_officer_id = req.user.officerId`).
+  - Role `kabag` dan `admin_pelayanan`: Mengembalikan seluruh laporan kasus di database.
+  - Role `petugas`: Otomatis difilter menampilkan kasus yang ditugaskan kepadanya (`assigned_officer_id = req.user.officerId`), kasus rujukan asal miliknya, dan riwayat episode lintas RS dengan NIK yang sama.
 - **Response 200 OK**:
   ```json
   {
@@ -175,15 +175,15 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   }
   ```
 - **Catatan Frontend**:
-  - `is_overdue` bernilai `1` jika ada visit berstatus `Menunggu` yang jadwalnya sudah lewat dari waktu server saat query dijalankan. Gunakan badge merah di dashboard jika bernilai `1`.
-  - Setiap item sekarang juga memuat `status_pemantauan` (`Belum Dikunjungi`, `Pemantauan Aktif`, `Menunggu Konfirmasi Kondisi`, `Selesai Dipantau`, `Diarsipkan`) beserta `nomor_laporan`, `ruangan_rs`, `jenis_kelamin`, `alamat`, `telepon_korban`, `tgl_laka`, `tgl_masuk`, `kronologi`, `no_pelapor_wa`, dan `sumber_informasi`.
-  - Kasus `status_pemantauan = 'Diarsipkan'` (laka tunggal) tidak punya petugas, visit, SLA, maupun notifikasi. Jangan tampilkan sebagai tugas aktif. Tampilkan badge arsip dan hanya untuk Kabag.
+  - Perhatikan tipe `DECIMAL`: pada JSON MySQL, kolom seperti `hospital_lat` dan `hospital_lng` dapat dikirim sebagai string numerik (mis. `"0.49830000"`). Frontend wajib melakukan konversi/validasi numerik sebelum dipakai menghitung jarak.
+  - `jenis_laka` bersifat teks bebas (`VARCHAR(150) NULL`, default `'Belum Diketahui'`). Tidak ada lagi arsip otomatis untuk laka `'Tunggal'` maupun pelabelan `'Terjamin JR'` otomatis; seluruh laporan baru masuk antrean pemantauan aktif.
   - Setelah kunjungan berstatus terminal (`Selesai`, `Meninggal Dunia`, `Sudah Pulang`), `status_pemantauan` menjadi `Selesai Dipantau` dan tidak ada visit lanjutan.
-  - **Visibilitas petugas:** petugas melihat kasus yang saat ini di-assign kepadanya, kasus yang pernah ia kunjungi atau rujuk, **dan** kasus episode lain milik korban dengan `NIK` 16 digit yang sama (riwayat read-only lintas RS). Aksi tulis (submit kunjungan, update keterjaminan) tetap hanya untuk petugas yang sedang di-assign. `GET /cases/:id` dan `GET /uploads/:filename` memakai aturan akses baca yang sama.
+  - **Visibilitas petugas:** petugas melihat kasus yang saat ini di-assign kepadanya, kasus yang pernah ia kunjungi atau rujuk, **dan** kasus episode lain milik korban dengan `NIK` 16 digit yang sama (riwayat read-only lintas RS). Aksi tulis (submit kunjungan, edit korban, update keterjaminan) tetap hanya untuk petugas yang sedang di-assign (serta `admin_pelayanan` pada endpoint edit kasus). `GET /cases/:id` dan `GET /uploads/:filename` memakai aturan akses baca yang sama.
 
 ### 3.1.1 Lookup Korban Berdasarkan NIK (`GET /cases/lookup-nik/:nik`)
 - **Method / Endpoint**: `GET /cases/lookup-nik/:nik`
-- **Auth**: Bearer Token (Role `kabag` atau `petugas`)
+- **Auth**: Bearer Token (Role `kabag`, `admin_pelayanan`, atau `petugas`)
+- **Rate limit**: Maksimal 60 permintaan per 10 menit per user/IP (`429 Too Many Requests` jika terlampaui).
 - **Validasi**: `:nik` wajib tepat 16 digit angka (`^\d{16}$`); selain itu dibalas `400 Bad Request`.
 - **Kegunaan**: Digunakan oleh form input korban manual (`FormInputKorbanModal`) untuk *auto-fill* identitas korban (nama, umur, jenis kelamin, telepon, alamat, TKP/`kronologi`, tanggal laka, RS terakhir, dan status terakhir) ketika NIK yang sama pernah tercatat sebelumnya.
 - **Response 200 OK (Ditemukan)**:
@@ -297,7 +297,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 
 ### 3.3 Input Kasus Manual (`POST /cases`)
 - **Method / Endpoint**: `POST /cases`
-- **Auth**: Bearer Token (Role `kabag` atau `petugas`)
+- **Auth**: Bearer Token (Role `kabag`, `admin_pelayanan`, atau `petugas`)
 - **Request Body**:
   ```json
   {
@@ -413,17 +413,45 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 
 ---
 
+### 3.5 Edit Biodata & Data Kejadian Korban (`PATCH /cases/:id`)
+- **Method / Endpoint**: `PATCH /cases/:id`
+- **Auth**: Bearer Token (Role `admin_pelayanan`, atau `petugas` yang sedang ter-assign ke kasus tersebut)
+- **Request Body** (partial update):
+  ```json
+  {
+    "nama_korban": "Budi Setiawan",
+    "nik": "1471012345678901",
+    "umur": 34,
+    "jenis_kelamin": "Laki-laki",
+    "telepon_korban": "081234567890",
+    "alamat": "Jl. Sudirman No. 12",
+    "tgl_laka": "29/10/2026",
+    "tgl_masuk": "30/10/2026",
+    "kronologi": "Tabrakan beruntun di Jl. Sudirman",
+    "jenis_laka": "Tabrakan Depan-Belakang",
+    "ruangan_rs": "Ruang Tulip 02",
+    "nomor_laporan": "LP/123/XI/2026"
+  }
+  ```
+- **Aturan**:
+  1. Hanya memperbarui kolom utama pada tabel `cases` (`lokasi_kejadian` di payload dipetakan ke kolom `kronologi`; `usia` dipetakan ke `umur`).
+  2. `tgl_laka` dan `tgl_masuk` mendukung format `DD/MM/YYYY` maupun `YYYY-MM-DD` / ISO (disimpan kanonis `DD/MM/YYYY`).
+  3. Petugas hanya boleh mengubah kasus yang ter-assign kepadanya (`403` jika bukan assignee); `kabag` bersifat *read-only* (`403`); `admin_pelayanan` boleh mengubah seluruh kasus.
+
+---
+
 ## 4. Eksekusi Kunjungan Petugas (`/visits`)
 
-### 4.1 Submit Laporan Kunjungan Fisik (Anti-Fraud GPS)
+### 4.1 Submit Laporan Kunjungan Fisik & Pemantauan (`/visits/:visitId/submit`)
 - **Method / Endpoint**: `POST /visits/:visitId/submit`
 - **Auth**: Bearer Token (Role `petugas`)
 - **Content-Type**: `multipart/form-data`
 - **Form Data Fields**:
   - `case_id` (number/string, Wajib): ID kasus yang bersangkutan.
-  - `lat_petugas` (string/number, Wajib): Koordinat latitude saat petugas submit di RS.
+  - `lat_petugas` (string/number, Wajib): Koordinat latitude saat petugas submit di RS (wajib untuk kunjungan langsung maupun konfirmasi telepon).
   - `lng_petugas` (string/number, Wajib): Koordinat longitude saat petugas submit di RS.
-  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan fisik korban.
+  - `metode_pemantauan` (string, Opsional): `'Kunjungan Langsung'` atau `'Konfirmasi Telepon'` (jika diisi, backend menyimpannya secara kanonis di awal `catatan_kondisi` dengan tag `[Metode: ...]`).
+  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan/pemantauan korban.
   - `status_kondisi_terbaru` (string, Opsional): bila dikirim harus salah satu status berikut; bila kosong status kasus sebelumnya dipakai:
     - `'Rawat Inap'`, `'Luka Ringan'`, `'Luka Berat'` (legacy)
     - `'Masih Dirawat'`
@@ -438,7 +466,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   - `cek_komunikasi_keluarga` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
   - `cek_edukasi_santunan` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
   - `cek_arahan_lp` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
-  - `foto_bukti` (File binary image: `.jpg`, `.jpeg`, `.png`, atau `.webp`, Opsional; maksimal 5 MB). SVG dan format lain ditolak.
+  - `foto_bukti` (File binary image: `.jpg`, `.jpeg`, `.png`, atau `.webp`, 1 foto bukti; maksimal 5 MB, divalidasi dengan pengecekan *magic bytes* di backend). SVG dan format lain ditolak.
 - **Aturan Bisnis Backend**:
   1. Petugas hanya boleh submit kunjungan yang ter-assign ke akunnya (`403 Forbidden` bila bukan).
   2. GPS diperiksa terhadap koordinat RS menggunakan formula Haversine. Bila jarak > `radius_meter` RS, submit tetap diterima dan foto tetap disimpan; respons mengembalikan `is_outside_hospital_radius: true`, `jarak_dari_rs_meter`, `hospital_radius_meter`, dan `verification_alert` untuk verifikasi manual.
@@ -495,9 +523,9 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   }
   ```
 
-### 4.2 Override Petugas Rujukan (Khusus Kabag)
+### 4.2 Override Petugas Rujukan (`PATCH /cases/:caseId/referrals/:referralId/assignee`)
 - **Method / Endpoint**: `PATCH /cases/:caseId/referrals/:referralId/assignee`
-- **Auth**: Bearer Token (Role `kabag` saja)
+- **Auth**: Bearer Token (Role `kabag` atau `admin_pelayanan`)
 - **Request Body**:
   ```json
   { "officer_id": 3 }
@@ -522,39 +550,39 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 
 ### 4.3 Ambil Foto Bukti Kunjungan
 - **Method / Endpoint**: `GET /uploads/:filename` (nilai `foto_bukti_url` dari detail visit)
-- **Auth**: Bearer Token. Kabag boleh membuka semua bukti; petugas hanya bukti pada kasus yang saat ini ter-assign kepadanya.
+- **Auth**: Bearer Token. `kabag` dan `admin_pelayanan` boleh membuka semua bukti; `petugas` hanya bukti pada kasus yang ter-assign kepadanya, kasus yang pernah dirujuk/dikunjunginya, atau episode NIK yang sama.
 - **Frontend**: Fetch sebagai `blob` dengan header `Authorization`, lalu gunakan object URL untuk pratinjau. URL tidak dapat langsung dipakai pada atribut `<img>` karena browser tidak mengirim Bearer token secara otomatis.
-- **Error**: `401` tanpa token, `403` bukan pemilik tugas/kabag, `404` data atau file bukti tidak ada.
+- **Error**: `401` tanpa token, `403` bukan pemilik tugas/kabag/admin_pelayanan, `404` data atau file bukti tidak ada.
 
 ---
 
-## 5. Master Data (tulis khusus role `kabag`)
+## 5. Master Data (tulis khusus role `admin_pelayanan`)
 
-Semua endpoint berikut memerlukan Bearer Token. Endpoint GET rumah sakit/petugas dan plotting memerlukan login (keduanya boleh dibaca petugas dan Kabag); semua perubahan rumah sakit/petugas/plotting/user hanya role `kabag`, dengan dua pengecualian untuk petugas (lihat 5.2 dan 5.4).
+Semua endpoint berikut memerlukan Bearer Token. Endpoint `GET` rumah sakit/petugas dan plotting dapat dibaca seluruh akun terautentikasi (`kabag`, `admin_pelayanan`, `petugas`); semua perubahan rumah sakit, petugas, plotting, dan manajemen user hanya diizinkan untuk role `admin_pelayanan` (**`kabag` bersifat *read-only* pada master data**), dengan dua pengecualian untuk update mandiri (`PUT /officers/:id` nomor telepon untuk `petugas`, serta `PUT /users/:id` ganti `password` sendiri untuk `kabag` & `petugas`).
 
 ### 5.1 Rumah Sakit (`/hospitals`)
-- `GET /hospitals` -> Default hanya RS aktif. Kabag dapat meminta `?include_inactive=true` untuk menyertakan RS nonaktif. Respons `{ success, data: Hospital[] }`.
-- `POST /hospitals` -> Body wajib `nama_rs`, `latitude`, `longitude`, `radius_meter`; `alamat` opsional. `201` dengan objek `data`; `409` bila nama duplikat.
-- `PUT /hospitals/:id` -> Update penuh: `nama_rs`, `latitude`, `longitude`, `radius_meter` wajib; `alamat` opsional (kosong mengosongkan alamat), `is_active` boolean opsional. `200` objek `data`; `404` tidak ada; `409` nama duplikat.
-- `DELETE /hospitals/:id` -> Soft-delete (set `is_active=0`), bukan hapus fisik. `200` atau `404`.
+- `GET /hospitals` -> Default hanya RS aktif. `kabag` dan `admin_pelayanan` dapat meminta `?include_inactive=true` untuk menyertakan RS nonaktif. Respons `{ success, data: Hospital[] }`.
+- `POST /hospitals` -> `admin_pelayanan`. Body wajib `nama_rs`, `latitude`, `longitude`, `radius_meter`; `alamat` opsional. `201` dengan objek `data`; `409` bila nama duplikat.
+- `PUT /hospitals/:id` -> `admin_pelayanan`. Update penuh: `nama_rs`, `latitude`, `longitude`, `radius_meter` wajib; `alamat` opsional (kosong mengosongkan alamat), `is_active` boolean opsional. `200` objek `data`; `404` tidak ada; `409` nama duplikat.
+- `DELETE /hospitals/:id` -> `admin_pelayanan`. Soft-delete (set `is_active=0`), bukan hapus fisik. `200` atau `404`.
 
 ### 5.2 Petugas Jasa Raharja (`/officers`)
-- `GET /officers` -> Default petugas aktif; Kabag dapat memakai `?include_inactive=true`. Respons berisi data petugas ditambah `username`, `role`, `akun_aktif` bila akun tertaut.
+- `GET /officers` -> Default petugas aktif; `kabag` dan `admin_pelayanan` dapat memakai `?include_inactive=true`. Respons berisi data petugas ditambah `username`, `role`, `akun_aktif` bila akun tertaut.
 - `GET /officers/:id` -> Detail petugas (login; dapat membaca data petugas nonaktif), `404` bila tidak ada.
-- `POST /officers` -> Kabag. Body wajib `nama`; opsional `nip`, `jabatan`, `telepon`, `email`, `wilayah`. `201`; `409` NIP/email duplikat.
-- `PUT /officers/:id` -> Kabag. Partial update field petugas dan/atau boolean `is_active`. Menonaktifkan petugas juga menonaktifkan akun tertaut. `200` atau `404`. **Petugas juga boleh memanggil endpoint ini untuk profil dirinya sendiri** (misalnya `telepon`), tetapi tidak boleh mengirim `is_active` dan tidak boleh mengubah petugas lain (`403`).
-- `DELETE /officers/:id` -> Soft-delete petugas dan menonaktifkan akun tertaut. `200` atau `404`.
+- `POST /officers` -> `admin_pelayanan`. Body wajib `nama`; opsional `nip`, `jabatan`, `telepon`, `email`, `wilayah`. `201`; `409` NIP/email duplikat.
+- `PUT /officers/:id` -> `admin_pelayanan`. Partial update field petugas dan/atau boolean `is_active`. Menonaktifkan maupun mengaktifkan kembali petugas otomatis menyinkronkan status `users.is_active` pada akun tertaut. `200` atau `404`. **Petugas juga boleh memanggil endpoint ini untuk profil dirinya sendiri** (misalnya `telepon`), tetapi tidak boleh mengirim `is_active` dan tidak boleh mengubah petugas lain (`403`).
+- `DELETE /officers/:id` -> `admin_pelayanan`. Soft-delete petugas dan menonaktifkan akun tertaut. `200` atau `404`.
 
 ### 5.3 Plotting Penugasan Petugas ke RS (`/officers/:id/hospitals`)
 - `GET /officers/:id/hospitals` -> Login; daftar plotting aktif. `404` jika petugas tidak ada.
-- `POST /officers/:officerId/hospitals` -> Kabag. Body `hospital_id` wajib, `is_primary` opsional (default `false`). `201` untuk relasi baru, `200` untuk reaktivasi/update; respons memuat `data` plotting.
-- `DELETE /officers/:officerId/hospitals/:hospitalId` -> Kabag; menonaktifkan relasi (`ended_at` diisi, riwayat dipertahankan), `200` atau `404`.
+- `POST /officers/:officerId/hospitals` -> `admin_pelayanan`. Body `hospital_id` wajib, `is_primary` opsional (default `false`). `201` untuk relasi baru, `200` untuk reaktivasi/update; respons memuat `data` plotting.
+- `DELETE /officers/:officerId/hospitals/:hospitalId` -> `admin_pelayanan`; menonaktifkan relasi (`ended_at` diisi, riwayat dipertahankan), `200` atau `404`.
 
 ### 5.4 Manajemen User Akun (`/users`)
-Semua endpoint memerlukan role `kabag`, kecuali `PUT /users/:id` yang juga boleh dipakai petugas **hanya untuk mengganti `password` akunnya sendiri** (`403` bila menyentuh akun lain atau mengirim `role`, `officer_id`, `is_active`). Frontend tidak perlu dan tidak boleh memakai kredensial Kabag untuk mengganti password petugas.
+Endpoint `GET` dapat diakses oleh `kabag` dan `admin_pelayanan`. Endpoint `POST` dan `DELETE` khusus `admin_pelayanan`. `PUT /users/:id` dapat dipakai `admin_pelayanan` secara penuh, atau dipakai `kabag`/`petugas` **hanya untuk mengganti `password` akunnya sendiri** (`403` bila menyentuh akun lain atau mengirim `role`, `officer_id`, `is_active`). Frontend tidak perlu dan tidak boleh memakai kredensial lain untuk mengganti password sendiri.
 - `GET /users` -> Daftar akun, termasuk field petugas tertaut; password hash tidak dikirim.
-- `POST /users` -> Body wajib `username`, `password`; `role` opsional (default `petugas`). Untuk `role: 'petugas'`, `officer_id` wajib dan harus petugas aktif; untuk Kabag boleh `null`. `201`; `409` username duplikat.
-- `PUT /users/:id` -> Update parsial `password`, `role`, `officer_id`, `is_active`. Tidak bisa menonaktifkan akun Kabag sendiri. `200`/`404`.
+- `POST /users` -> Body wajib `username`, `password`; `role` opsional (`'kabag'`, `'admin_pelayanan'`, `'petugas'`, default `'petugas'`). Untuk `role: 'petugas'`, `officer_id` wajib dan harus petugas aktif; untuk `kabag` / `admin_pelayanan` boleh `null`. `201`; `409` username duplikat.
+- `PUT /users/:id` -> Update parsial `password`, `role`, `officer_id`, `is_active`. Tidak bisa menonaktifkan akun sendiri. `200`/`404`.
 - `DELETE /users/:id` -> Soft-disable akun (`is_active=0`), tidak menghapus fisik; tidak bisa menonaktifkan akun sendiri. `200`/`404`.
 
 ---

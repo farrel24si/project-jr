@@ -492,8 +492,8 @@ export default function KabagOfficerPerformance() {
             { item: 'Konfirmasi Kondisi Medis dengan Dokter/Perawat', checked: true }
           ],
           catatanTindakLanjut: v.kunjunganPertama.catatanTindakLanjut || 'Lakukan pemantauan berkala maksimal 3 hari kemudian.',
-          fotoDokumentasi: v.kunjunganPertama.foto || v.kunjunganPertama.fotoKunjungan || null,
-          koordinat: v.kunjunganPertama.koordinat || v.kunjunganPertama.gps || { lat: -0.9471, lng: 100.4172, address: v.rumahSakit },
+          fotoDokumentasi: v.kunjunganPertama.fotoUrl || v.kunjunganPertama.foto || v.kunjunganPertama.fotoKunjungan || null,
+          koordinat: v.kunjunganPertama.koordinat || v.kunjunganPertama.gps || (v.kunjunganPertama.latitude && v.kunjunganPertama.longitude ? { lat: v.kunjunganPertama.latitude, lng: v.kunjunganPertama.longitude, address: v.rumahSakit } : null),
           isLate: Boolean(fSla.wasLate),
           slaStatus: fSla.wasLate ? 'Terlambat' : 'Tepat Waktu'
         });
@@ -530,8 +530,8 @@ export default function KabagOfficerPerformance() {
             { item: 'Pengecekan Estimasi Tanggal Keluar RS', checked: true }
           ],
           catatanTindakLanjut: a.catatanTindakLanjut || a.tindakLanjut || 'Monitoring rutin sesuai jadwal.',
-          fotoDokumentasi: a.foto || a.fotoDokumentasi || null,
-          koordinat: a.koordinat || a.gps || { lat: -0.9471, lng: 100.4172, address: v.rumahSakit },
+          fotoDokumentasi: a.fotoUrl || a.foto || a.fotoDokumentasi || null,
+          koordinat: a.koordinat || a.gps || (a.latitude && a.longitude ? { lat: a.latitude, lng: a.longitude, address: v.rumahSakit } : null),
           isLate: Boolean(a.terlambat || a.wasLate),
           slaStatus: (a.terlambat || a.wasLate) ? 'Terlambat' : 'Tepat Waktu'
         });
@@ -1601,23 +1601,31 @@ export default function KabagOfficerPerformance() {
                             <strong className="text-slate-900">Titik Koordinat GPS Terverifikasi</strong>
                           </div>
 
-                          <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1 font-mono text-[11px] text-slate-600">
-                            <div>Latitude: <strong className="text-slate-800">{curVisit.koordinat?.lat || '-0.9471'}</strong></div>
-                            <div>Longitude: <strong className="text-slate-800">{curVisit.koordinat?.lng || '100.4172'}</strong></div>
-                            <div className="font-sans text-[10px] text-slate-500 pt-1 border-t border-slate-100">
-                              Lokasi: {curVisit.koordinat?.address || selectedVisitModalData.rumahSakit}
-                            </div>
-                          </div>
+                          {curVisit.koordinat?.lat && curVisit.koordinat?.lng ? (
+                            <>
+                              <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1 font-mono text-[11px] text-slate-600">
+                                <div>Latitude: <strong className="text-slate-800">{curVisit.koordinat.lat}</strong></div>
+                                <div>Longitude: <strong className="text-slate-800">{curVisit.koordinat.lng}</strong></div>
+                                <div className="font-sans text-[10px] text-slate-500 pt-1 border-t border-slate-100">
+                                  Lokasi: {curVisit.koordinat?.address || selectedVisitModalData.rumahSakit}
+                                </div>
+                              </div>
 
-                          <a
-                            href={`https://www.google.com/maps?q=${curVisit.koordinat?.lat || -0.9471},${curVisit.koordinat?.lng || 100.4172}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0A3981] transition-colors"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Buka di Google Maps</span>
-                          </a>
+                              <a
+                                href={`https://www.google.com/maps?q=${curVisit.koordinat.lat},${curVisit.koordinat.lng}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0A3981] transition-colors"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Buka di Google Maps</span>
+                              </a>
+                            </>
+                          ) : (
+                            <p className="text-xs text-slate-500 bg-white p-2.5 rounded-lg border border-slate-200">
+                              Koordinat GPS belum tersedia.
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>

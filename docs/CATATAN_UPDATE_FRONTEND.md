@@ -1,16 +1,16 @@
 # Catatan Update Frontend (SIMKOR-LAKA Jasa Raharja)
 
-**Tanggal**: 5 Desember 2026  
-**Cakupan**: Perubahan murni pada sisi **Frontend** (`frontend/src/`). Tidak ada perubahan pada `backend/` maupun `bot/`.
+**Tanggal**: 5 Desember 2026 (Diperbarui & Terintegrasi Backend)
+**Cakupan**: Frontend (`frontend/src/`) serta integrasi penuh dengan Backend MySQL (`backend/`) untuk autentikasi JWT `admin_pelayanan`, CRUD master data, dan persistensi edit korban (`PATCH /api/cases/:id`).
 
 ---
 
 ## 1. Peran & Halaman Baru: Bagian Pelayanan (`admin_pelayanan`)
 
-- **Akun & Autentikasi Lokal**:
-  - Email: `pelayanan@jasaraharja.co.id` | Sandi awal: `pelayanan123` (`frontend/src/context/AuthContext.jsx`, `frontend/src/pages/LoginPage.jsx`).
-  - Dukungan sesi lokal (`local-pelayanan-token`) serta pengecualian event `jr_auth_expired` untuk token lokal `local-*` agar sesi tidak ter-logout saat API backend merespons `401` (`frontend/src/services/api.js`, `frontend/src/context/AuthContext.jsx`).
-  - Mendukung pembaruan nomor HP dan kata sandi melalui menu **Akun Saya** (`frontend/src/pages/kabag/KabagProfilePage.jsx`).
+- **Akun & Autentikasi MySQL JWT**:
+  - Role `admin_pelayanan` kini resmi terdaftar pada tabel `users` MySQL (`ENUM('kabag','admin_pelayanan','petugas')`) dan diautentikasi memakai token JWT asli (`backend/scripts/seed-pelayanan.js` untuk provisioning akun).
+  - Token lokal `local-pelayanan-token` dan sandi hardcode di frontend telah dihapus seluruhnya demi keamanan (`frontend/src/context/AuthContext.jsx`, `frontend/src/services/api.js`).
+  - Mendukung pembaruan nomor HP (khusus akun petugas tertaut) dan kata sandi via `PUT /api/users/:id` melalui menu **Akun Saya** (`frontend/src/pages/kabag/KabagProfilePage.jsx`).
 - **Routing & Navigasi**:
   - Rute khusus `/pelayanan`, `/pelayanan/korban`, `/pelayanan/petugas`, dan `/pelayanan/profil` dengan menu sidebar **Dashboard**, **Daftar Korban**, **Data Petugas**, dan **Akun Saya** (`frontend/src/App.jsx`, `frontend/src/components/layout/Sidebar.jsx`).
   - Rute `/pelayanan/kinerja` dan `/pelayanan/kinerja-petugas/:id` dialihkan ke `/pelayanan/korban` agar akun Pelayanan tidak diarahkan ke halaman evaluasi SLA.
@@ -52,9 +52,9 @@
   - Tab **Kartu Profil** dihapus.
   - Pada akun Pelayanan, kolom `STATUS` disembunyikan sehingga susunan tabel menjadi `NO | NAMA PETUGAS | WILAYAH TUGAS | RUMAH SAKIT DITANGANI | TOTAL KORBAN | AKSI`, dengan `whitespace-nowrap` agar header dan wilayah tidak turun baris.
   - Klik nama petugas atau tombol **Daftar Korban** mengarah langsung ke `/pelayanan/korban?officerId=...`.
-- **Fallback 70 Rumah Sakit Riau & Petugas Lokal**:
-  - `INITIAL_HOSPITALS` pada `frontend/src/services/initialDataset.js` diisi lengkap dengan 70 rumah sakit/klinik Provinsi Riau agar direktori RS tetap tampil penuh pada sesi lokal.
-  - Petugas yang ditambahkan secara lokal oleh Pelayanan menyimpan `localPassword` dan `isLocalOfficer` di `frontend/src/services/storageService.js` sehingga dapat login melalui `AuthContext.jsx`.
+- **Master Rumah Sakit & Petugas dari MySQL**:
+  - Daftar rumah sakit (`GET /api/hospitals`) dan penambahan RS/petugas baru kini dimuat dan disimpan langsung ke database MySQL (array statis `INITIAL_HOSPITALS` & `localPassword` dihapus; 69 RS aktif Provinsi Riau disinkronkan via `backend/scripts/import-hospitals-riau.js`).
+  - Fitur **Edit Korban** (`PetugasVictimDetail.jsx`) kini tersimpan permanen ke MySQL via `PATCH /api/cases/:id`.
 - **Sinkronisasi Jumlah Korban**:
   - `officerWorkloads` diseragamkan memakai `storageService.isOfficerAssignedToVictim(off, v, officers)` untuk Kabag dan Pelayanan, serta kartu ke-4 menampilkan **Total Korban** (`victims.length`).
 

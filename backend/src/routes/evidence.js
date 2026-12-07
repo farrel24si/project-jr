@@ -25,17 +25,20 @@ router.get('/:filename', authenticate, async (req, res) => {
     if (!visit) {
       return res.status(404).json({ success: false, message: 'Bukti foto tidak ditemukan.' });
     }
-    if (req.user.role !== 'kabag') {
-      const myOffId = String(req.user.officerId || '');
+    if (!['kabag', 'admin_pelayanan'].includes(req.user.role)) {
+      const officerIdNum = Number(req.user.officerId);
+      if (!Number.isInteger(officerIdNum) || officerIdNum <= 0) {
+        return res.status(403).json({ success: false, message: 'Akses bukti foto ditolak.' });
+      }
       const isAllowedDirect =
-        String(visit.assigned_officer_id || '') === myOffId ||
-        String(visit.visit_officer_id || '') === myOffId;
+        (visit.assigned_officer_id != null && Number(visit.assigned_officer_id) === officerIdNum) ||
+        (visit.visit_officer_id != null && Number(visit.visit_officer_id) === officerIdNum);
       if (!isAllowedDirect) {
         const [[refMatch]] = await pool.execute(
           `SELECT id FROM case_referrals
            WHERE case_id = ? AND (previous_officer_id = ? OR referred_by_officer_id = ?)
            LIMIT 1`,
-          [visit.case_id, req.user.officerId, req.user.officerId]
+          [visit.case_id, officerIdNum, officerIdNum]
         );
         let hasSameNikAccess = false;
         const cleanNik = visit.case_nik ? String(visit.case_nik).trim() : '';
@@ -51,7 +54,7 @@ router.get('/:filename', authenticate, async (req, res) => {
                  OR EXISTS (SELECT 1 FROM case_referrals r_same WHERE r_same.case_id = c_same.id AND (r_same.previous_officer_id = ? OR r_same.referred_by_officer_id = ?))
                )
              LIMIT 1`,
-            [cleanNik, visit.case_id, req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId]
+            [cleanNik, visit.case_id, officerIdNum, officerIdNum, officerIdNum, officerIdNum]
           );
           hasSameNikAccess = Boolean(sameNikMatch);
         }

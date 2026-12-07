@@ -453,18 +453,12 @@ export function buildPatientJourney(victim) {
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isSameHospital(rs, originRs))
     );
 
-    // Resolusi nama petugas yang benar sesuai plotting RS resmi:
-    // RS Syafira Pekanbaru -> Siti Isrizkiah
-    // RS Tabrani -> Syaiful Hidayat
-    // RS Bhayangkara -> Dimas Andaru
     const refTargetOfficer = officerForCurrentRs?.nama ||
-      (isSameHospital(currentRs, 'RS Syafira') ? 'Siti Isrizkiah' : null) ||
       victim.petugasTujuanNama ||
       victim.riwayatRujukan?.[0]?.petugasTujuanNama ||
       'Petugas RS Tujuan';
 
     const refOriginOfficer = officerForOriginRs?.nama ||
-      (isSameHospital(originRs, 'RS Tabrani') ? 'Syaiful Hidayat' : null) ||
       victim.petugasAsalNama ||
       victim.riwayatRujukan?.[0]?.petugasAsalNama ||
       'Petugas RS Asal';

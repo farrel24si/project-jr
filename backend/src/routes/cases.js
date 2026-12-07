@@ -14,12 +14,45 @@ const OPTIONAL_FIELDS = [
 ];
 
 const VALID_KETERJAMINAN = ['Belum Dikonfirmasi', 'Terjamin JR'];
+const EDITABLE_CASE_FIELDS = [
+  'nama_korban', 'nik', 'umur', 'jenis_kelamin', 'alamat', 'telepon_korban',
+  'tgl_laka', 'tgl_masuk', 'kronologi', 'jenis_laka', 'ruangan_rs', 'nomor_laporan'
+];
+
+// Rate limiter sederhana untuk lookup NIK (maks 60 req / 10 menit per user/IP)
+const LOOKUP_WINDOW_MS = 10 * 60 * 1000;
+const LOOKUP_MAX_REQUESTS = 60;
+const lookupRateMap = new Map();
+
+function checkLookupNikRateLimit(req, now = Date.now()) {
+  if (lookupRateMap.size > 5000) {
+    for (const [k, v] of lookupRateMap.entries()) {
+      if (now - v.windowStart > LOOKUP_WINDOW_MS) lookupRateMap.delete(k);
+    }
+  }
+  const key = String(req.user?.userId || req.ip || 'anon');
+  const entry = lookupRateMap.get(key);
+  if (!entry || now - entry.windowStart > LOOKUP_WINDOW_MS) {
+    lookupRateMap.set(key, { count: 1, windowStart: now });
+    return true;
+  }
+  if (entry.count >= LOOKUP_MAX_REQUESTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
 
 function normalizeCaseDateInput(value) {
   if (value === undefined) return undefined;
   if (value === null) return null;
   const trimmed = String(value).trim();
   if (!trimmed) return '';
+  // Dukungan input YYYY-MM-DD (mis. <input type="date">)
+  const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (ymdMatch) {
+    return normalizeDateDDMMYYYY(`${ymdMatch[3]}/${ymdMatch[2]}/${ymdMatch[1]}`);
+  }
   // Dukungan format datetime-local / ISO 8601 dari form UI frontend (misal 2026-11-16T05:30:00.000Z)
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
     const d = new Date(trimmed);
@@ -37,18 +70,97 @@ function validOptionalFields(body) {
   for (const field of ['tgl_laka', 'tgl_masuk', 'tgl_gl']) {
     if (body[field] !== undefined && body[field] !== null && normalizeCaseDateInput(body[field]) === null) return false;
   }
-  if (body.umur !== undefined && (!Number.isInteger(body.umur) || body.umur < 0)) return false;
-  if (body.nik !== undefined && body.nik !== null && !/^\d{16}$/.test(String(body.nik))) return false;
-  if (body.jenis_kelamin !== undefined && body.jenis_kelamin !== null && !['Laki-laki', 'Perempuan'].includes(body.jenis_kelamin)) return false;
-  if (body.jenis_laka !== undefined && !['Tunggal', 'Tidak Tunggal', 'Belum Diketahui'].includes(body.jenis_laka)) return false;
+  if (body.umur !== undefined && body.umur !== null && (!Number.isInteger(body.umur) || body.umur < 0 || body.umur > 150)) return false;
+  if (body.nik !== undefined && body.nik !== null && String(body.nik).trim() !== '' && !/^\d{16}$/.test(String(body.nik).trim())) return false;
+  if (body.jenis_kelamin !== undefined && body.jenis_kelamin !== null && body.jenis_kelamin !== '' && !['Laki-laki', 'Perempuan'].includes(body.jenis_kelamin)) return false;
+  if (body.jenis_laka !== undefined && body.jenis_laka !== null && (typeof body.jenis_laka !== 'string' || body.jenis_laka.trim().length > 150)) return false;
   if (body.status_kondisi !== undefined && !VALID_STATUSES.includes(body.status_kondisi)) return false;
   if (body.status_keterjaminan !== undefined && !VALID_KETERJAMINAN.includes(body.status_keterjaminan)) return false;
   if (body.no_gl !== undefined && body.no_gl !== null && String(body.no_gl).length > 50) return false;
   return true;
 }
 
+function validatePatchCasePayload(body) {
+  if (!body || typeof body !== 'object') {
+    return { error: 'Payload tidak valid.' };
+  }
+  const src = { ...body };
+  if (src.lokasi_kejadian !== undefined && src.kronologi === undefined) {
+    src.kronologi = src.lokasi_kejadian;
+  }
+
+  const updates = {};
+  for (const field of EDITABLE_CASE_FIELDS) {
+    if (src[field] === undefined) continue;
+
+    if (field === 'nama_korban') {
+      const val = typeof src.nama_korban === 'string' ? src.nama_korban.trim() : '';
+      if (!val || val.length > 150) {
+        return { error: 'nama_korban wajib berupa teks non-kosong maksimal 150 karakter.' };
+      }
+      updates.nama_korban = val;
+    } else if (field === 'nik') {
+      if (src.nik === null || String(src.nik).trim() === '') {
+        updates.nik = null;
+      } else {
+        const cleanNik = String(src.nik).trim();
+        if (!/^\d{16}$/.test(cleanNik)) {
+          return { error: 'NIK harus terdiri dari 16 digit angka.' };
+        }
+        updates.nik = cleanNik;
+      }
+    } else if (field === 'umur') {
+      if (src.umur === null || src.umur === '') {
+        updates.umur = null;
+      } else {
+        const n = typeof src.umur === 'number' ? src.umur : Number(String(src.umur).trim());
+        if (!Number.isInteger(n) || n < 0 || n > 150) {
+          return { error: 'umur harus berupa bilangan bulat antara 0 sampai 150.' };
+        }
+        updates.umur = n;
+      }
+    } else if (field === 'jenis_kelamin') {
+      if (src.jenis_kelamin === null || src.jenis_kelamin === '') {
+        updates.jenis_kelamin = null;
+      } else if (!['Laki-laki', 'Perempuan'].includes(src.jenis_kelamin)) {
+        return { error: 'jenis_kelamin harus Laki-laki atau Perempuan.' };
+      } else {
+        updates.jenis_kelamin = src.jenis_kelamin;
+      }
+    } else if (field === 'tgl_laka' || field === 'tgl_masuk') {
+      const normalized = normalizeCaseDateInput(src[field]);
+      if (src[field] !== null && normalized === null) {
+        return { error: `Format ${field} tidak valid. Gunakan DD/MM/YYYY atau YYYY-MM-DD.` };
+      }
+      updates[field] = normalized === '' || normalized === null ? null : normalized;
+    } else if (field === 'jenis_laka') {
+      if (src.jenis_laka === null) {
+        updates.jenis_laka = 'Belum Diketahui';
+      } else if (typeof src.jenis_laka !== 'string' || src.jenis_laka.trim().length > 150) {
+        return { error: 'jenis_laka maksimal 150 karakter.' };
+      } else {
+        updates.jenis_laka = src.jenis_laka.trim() || 'Belum Diketahui';
+      }
+    } else if (field === 'telepon_korban') {
+      const cleanTel = src.telepon_korban === null ? '' : String(src.telepon_korban).trim();
+      if (cleanTel.length > 30) {
+        return { error: 'telepon_korban maksimal 30 karakter.' };
+      }
+      updates.telepon_korban = cleanTel || null;
+    } else {
+      const textVal = src[field] === null ? '' : String(src[field]).trim();
+      if ((field === 'ruangan_rs' && textVal.length > 150) || (field === 'nomor_laporan' && textVal.length > 100)) {
+        return { error: `${field} terlalu panjang.` };
+      }
+      updates[field] = textVal || null;
+    }
+  }
+
+  return { updates };
+}
+
 // POST /api/cases — input kasus manual, tanpa notifikasi WhatsApp.
-router.post('/', authenticate, authorize('kabag', 'petugas'), async (req, res) => {
+router.post('/', authenticate, authorize('kabag', 'admin_pelayanan', 'petugas'), async (req, res) => {
   try {
     const body = req.body || {};
     const hospitalId = Number(body.hospital_id);
@@ -87,18 +199,24 @@ router.post('/', authenticate, authorize('kabag', 'petugas'), async (req, res) =
       assignedOfficer = plot;
     }
 
+    const optionalValues = OPTIONAL_FIELDS.reduce((values, field) => {
+      if (['tgl_laka', 'tgl_masuk', 'tgl_gl'].includes(field) && body[field] !== undefined && body[field] !== null) {
+        return { ...values, [field]: normalizeCaseDateInput(body[field]) };
+      }
+      if (field === 'nik') {
+        const cleanNik = body.nik !== undefined && body.nik !== null ? String(body.nik).trim() : null;
+        return { ...values, nik: cleanNik || null };
+      }
+      return { ...values, [field]: body[field] };
+    }, {});
+
     const result = await insertCaseWithRetry({
-      ...OPTIONAL_FIELDS.reduce((values, field) => ({
-        ...values,
-        [field]: ['tgl_laka', 'tgl_masuk', 'tgl_gl'].includes(field) && body[field] !== undefined && body[field] !== null
-          ? normalizeCaseDateInput(body[field])
-          : body[field]
-      }), {}),
+      ...optionalValues,
       hospital_id: hospital.id,
       rumah_sakit: hospital.nama_rs,
       nama_korban: String(body.nama_korban).trim(),
       waktu_lapor_wa: new Date()
-    }, req.user.role === 'kabag' ? { autoAssign: true } : { assignedOfficer });
+    }, ['kabag', 'admin_pelayanan'].includes(req.user.role) ? { autoAssign: true } : { assignedOfficer });
 
     res.status(201).json({
       success: true,
@@ -111,8 +229,8 @@ router.post('/', authenticate, authorize('kabag', 'petugas'), async (req, res) =
 });
 
 
-// PATCH /api/cases/:caseId/referrals/:referralId/assignee — override petugas rujukan oleh Kabag
-router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize('kabag'), async (req, res) => {
+// PATCH /api/cases/:caseId/referrals/:referralId/assignee — override petugas rujukan oleh Kabag / Admin Pelayanan
+router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize('kabag', 'admin_pelayanan'), async (req, res) => {
   const caseId = Number(req.params.caseId);
   const referralId = Number(req.params.referralId);
   const officerId = Number(req.body?.officer_id);
@@ -183,11 +301,11 @@ router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize(
 
     await conn.commit();
 
-    // Kirim notifikasi DM WhatsApp ke petugas baru hasil override Kabag
+    // Kirim notifikasi DM WhatsApp ke petugas baru secara non-blocking setelah commit
     if (plot.telepon && pendingVisit) {
       const getSocket = req.app && typeof req.app.get === 'function' ? req.app.get('waSocket') : null;
       const sock = typeof getSocket === 'function' ? getSocket() : null;
-      await notifyNewAssignment(sock, {
+      notifyNewAssignment(sock, {
         caseId,
         visitId: pendingVisit.id,
         officerId: plot.id,
@@ -225,7 +343,7 @@ router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize(
 });
 
 // PATCH /api/cases/:id/keterjaminan — update status keterjaminan & data GL
-router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'petugas'), async (req, res) => {
+router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'admin_pelayanan', 'petugas'), async (req, res) => {
   const caseId = Number(req.params.id);
   if (!Number.isInteger(caseId) || caseId <= 0) {
     return res.status(400).json({ success: false, message: 'ID kasus tidak valid.' });
@@ -278,7 +396,8 @@ router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'petugas'), a
     }
 
     if (req.user.role === 'petugas') {
-      if (!req.user.officerId || String(existingCase.assigned_officer_id) !== String(req.user.officerId)) {
+      const officerIdNum = Number(req.user.officerId);
+      if (!Number.isInteger(officerIdNum) || officerIdNum <= 0 || existingCase.assigned_officer_id == null || Number(existingCase.assigned_officer_id) !== officerIdNum) {
         await conn.rollback();
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
       }
@@ -313,14 +432,74 @@ router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'petugas'), a
   }
 });
 
-// GET /api/cases — semua kasus (kabag semua, petugas hanya assigned)
+// PATCH /api/cases/:id — Edit biodata korban (petugas assigned / admin_pelayanan; kabag read-only)
+router.patch('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), async (req, res) => {
+  const caseId = Number(req.params.id);
+  if (!Number.isInteger(caseId) || caseId <= 0) {
+    return res.status(400).json({ success: false, message: 'ID kasus tidak valid.' });
+  }
+
+  const { error, updates } = validatePatchCasePayload(req.body);
+  if (error) {
+    return res.status(422).json({ success: false, message: error });
+  }
+  const updateEntries = Object.entries(updates);
+  if (updateEntries.length === 0) {
+    return res.status(400).json({ success: false, message: 'Tidak ada field biodata yang diubah.' });
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+
+    const [[existingCase]] = await conn.execute(
+      'SELECT id, assigned_officer_id FROM cases WHERE id = ? FOR UPDATE',
+      [caseId]
+    );
+    if (!existingCase) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
+    }
+
+    if (req.user.role === 'petugas') {
+      const officerIdNum = Number(req.user.officerId);
+      if (!Number.isInteger(officerIdNum) || officerIdNum <= 0 || existingCase.assigned_officer_id == null || Number(existingCase.assigned_officer_id) !== officerIdNum) {
+        await conn.rollback();
+        return res.status(403).json({ success: false, message: 'Akses ditolak. Hanya petugas penanggung jawab yang dapat mengedit data korban.' });
+      }
+    }
+
+    const setClauses = updateEntries.map(([field]) => `${field} = ?`);
+    const values = updateEntries.map(([, val]) => val);
+    values.push(caseId);
+
+    await conn.execute(`UPDATE cases SET ${setClauses.join(', ')} WHERE id = ?`, values);
+    const [[updatedCase]] = await conn.execute('SELECT * FROM cases WHERE id = ?', [caseId]);
+    await conn.commit();
+
+    return res.json({ success: true, data: updatedCase });
+  } catch (err) {
+    if (conn) await conn.rollback();
+    console.error('[API] PATCH /cases/:id error:', err);
+    return res.status(500).json({ success: false, message: 'Gagal memperbarui data korban.' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+// GET /api/cases — semua kasus (kabag & admin_pelayanan semua, petugas hanya assigned)
 router.get('/', authenticate, async (req, res) => {
   try {
-    const isKabag = req.user.role === 'kabag';
+    const isGlobalReader = ['kabag', 'admin_pelayanan'].includes(req.user.role);
     const params = [];
 
     let whereClause = '';
-    if (!isKabag) {
+    if (!isGlobalReader) {
+      const officerIdNum = Number(req.user.officerId);
+      if (!Number.isInteger(officerIdNum) || officerIdNum <= 0) {
+        return res.json({ success: true, data: [] });
+      }
       whereClause = `WHERE (
         c.assigned_officer_id = ?
         OR EXISTS (SELECT 1 FROM visits v_own WHERE v_own.case_id = c.id AND v_own.officer_id = ?)
@@ -339,8 +518,8 @@ router.get('/', authenticate, async (req, res) => {
         )
       )`;
       params.push(
-        req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId,
-        req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId
+        officerIdNum, officerIdNum, officerIdNum, officerIdNum,
+        officerIdNum, officerIdNum, officerIdNum, officerIdNum
       );
     }
 
@@ -378,7 +557,13 @@ router.get('/', authenticate, async (req, res) => {
 
 // GET /api/cases/lookup-nik/:nik — lookup read-only data korban terbaru berdasarkan NIK 16 digit
 // Diletakkan di atas GET /:id agar tidak tertangkap sebagai parameter :id.
-router.get('/lookup-nik/:nik', authenticate, authorize('kabag', 'petugas'), async (req, res) => {
+router.get('/lookup-nik/:nik', authenticate, authorize('kabag', 'admin_pelayanan', 'petugas'), async (req, res) => {
+  if (!checkLookupNikRateLimit(req)) {
+    return res.status(429).json({
+      success: false,
+      message: 'Terlalu banyak permintaan pencarian NIK. Silakan coba lagi beberapa saat.'
+    });
+  }
   const nik = String(req.params.nik || '').trim();
   if (!/^\d{16}$/.test(nik)) {
     return res.status(400).json({
@@ -415,7 +600,7 @@ router.get('/lookup-nik/:nik', authenticate, authorize('kabag', 'petugas'), asyn
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const { id } = req.params;
-    const isKabag = req.user.role === 'kabag';
+    const isGlobalReader = ['kabag', 'admin_pelayanan'].includes(req.user.role);
 
     const [[caseData]] = await pool.execute(`
       SELECT c.*,
@@ -466,14 +651,17 @@ router.get('/:id', authenticate, async (req, res) => {
 
     // Petugas boleh melihat kasus yang di-assign kepadanya, kasus yang pernah ia kunjungi/rujuk,
     // ATAU kasus episode lain dengan NIK 16 digit yang sama (read-only history lintas RS)
-    if (!isKabag) {
-      const myOffId = String(req.user.officerId || '');
-      const isCurrentAssignee = String(caseData.assigned_officer_id || '') === myOffId;
-      const hasVisited = visits.some((v) => v.officer_id && String(v.officer_id) === myOffId);
+    if (!isGlobalReader) {
+      const officerIdNum = Number(req.user.officerId);
+      if (!Number.isInteger(officerIdNum) || officerIdNum <= 0) {
+        return res.status(403).json({ success: false, message: 'Akses ditolak.' });
+      }
+      const isCurrentAssignee = caseData.assigned_officer_id != null && Number(caseData.assigned_officer_id) === officerIdNum;
+      const hasVisited = visits.some((v) => v.officer_id != null && Number(v.officer_id) === officerIdNum);
       const hasReferred = referrals.some(
         (r) =>
-          (r.previous_officer_id && String(r.previous_officer_id) === myOffId) ||
-          (r.referred_by_officer_id && String(r.referred_by_officer_id) === myOffId)
+          (r.previous_officer_id != null && Number(r.previous_officer_id) === officerIdNum) ||
+          (r.referred_by_officer_id != null && Number(r.referred_by_officer_id) === officerIdNum)
       );
       let hasSameNikAccess = false;
       const cleanNik = caseData.nik ? String(caseData.nik).trim() : '';
@@ -489,7 +677,7 @@ router.get('/:id', authenticate, async (req, res) => {
                OR EXISTS (SELECT 1 FROM case_referrals r_same WHERE r_same.case_id = c_same.id AND (r_same.previous_officer_id = ? OR r_same.referred_by_officer_id = ?))
              )
            LIMIT 1`,
-          [cleanNik, caseData.id, req.user.officerId, req.user.officerId, req.user.officerId, req.user.officerId]
+          [cleanNik, caseData.id, officerIdNum, officerIdNum, officerIdNum, officerIdNum]
         );
         hasSameNikAccess = Boolean(sameNikRow);
       }
@@ -529,5 +717,12 @@ router.get('/:id', authenticate, async (req, res) => {
     res.status(500).json({ success: false, message: 'Gagal mengambil detail kasus.' });
   }
 });
+
+router._helpers = {
+  validOptionalFields,
+  normalizeCaseDateInput,
+  validatePatchCasePayload,
+  checkLookupNikRateLimit
+};
 
 module.exports = router;

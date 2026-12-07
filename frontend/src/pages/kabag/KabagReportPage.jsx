@@ -173,44 +173,44 @@ export default function KabagReportPage({ embedded = false }) {
   // 1. DAFTAR KORBAN YANG PERLU DITINDAKLANJUTI
   // Strictly only victims with overdue visits or pending SLA requirements (excludes finished victims)
   const overdueVictims = useMemo(() => {
-    return periodVictims.filter((v) => {
+    return periodVictims.reduce((acc, v) => {
       // Jangan memasukkan korban berstatus Selesai
-      if (checkIsFinished(v)) return false;
+      if (checkIsFinished(v)) return acc;
 
       // 1. Kunjungan Pertama: belum ada kunjungan dan sudah melewati SLA 72 jam
       const firstSla = calculateFirstVisitSla(v.tanggalInformasiDiterima, v.kunjunganPertama);
       if (!v.kunjunganPertama) {
         if (firstSla.isOverdue) {
-          v._overdueReason = `Kunjungan awal terlambat ${Math.abs(firstSla.diffHours || 72)} jam`;
-          return true;
+          acc.push({ ...v, _overdueReason: `Kunjungan awal terlambat ${Math.abs(firstSla.diffHours || 72)} jam` });
+          return acc;
         }
         // Jika belum ada kunjungan sama sekali tapi sudah mendekati atau butuh tindakan
         if (firstSla.isWarning) {
-          v._overdueReason = `Menunggu kunjungan awal (${firstSla.description})`;
-          return true;
+          acc.push({ ...v, _overdueReason: `Menunggu kunjungan awal (${firstSla.description})` });
+          return acc;
         }
       }
 
       // 2. Pemantauan Lanjutan: sudah ada kunjungan pertama, evaluasi monitoring interval
       const monSla = calculateMonitoringSla(v);
       if (monSla.isOverdue) {
-        v._overdueReason = monSla.description || 'Pemantauan berkala terlambat (> 3 hari)';
-        return true;
+        acc.push({ ...v, _overdueReason: monSla.description || 'Pemantauan berkala terlambat (> 3 hari)' });
+        return acc;
       }
 
       // 3. Status eksplisit tindak lanjut
       if (v.isOverdue || v.slaStatus === 'TERLAMBAT') {
-        v._overdueReason = v.slaDescription || 'Melewati batas waktu SLA tindak lanjut';
-        return true;
+        acc.push({ ...v, _overdueReason: v.slaDescription || 'Melewati batas waktu SLA tindak lanjut' });
+        return acc;
       }
 
       if (v.masihPerluTindakLanjut && (monSla.isWarning || v.statusTindakLanjut === 'Perlu Pemantauan Lanjutan')) {
-        v._overdueReason = 'Menunggu pelaksanaan tindak lanjut berkala';
-        return true;
+        acc.push({ ...v, _overdueReason: 'Menunggu pelaksanaan tindak lanjut berkala' });
+        return acc;
       }
 
-      return false;
-    });
+      return acc;
+    }, []);
   }, [periodVictims]);
 
   // 2. PERINGKAT KINERJA PETUGAS

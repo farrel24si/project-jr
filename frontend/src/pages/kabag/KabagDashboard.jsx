@@ -327,7 +327,7 @@ export default function KabagDashboard() {
             detail: 'Menunggu Kunjungan (Melewati Batas SLA 72 Jam)'
           });
         }
-        const needsFollowUp = isPendingOverdue || (!hasFirstDone && fSla.isApproaching) || (hasFirstDone && mSla?.isApproaching);
+        const needsFollowUp = isPendingOverdue || (!hasFirstDone && fSla.isWarning) || (hasFirstDone && mSla?.isWarning);
         if (needsFollowUp) {
           perluTindakLanjutItems.push({
             victim: v,

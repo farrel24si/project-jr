@@ -30,12 +30,88 @@ const activeHospitals = [
   ['RS MURNI TEGUH ERIA', 'Jl. KH. Ahmad Dahlan No.163, Kp. Tengah, Sukajadi, Kota Pekanbaru, Riau 28122', 0.5181, 101.4375],
   // Reaktivasi RS Prima Pekanbaru dengan data lama yang dikonfirmasi user.
   // Nama kanonis existing dipertahankan (importer update berdasarkan nama ter-normalisasi).
-  ['RS Prima Pekanbaru', 'Jl. Bima No.1, Delima, Kec. Binawidya, Kota Pekanbaru, Riau 28292', 0.49070000, 101.39950000]
+  ['RS Prima Pekanbaru', 'Jl. Bima No.1, Delima, Kec. Binawidya, Kota Pekanbaru, Riau 28292', 0.49070000, 101.39950000],
+
+  // ── 13 RS Tambahan Kota Pekanbaru ──
+  ['RS BINA KASIH PEKANBARU', 'Jl. KH. Samanhudi No. 3–5, Kel. Sago, Kec. Senapelan, Kota Pekanbaru, Riau 28155', 0.531556, 101.438412],
+  ['RS IBNU SINA PEKANBARU', 'Jl. Melati No. 60, Kel. Harjosari, Kec. Sukajadi, Kota Pekanbaru, Riau 28122', 0.525637, 101.436673],
+  ['RS IBU DAN ANAK ZAINAB - PEKANBARU', 'Jl. Ronggo Warsito No. 1, Kel. Suka Maju, Kec. Sail, Kota Pekanbaru, Riau 28127', 0.514652, 101.460198],
+  ['RS Mata Pekanbaru Eye Center (PBEC)', 'Jl. Soekarno-Hatta No. 236, Kel. Sidomulyo Timur, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28282', 0.485284, 101.419361],
+  ['RS MATA SMEC', 'Jl. Arifin Ahmad No. 92, Kel. Tangkerang Tengah, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28125', 0.481124, 101.438845],
+  ['RS SANSANI - PEKANBARU', 'Jl. Soekarno-Hatta No. 501, Kel. Air Hitam, Kec. Payung Sekaki, Kota Pekanbaru, Riau 28291', 0.506118, 101.419082],
+  ['RS SANTA MARIA - PEKANBARU', 'Jl. Jend. Ahmad Yani No. 68, Kel. Pulau Karam, Kec. Sukajadi, Kota Pekanbaru, Riau 28127', 0.525091, 101.442615],
+  ['RS TK IV 01.07.04 PEKANBARU', 'Jl. Kesehatan No. 2, Kel. Kampung Bandar, Kec. Senapelan, Kota Pekanbaru, Riau 28153', 0.534820, 101.437510],
+  ['RS UNIV RIAU (UNRI)', 'Kampus Bina Widya, Jl. HR. Soebrantas KM 12,5, Kel. Simpang Baru, Kec. Binawidya, Kota Pekanbaru, Riau 28293', 0.478915, 101.380240],
+  ['RSAU dr. Sukirman Lanud Roesmin Nurjadin', 'Jl. Adisucipto, Kel. Sidomulyo Timur, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28289', 0.463110, 101.430180],
+  ['RSD MADANI KOTA PEKANBARU', 'Jl. Garuda Sakti KM 2, Kel. Simpang Baru, Kec. Binawidya, Kota Pekanbaru, Riau 28292', 0.478245, 101.378910],
+  ['RBIA ANDINI PEKANBARU', 'Jl. Tuanku Tambusai No. 55, Kel. Tangkerang Barat, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28124', 0.500890, 101.431650],
+  ['RSUD PETALA BUMI', 'Jl. Dr. Soetomo No. 65, Kel. Sekip, Kec. Lima Puluh, Kota Pekanbaru, Riau 28155', 0.527340, 101.458120],
+
+  // ── Kota Dumai (5) ──
+  ['RS AWAL BROS DUMAI', 'Jl. Jend. Sudirman No. 88, Kel. Bintan, Kec. Dumai Kota, Kota Dumai, Riau 28812', 1.674920, 101.448530],
+  ['RS GRAHA YASMINE', 'Jl. Marlan Jaya, Kel. Bukit Datuk, Kec. Dumai Selatan, Kota Dumai, Riau 28826', 1.658410, 101.444920],
+  ['RS NARAY HOSPITAL', 'Jl. Dr. Wahidin No. 98–99, Kel. Purnama, Kec. Dumai Barat, Kota Dumai, Riau 28823', 1.685210, 101.414320],
+  ['RS PERTAMINA DUMAI', 'Jl. Raya Bukit Datuk, Kel. Bukit Datuk, Kec. Dumai Selatan, Kota Dumai, Riau 28826', 1.662150, 101.443180],
+  ['RSUD KOTA DUMAI', 'Jl. Tanjung Jati No. 4, Kel. Buluh Kasap, Kec. Dumai Timur, Kota Dumai, Riau 28812', 1.678910, 101.455620],
+
+  // ── Kabupaten Bengkalis (5) ──
+  ['RS PERMATA HATI DURI', 'Jl. Jend. Sudirman No. 37, Kel. Gajah Sakti, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.270812, 101.201688],
+  ['RSU MUTIA SARI DURI', 'Jl. Bathin Betuah No. 1A / Jl. Kebun Karet No. 5, Kel. Air Jamban, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.281450, 101.208920],
+  ['RSU THURSINA DURI', 'Jl. Hang Tuah No. 93, Kel. Balik Alam, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.264320, 101.213450],
+  ['RSUD BENGKALIS', 'Jl. Kelapapati Tengah No. 90, Kel. Kelapapati, Kec. Bengkalis, Kab. Bengkalis, Riau 28711', 1.472810, 102.126450],
+  ['UPT BK RSUD KEC. MANDAU D', 'Jl. Stadion No. 10, Kel. Air Jamban, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.289120, 101.215340],
+
+  // ── Kabupaten Rokan Hilir (6) ──
+  ['RS AWAL BROS BAGAN BATU', 'Jl. Lintas Riau – Sumatera Utara No. 88 KM 1, Kepenghuluan Bagan Batu, Kec. Bagan Sinembah, Kab. Rokan Hilir, Riau 28992', 1.703120, 100.408910],
+  ['RS CAHAYA UJUNG TANJUNG', 'Jl. Lintas Riau – Medan RT 024/RW 009, Kepenghuluan Ujung Tanjung, Kec. Tanah Putih, Kab. Rokan Hilir, Riau 28983', 1.625140, 101.007820],
+  ['RS IA ATHAYA MEDIKA', 'Jl. Lintas Riau – Medan RT 021/RW 008, Kepenghuluan Ujung Tanjung, Kec. Tanah Putih, Kab. Rokan Hilir, Riau 28953', 1.627607, 101.009838],
+  ['RS IBUNDA - BAGAN BATU', 'Jl. Lintas Riau KM 4, Kel. Bahtera Makmur Kota, Kec. Bagan Sinembah, Kab. Rokan Hilir, Riau 28992', 1.688450, 100.432110],
+  ['RSU INDAH BAGAN BATU', 'Jl. Jend. Sudirman KM 02, Kel. Bahtera Makmur Kota, Kec. Bagan Sinembah, Kab. Rokan Hilir, Riau 28992', 1.696120, 100.418540],
+  ['RSUD DR. RM PRATOMO BAGAN SIAPI API', 'Jl. Pahlawan No. 13, Kel. Bagan Timur, Kec. Bangko, Kab. Rokan Hilir, Riau 28912', 2.155840, 100.812450],
+
+  // ── Kabupaten Rokan Hulu (4) ──
+  ['RS AWAL BROS UJUNG BATU - KAB. ROHUL', 'Jl. Jend. Sudirman No. 314, Desa Ngaso, Kec. Ujung Batu, Kab. Rokan Hulu, Riau 28554', 0.718450, 100.539120],
+  ['RS AZ-ZAHRA', 'Jl. Rambutan No. 3, RK Harapan, Kel. Ujung Batu, Kec. Ujung Batu, Kab. Rokan Hulu, Riau 28554', 0.721340, 100.536890],
+  ['RS SURYA INSANI - PASIR PANGARAIAN', 'Jl. Diponegoro KM 4, Kel. Pasir Pengaraian, Kec. Rambah, Kab. Rokan Hulu, Riau 28557', 0.865410, 100.312890],
+  ['RSUD ROKAN HULU', 'Jl. Syekh Ismail, Desa Pematang Berangan, Kec. Rambah (Pasir Pengaraian), Kab. Rokan Hulu, Riau 28557', 0.871230, 100.305120],
+
+  // ── Kabupaten Kampar (5) ──
+  ['RS MESRA SIAK HULU KAMPAR - PEKANBARU', 'Jl. Raya Pasir Putih No. 3 A–C, Desa Tanah Merah, Kec. Siak Hulu, Kab. Kampar, Riau 28284', 0.448910, 101.464120],
+  ['RS NURLIMA', 'Jl. Raya Lintas Pekanbaru – Teluk Kuantan KM 62, Kec. Kampar Kiri, Kab. Kampar, Riau 28471', 0.024150, 101.218450],
+  ['RS PELITA', 'Jl. Raya Pekanbaru – Sungai Pagar RT 001/RW 001, Desa Lubuk Sakat, Kec. Perhentian Raja, Kab. Kampar, Riau 28462', 0.334120, 101.398450],
+  ['RS TANDUN', 'Jl. Raya Tandun, Desa Talang Danto, Kec. Tapung Hulu, Kab. Kampar, Riau 28464', 0.568120, 100.724510],
+  ['RSUD BANGKINANG', 'Jl. Lingkar Luar Bangkinang – Batu Belah KM 01, Kel. Kumantan, Kec. Bangkinang Kota, Kab. Kampar, Riau 28463', 0.338910, 101.038120],
+
+  // ── Kabupaten Pelalawan (4) ──
+  ['RS AMALIA MEDIKA', 'Jl. Maharaja Indra No. 433, Kel. Pangkalan Kerinci Kota, Kec. Pangkalan Kerinci, Kab. Pelalawan, Riau 28353', 0.395120, 101.861450],
+  ['RS EFARINA - PELALAWAN', 'Jl. Lintas Timur Sumatera No. 1, Kec. Pangkalan Kerinci, Kab. Pelalawan, Riau 28654', 0.399510, 101.857890],
+  ['RS MEDICARE SOREK', 'Jl. Datuk Laksamana, Kel. Sorek Satu, Kec. Pangkalan Kuras, Kab. Pelalawan, Riau 28382', 0.118450, 102.075120],
+  ['RSUD SELASIH KABUPATEN PELALAWAN', 'Jl. Rumah Sakit No. 01, Kec. Pangkalan Kerinci, Kab. Pelalawan, Riau 28654', 0.412340, 101.851230],
+
+  // ── Kabupaten Indragiri Hulu (3) ──
+  ['RS KASIH IBU RENGAT', 'Jl. Azki Aris, Kel. Sekip Hulu, Kec. Rengat, Kab. Indragiri Hulu, Riau 29314', -0.376890, 102.539120],
+  ['RS MUIZZAH', 'Jl. Lintas Timur Belilas, Kel. Pangkalan Kasai, Kec. Seberida, Kab. Indragiri Hulu, Riau 29371', -0.531240, 102.415680],
+  ['RSUD INDRASARI RENGAT', 'Jl. Lintas Timur Sumatera, Desa Pematang Reba, Kec. Rengat Barat, Kab. Indragiri Hulu, Riau 29351', -0.395120, 102.441230],
+
+  // ── Kabupaten Indragiri Hilir (4) ──
+  ['RS 3M PLUS', 'Jl. Lingkar II, Kel. Tembilahan Kota, Kec. Tembilahan, Kab. Indragiri Hilir, Riau 29214', -0.318910, 103.151230],
+  ['RSUD RAJA MUSA SEI GUNTUNG', 'Jl. Tunas Harapan, Kel. Tagaraja (Sungai Guntung), Kec. Kateman, Kab. Indragiri Hilir, Riau 29255', 0.291230, 103.605410],
+  ['RSUD TENGKU SULUNG', 'Jl. Penunjang, Kel. Pulau Kijang, Kec. Reteh, Kab. Indragiri Hilir, Riau 29273', -0.696812, 103.189062],
+  ['UPTD RSUD PURI HUSADA', 'Jl. Veteran No. 52, Kel. Tembilahan Hilir, Kec. Tembilahan, Kab. Indragiri Hilir, Riau 29281', -0.323318, 103.164131],
+
+  // ── Kabupaten Siak (3) ──
+  ['KLINIK HORPINTA MEDICAL CENTER', 'Jl. Simpang Libo Baru KM 77 (arah Waduk Road), Kampung Telaga Sam-Sam, Kec. Kandis, Kab. Siak, Riau 28686', 0.931240, 101.215680],
+  ['RSUD Kelas D TUALANG', 'Jl. Raya Perawang – Minas KM 10, Kel. Perawang Barat, Kec. Tualang, Kab. Siak, Riau 28772', 0.668910, 101.584120],
+  ['RSUD T. RAFIAN SIAK', 'Jl. Raja Kecik No. 1, Kel. Kampung Dalam, Kec. Siak, Kab. Siak, Riau 28671', 0.795120, 102.048910],
+
+  // ── Kabupaten Kuantan Singingi & Kepulauan Meranti (3) ──
+  ['KLINIK UTAMA KUANTAN MEDIKA, KAB. KUANSING', 'Jl. Tuanku Tambusai No. 86, Desa Koto Taluk, Kec. Kuantan Tengah, Kab. Kuantan Singingi, Riau 29566', -0.531240, 101.564120],
+  ['RSUD TELUK KUANTAN', 'Jl. Kesehatan No. 1, Desa Sungai Jering, Kec. Kuantan Tengah, Kab. Kuantan Singingi, Riau 29566', -0.510812, 101.541188],
+  // Entri DB eksisting `UPT RSUD PEMERINTAH KAF` dipetakan ke UPT RSUD Kab. Kepulauan Meranti.
+  ['UPT RSUD PEMERINTAH KAF', 'Jl. Dorak, Desa Banglas, Kec. Tebing Tinggi, Kab. Kepulauan Meranti, Riau 28753', 0.998450, 102.718910]
 ].map(([nama_rs, alamat, latitude, longitude]) => ({ nama_rs, alamat, latitude, longitude, is_active: 1 }));
 
-const inactiveNames = [
-  'RS 3M PLUS', 'KLINIK HORPINTA MEDICAL CENTER', 'KLINIK UTAMA KUANTAN MEDIKA, KAB. KUANSING', 'RS AMALIA MEDIKA', 'RS AWAL BROS BAGAN BATU', 'RS AWAL BROS DUMAI', 'RS AWAL BROS UJUNG BATU - KAB. ROHUL', 'RS AZ-ZAHRA', 'RS BINA KASIH PEKANBARU', 'RS CAHAYA UJUNG TANJUNG', 'RS EFARINA - PELALAWAN', 'RS GRAHA YASMINE', 'RS IA ATHAYA MEDIKA', 'RS IBNU SINA PEKANBARU', 'RS IBU DAN ANAK ZAINAB - PEKANBARU', 'RS IBUNDA - BAGAN BATU', 'RS KASIH IBU RENGAT', 'RS Mata Pekanbaru Eye Center (PBEC)', 'RS MATA SMEC', 'RS MEDICARE SOREK', 'RS MESRA SIAK HULU KAMPAR - PEKANBARU', 'RS MUIZZAH', 'RS NARAY HOSPITAL', 'RS NURLIMA', 'RS PELITA', 'RS PERMATA HATI DURI', 'RS PERTAMINA DUMAI', 'RS SANSANI - PEKANBARU', 'RS SANTA MARIA - PEKANBARU', 'RS SURYA INSANI - PASIR PANGARAIAN', 'RS TANDUN', 'RS TK IV 01.07.04 PEKANBARU', 'RS UNIV RIAU (UNRI)', 'RSAU dr. Sukirman Lanud Roesmin Nurjadin', 'RSD MADANI KOTA PEKANBARU', 'RBIA ANDINI PEKANBARU', 'RSU INDAH BAGAN BATU', 'RSU MUTIA SARI DURI', 'RSU THURSINA DURI', 'RSUD BANGKINANG', 'RSUD BENGKALIS', 'RSUD DR. RM PRATOMO BAGAN SIAPI API', 'RSUD INDRASARI RENGAT', 'RSUD Kelas D TUALANG', 'RSUD KOTA DUMAI', 'RSUD PETALA BUMI', 'RSUD RAJA MUSA SEI GUNTUNG', 'RSUD ROKAN HULU', 'RSUD SELASIH KABUPATEN PELALAWAN', 'RSUD T. RAFIAN SIAK', 'RSUD TELUK KUANTAN', 'RSUD TENGKU SULUNG', 'UPT BK RSUD KEC. MANDAU D', 'UPT RSUD PEMERINTAH KAF', 'UPTD RSUD PURI HUSADA'
-];
+const inactiveNames = [];
 // Catatan: entri generik `RS AB HANGTUAH` sengaja tidak diimpor karena `Hangtuah`
 // sudah dikonfirmasi sebagai `RS AWAL BROS HANGTUAH` (Jl. Hangtuah No.121).
 const inactiveHospitals = inactiveNames.map((nama_rs) => ({ nama_rs, alamat: null, latitude: null, longitude: null, is_active: 0 }));
@@ -49,7 +125,7 @@ const officerTargets = [
 ];
 
 async function main() {
-  if (hospitals.length !== 69 || activeHospitals.length !== 14 || inactiveHospitals.length !== 55) throw new Error('Daftar RS tidak valid.');
+  if (hospitals.length !== 69 || activeHospitals.length !== 69 || inactiveHospitals.length !== 0) throw new Error('Daftar RS tidak valid.');
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -99,7 +175,7 @@ async function main() {
 
     if (dryRun) await conn.rollback(); else await conn.commit();
     console.log(`${dryRun ? 'DRY RUN' : 'IMPORT'}: inserted=${inserted}, updated=${updated}`);
-    console.log('Expected managed hospitals: total=69, active=14, inactive=55');
+    console.log('Expected managed hospitals: total=69, active=69, inactive=0');
     if (!dryRun) {
       const [currentHospitals] = await conn.query('SELECT nama_rs, is_active FROM hospitals');
       const managedNames = new Set(hospitals.map((hospital) => normalizeNamaRs(hospital.nama_rs)));

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 export function getOfficerAvatar(officer) {
   if (!officer) return '';
@@ -34,7 +34,13 @@ export default function OfficerAvatar({
   className = '',
 }) {
   const [imgError, setImgError] = useState(false);
-  const avatarSrc = !imgError ? getOfficerAvatar(officer) : '';
+  const rawAvatarSrc = getOfficerAvatar(officer);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [rawAvatarSrc]);
+
+  const avatarSrc = !imgError ? rawAvatarSrc : '';
   const initials = getOfficerInitials(officer?.nama);
 
   if (avatarSrc) {
