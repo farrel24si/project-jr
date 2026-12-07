@@ -28,7 +28,6 @@ import {
   Activity,
   User,
   ShieldAlert,
-  Trash2,
   Lock,
   Edit3,
   X
@@ -75,16 +74,91 @@ export default function PetugasVictimDetail() {
   const [selectedVisitForDetail, setSelectedVisitForDetail] = useState(null);
   const [transitionModalOpen, setTransitionModalOpen] = useState(false);
   const [transitionModalType, setTransitionModalType] = useState('RAWAT_LANJUTAN');
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isEditVictimModalOpen, setIsEditVictimModalOpen] = useState(false);
+  const [editVictimForm, setEditVictimForm] = useState({
+    nama: '',
+    nik: '',
+    usia: '',
+    telepon: '',
+    alamat: '',
+    lokasiKejadian: '',
+    tanggalKecelakaan: '',
+    tanggalMasukRs: ''
+  });
+  const [editVictimError, setEditVictimError] = useState('');
   const [isEditMdModalOpen, setIsEditMdModalOpen] = useState(false);
   const [editMdDate, setEditMdDate] = useState('');
   const [editMdTime, setEditMdTime] = useState('');
   const [editMdError, setEditMdError] = useState('');
 
-  const handleDeleteVictim = () => {
+  const toDateInputValue = (val) => {
+    const str = String(val || '').trim();
+    const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : '';
+  };
+
+  const openEditVictimModal = () => {
     if (!victim) return;
-    storageService.deleteVictim(victim.id || id, victim);
-    navigate('/petugas/korban', { replace: true });
+    const rawPhone = victim?.telepon && victim.telepon !== '—' ? victim.telepon : (victim?.telepon_korban || '');
+    setEditVictimForm({
+      nama: victim.nama || '',
+      nik: victim.nik && victim.nik !== '—' ? String(victim.nik) : '',
+      usia: victim.usia !== null && victim.usia !== undefined && victim.usia !== '' ? String(victim.usia) : '',
+      telepon: rawPhone,
+      alamat: victim.alamat && victim.alamat !== '—' ? victim.alamat : '',
+      lokasiKejadian: victim.lokasiKejadian && victim.lokasiKejadian !== '—' ? victim.lokasiKejadian : '',
+      tanggalKecelakaan: toDateInputValue(victim.tanggalKecelakaan),
+      tanggalMasukRs: toDateInputValue(victim.tanggalMasukRs || victim.tanggalInformasiDiterima)
+    });
+    setEditVictimError('');
+    setIsEditVictimModalOpen(true);
+  };
+
+  const handleSaveEditVictim = (e) => {
+    e.preventDefault();
+    if (!victim) return;
+    setEditVictimError('');
+
+    const cleanNama = String(editVictimForm.nama || '').trim();
+    if (!cleanNama) {
+      setEditVictimError('Nama korban wajib diisi.');
+      return;
+    }
+
+    const rawNik = String(editVictimForm.nik || '').trim();
+    const cleanNik = rawNik.replace(/\D/g, '');
+    if (rawNik && cleanNik.length !== 16) {
+      setEditVictimError('NIK harus terdiri dari 16 digit angka (atau kosongkan jika belum ada).');
+      return;
+    }
+
+    const rawUsia = String(editVictimForm.usia || '').trim();
+    let parsedUsia = null;
+    if (rawUsia !== '') {
+      const n = Number(rawUsia);
+      if (!Number.isFinite(n) || n < 0 || n > 150) {
+        setEditVictimError('Usia harus berupa angka antara 0 sampai 150.');
+        return;
+      }
+      parsedUsia = Math.round(n);
+    }
+
+    const updated = storageService.updateVictim(victim.id || id, {
+      nama: cleanNama,
+      nik: cleanNik || null,
+      usia: parsedUsia,
+      telepon: String(editVictimForm.telepon || '').trim() || null,
+      telepon_korban: String(editVictimForm.telepon || '').trim() || null,
+      alamat: String(editVictimForm.alamat || '').trim() || null,
+      lokasiKejadian: String(editVictimForm.lokasiKejadian || '').trim() || null,
+      ...(editVictimForm.tanggalKecelakaan ? { tanggalKecelakaan: editVictimForm.tanggalKecelakaan } : {}),
+      ...(editVictimForm.tanggalMasukRs ? { tanggalMasukRs: editVictimForm.tanggalMasukRs } : {})
+    });
+
+    if (updated) {
+      setVictim(updated);
+    }
+    setIsEditVictimModalOpen(false);
   };
 
   const isFetchingRef = useRef(false);
@@ -293,7 +367,7 @@ export default function PetugasVictimDetail() {
           <span>{isKabagViewer ? 'Kembali' : 'Kembali ke Daftar Korban'}</span>
         </button>
 
-        {/* Action Buttons: Catat Kunjungan / Hapus (khusus Petugas) */}
+        {/* Action Buttons: Catat Kunjungan / Edit Korban (khusus Petugas) */}
         <div className="flex items-center gap-2 flex-wrap">
           {isKabagViewer ? (
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
@@ -334,15 +408,15 @@ export default function PetugasVictimDetail() {
                 </button>
               )}
 
-              {/* Tombol Hapus Data Korban dari Pemantauan */}
+              {/* Tombol Edit Data Korban */}
               <button
                 type="button"
-                onClick={() => setIsDeleteModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 shadow-2xs transition-all cursor-pointer"
-                title="Hapus data korban ini dari pemantauan"
+                onClick={openEditVictimModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs transition-all cursor-pointer"
+                title="Edit identitas & data korban"
               >
-                <Trash2 className="w-4 h-4 text-rose-600" />
-                <span className="hidden sm:inline">Hapus</span>
+                <Edit3 className="w-4 h-4 text-[#145DA0]" />
+                <span className="hidden sm:inline">Edit Korban</span>
               </button>
             </>
           )}
@@ -528,125 +602,155 @@ export default function PetugasVictimDetail() {
         )}
       </div>
 
-      {/* ── 3. DATA INFORMASI KEJADIAN & KORBAN (BERSIH, ELEGAN, TANPA KOTAK ABU-ABU) ── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Kolom Kiri: Informasi Kejadian & Fasilitas Kesehatan */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+      {/* ── 3. DETAIL KORBAN: DUA KOLOM UTAMA + INFORMASI PEMANTAUAN HORIZONTAL ── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-5">
+        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+          Detail Korban
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
+          {/* Kolom Kiri: Informasi Korban */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+              <User className="w-4 h-4 text-[#145DA0]" />
+              <span>Informasi Korban</span>
+            </h3>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Nama Korban</span>
+                <span className="block text-sm font-bold text-slate-900 mt-0.5">{victim.nama || '—'}</span>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">NIK</span>
+                <span className="block text-sm font-semibold text-slate-800 font-mono mt-0.5">{victim.nik || '—'}</span>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Usia</span>
+                <span className="block text-sm font-semibold text-slate-800 mt-0.5">
+                  {victim.usia ? `${victim.usia} Tahun` : '—'}
+                </span>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Nomor Telepon</span>
+                <div className="mt-0.5 space-y-0.5">
+                  {hasVictimPhone && !isSamePhone && (
+                    <div className="text-sm text-[#145DA0] font-semibold font-mono">
+                      {cleanVicPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">(Korban)</span>
+                    </div>
+                  )}
+                  {hasFamPhone && (
+                    <div className="text-sm text-[#145DA0] font-semibold font-mono">
+                      {cleanFamPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">({familyInfo.hubungan || 'Keluarga'})</span>
+                    </div>
+                  )}
+                  {hasVictimPhone && isSamePhone && !hasFamPhone && (
+                    <div className="text-sm text-[#145DA0] font-semibold font-mono">
+                      {cleanVicPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">(Korban)</span>
+                    </div>
+                  )}
+                  {!hasVictimPhone && !hasFamPhone && (
+                    <span className="text-sm text-slate-400 font-mono">—</span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Alamat Domisili</span>
+                <span className="block text-sm font-semibold text-slate-800 leading-snug mt-0.5">
+                  {victim.alamat || '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Kolom Kanan: Informasi Kejadian & Faskes */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
               <Building2 className="w-4 h-4 text-[#145DA0]" />
               <span>Informasi Kejadian &amp; Faskes</span>
             </h3>
-            <span className="text-[11px] font-semibold text-slate-400">Kasus Laka Lantas</span>
-          </div>
 
-          <div className="divide-y divide-slate-100 text-xs">
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Rumah Sakit Dirawat</span>
-              <span className="text-[#145DA0] font-bold text-right flex items-center gap-1.5 justify-end">
-                <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                <span>{victim.rumahSakit || rsSaatIni || rsAsal}</span>
-              </span>
-            </div>
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Rumah Sakit Dirawat</span>
+                <span className="block text-sm font-bold text-[#145DA0] mt-0.5">
+                  {victim.rumahSakit || rsSaatIni || rsAsal || '—'}
+                </span>
+              </div>
 
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Tanggal Kecelakaan (Laka)</span>
-              <span className="text-slate-800 font-semibold text-right">{formatDate(victim.tanggalKecelakaan)}</span>
-            </div>
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Tanggal Kecelakaan (Laka)</span>
+                <span className="block text-sm font-semibold text-slate-800 mt-0.5">
+                  {formatDate(victim.tanggalKecelakaan) || '—'}
+                </span>
+              </div>
 
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Tanggal Masuk Rumah Sakit</span>
-              <span className="text-slate-800 font-semibold text-right">
-                {formatDate(victim.tanggalMasukRs || victim.tanggalInformasiDiterima)}
-              </span>
-            </div>
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Tanggal Masuk Rumah Sakit</span>
+                <span className="block text-sm font-semibold text-slate-800 mt-0.5">
+                  {formatDate(victim.tanggalMasukRs || victim.tanggalInformasiDiterima) || '—'}
+                </span>
+              </div>
 
-            <div className="py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-1 sm:gap-4">
-              <span className="text-slate-500 font-medium shrink-0">Tempat Kejadian (TKP)</span>
-              <span className="text-slate-800 font-semibold text-left sm:text-right leading-relaxed">
-                {victim.lokasiKejadian || '—'}
-              </span>
-            </div>
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Tempat Kejadian (TKP)</span>
+                <span className="block text-sm font-semibold text-slate-800 leading-snug mt-0.5">
+                  {victim.lokasiKejadian || '—'}
+                </span>
+              </div>
 
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Waktu Info Diterima</span>
-              <span className="text-slate-800 font-semibold text-right font-mono">
-                {formatDateTime(victim.tanggalInformasiDiterima)}
-              </span>
+              <div>
+                <span className="block text-[11px] font-medium text-slate-500">Waktu Informasi Diterima</span>
+                <span className="block text-sm font-semibold text-slate-800 font-mono mt-0.5">
+                  {formatDateTime(victim.tanggalInformasiDiterima) || '—'}
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Kolom Kanan: Data Pasien & Kontak */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <User className="w-4 h-4 text-[#145DA0]" />
-              <span>Data Pasien &amp; Kontak</span>
-            </h3>
-            <span className="text-[11px] font-semibold text-slate-400">Identitas Korban</span>
-          </div>
+        {/* Bagian Bawah: Informasi Pemantauan Horizontal (4 Kolom) */}
+        <div className="pt-4 border-t border-slate-100 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#145DA0]" />
+            <span>Informasi Pemantauan</span>
+          </h3>
 
-          <div className="divide-y divide-slate-100 text-xs">
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Petugas Penanggung Jawab</span>
-              <span className="text-slate-900 font-bold text-right">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <span className="block text-[11px] font-medium text-slate-500">Petugas Penanggung Jawab</span>
+              <span className="block text-sm font-bold text-slate-900 mt-0.5">
                 {victim.namaPetugas || 'Petugas Jasa Raharja'}
               </span>
             </div>
 
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Kunjungan Terakhir</span>
-              <span className="text-slate-800 font-semibold text-right">
+            <div>
+              <span className="block text-[11px] font-medium text-slate-500">Kunjungan Terakhir</span>
+              <span className="block text-sm font-semibold text-slate-800 mt-0.5">
                 {formatDateTime(getLastVisitTimestamp(victim)) || 'Belum Ada Kunjungan'}
               </span>
             </div>
 
-            <div className="py-2.5 flex items-center justify-between gap-4">
-              <span className="text-slate-500 font-medium">Usia</span>
-              <span className="text-slate-800 font-semibold text-right">
-                {victim.usia ? `${victim.usia} Tahun` : '—'}
+            <div>
+              <span className="block text-[11px] font-medium text-slate-500">Kondisi Korban</span>
+              <span className="block text-sm font-semibold text-slate-800 mt-0.5">
+                {victim.kondisiTerakhir || victim.status_kondisi || '—'}
               </span>
             </div>
 
-            <div className="py-2.5 flex items-start justify-between gap-4">
-              <span className="text-slate-500 font-medium shrink-0 pt-0.5">Nomor Telepon</span>
-              <div className="text-right space-y-1">
-                {hasVictimPhone && !isSamePhone && (
-                  <div className="text-[#145DA0] font-semibold font-mono text-xs">
-                    {cleanVicPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">(Korban)</span>
-                  </div>
-                )}
-                {hasFamPhone && (
-                  <div className="text-[#145DA0] font-semibold font-mono text-xs">
-                    {cleanFamPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">({familyInfo.hubungan || 'Keluarga'})</span>
-                  </div>
-                )}
-                {hasVictimPhone && isSamePhone && !hasFamPhone && (
-                  <div className="text-[#145DA0] font-semibold font-mono text-xs">
-                    {cleanVicPhone} <span className="text-slate-500 font-sans font-normal text-[11px]">(Korban)</span>
-                  </div>
-                )}
-                {!hasVictimPhone && !hasFamPhone && (
-                  <span className="text-slate-400 font-mono">—</span>
-                )}
+            <div>
+              <span className="block text-[11px] font-medium text-slate-500">Status Pemantauan</span>
+              <div className="mt-1">
+                <MonitoringStatusBadge
+                  victim={victim}
+                  size="sm"
+                  isOriginView={isOriginOfficer ? (isReferred ? 'Selesai (Dirujuk)' : 'Selesai Pulang') : false}
+                />
               </div>
-            </div>
-
-            {familyInfo.nama && (
-              <div className="py-2.5 flex items-center justify-between gap-4">
-                <span className="text-slate-500 font-medium">Keluarga / Pendamping</span>
-                <span className="text-slate-800 font-semibold text-right">
-                  {familyInfo.nama} {familyInfo.hubungan ? `(${familyInfo.hubungan})` : ''}
-                </span>
-              </div>
-            )}
-
-            <div className="py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-1 sm:gap-4">
-              <span className="text-slate-500 font-medium shrink-0">Alamat Domisili</span>
-              <span className="text-slate-800 font-semibold text-left sm:text-right leading-relaxed">
-                {victim.alamat || '—'}
-              </span>
             </div>
           </div>
         </div>
@@ -841,36 +945,149 @@ export default function PetugasVictimDetail() {
         </div>
       )}
 
-      {/* Modal Konfirmasi Hapus Data Korban */}
-      {isDeleteModalOpen && victim && (
+      {/* Modal Edit Data Korban */}
+      {isEditVictimModalOpen && victim && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4">
-            <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-              <Trash2 className="w-6 h-6" />
-            </div>
-            <div className="text-center">
-              <h3 className="text-base font-bold text-slate-900">Hapus Data Korban</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Apakah Anda yakin ingin menghapus data korban <strong className="text-slate-800">{victim.nama}</strong> dari sistem pemantauan? Tindakan ini tidak dapat dibatalkan.
-              </p>
-            </div>
-            <div className="flex gap-2 pt-2">
+          <form
+            onSubmit={handleSaveEditVictim}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 text-[#145DA0] flex items-center justify-center border border-sky-200">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Edit Data Korban</h3>
+                  <p className="text-[11px] text-slate-500">Perbarui identitas dan informasi kejadian korban</p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setIsDeleteModalOpen(false)}
+                onClick={() => setIsEditVictimModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editVictimError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {editVictimError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  Nama Korban <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={editVictimForm.nama}
+                  onChange={(e) => setEditVictimForm((p) => ({ ...p, nama: e.target.value }))}
+                  placeholder="Nama lengkap korban"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0] font-semibold"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">NIK (16 Digit)</label>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={editVictimForm.nik}
+                    onChange={(e) => setEditVictimForm((p) => ({ ...p, nik: e.target.value.replace(/\D/g, '') }))}
+                    placeholder="Opsional, 16 digit"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Nomor Telepon</label>
+                  <input
+                    type="text"
+                    value={editVictimForm.telepon}
+                    onChange={(e) => setEditVictimForm((p) => ({ ...p, telepon: e.target.value }))}
+                    placeholder="Contoh: 081234567890"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0] font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Usia (Tahun)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="150"
+                  value={editVictimForm.usia}
+                  onChange={(e) => setEditVictimForm((p) => ({ ...p, usia: e.target.value }))}
+                  placeholder="Contoh: 35"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Tanggal Kecelakaan (Laka)</label>
+                  <input
+                    type="date"
+                    value={editVictimForm.tanggalKecelakaan}
+                    onChange={(e) => setEditVictimForm((p) => ({ ...p, tanggalKecelakaan: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">Tanggal Masuk RS</label>
+                  <input
+                    type="date"
+                    value={editVictimForm.tanggalMasukRs}
+                    onChange={(e) => setEditVictimForm((p) => ({ ...p, tanggalMasukRs: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Tempat Kejadian (TKP)</label>
+                <input
+                  type="text"
+                  value={editVictimForm.lokasiKejadian}
+                  onChange={(e) => setEditVictimForm((p) => ({ ...p, lokasiKejadian: e.target.value }))}
+                  placeholder="Lokasi kejadian kecelakaan"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Alamat Domisili</label>
+                <textarea
+                  rows={2}
+                  value={editVictimForm.alamat}
+                  onChange={(e) => setEditVictimForm((p) => ({ ...p, alamat: e.target.value }))}
+                  placeholder="Alamat tempat tinggal korban"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#145DA0]/20 focus:border-[#145DA0] resize-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsEditVictimModalOpen(false)}
                 className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 Batal
               </button>
               <button
-                type="button"
-                onClick={handleDeleteVictim}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-[#145DA0] hover:bg-[#0f497e] text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
               >
-                Ya, Hapus
+                Simpan Perubahan
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

@@ -172,7 +172,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     // E. Catatan Tambahan
     catatanTambahan: '',
     // Metode Pemantauan (Kunjungan Langsung vs Konfirmasi Telepon) & Alasan Belum Dikonfirmasi
-    metodePemantauan: 'Kunjungan Langsung',
+    metodePemantauan: '',
     alasanBelumKonfirmasi: ''
   });
 
@@ -303,9 +303,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           hubunganKeluarga: defaults.hubunganKeluarga,
           kontakKeluarga: defaults.kontakKeluarga,
           checklistTindakan: [],
-          statusTindakLanjut: '',
-          checklistKebutuhanLanjutan: [],
-          catatanTambahan: ''
+          catatanTambahan: '',
+          metodePemantauan: '',
+          alasanBelumKonfirmasi: ''
         });
         setPhotos([]);
         setPhotoData(null);
@@ -459,6 +459,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
       if (!formData.waktuPemantauan) {
         return { isValid: false, field: 'waktuPemantauan', error: 'Tanggal dan waktu pemantauan aktual wajib terisi pada Tahap 1 (*).' };
       }
+      if (!formData.metodePemantauan) {
+        return { isValid: false, field: 'metodePemantauan', error: 'Pilih metode pemantauan pada Tahap 1 sebelum melanjutkan (*).' };
+      }
       return { isValid: true, error: null };
     }
 
@@ -509,22 +512,6 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
       if (!Array.isArray(formData.checklistTindakan) || formData.checklistTindakan.length === 0) {
         return { isValid: false, field: 'checklistTindakan', error: 'Pilih minimal satu tindakan yang telah dilaksanakan pada pemantauan ini (*).' };
-      }
-
-      if (!formData.statusTindakLanjut) {
-        return { isValid: false, field: 'statusTindakLanjut', error: 'Tentukan status tindak lanjut hasil pemantauan (*).' };
-      }
-
-      if (
-        formData.statusTindakLanjut === 'Masih Perlu Ditindaklanjuti' &&
-        (!Array.isArray(formData.checklistKebutuhanLanjutan) || formData.checklistKebutuhanLanjutan.length === 0) &&
-        !formData.catatanTambahan?.trim()
-      ) {
-        return {
-          isValid: false,
-          field: 'checklistKebutuhanLanjutan',
-          error: 'Pilih minimal satu kebutuhan tindak lanjut atau tuliskan pada catatan tambahan (*).'
-        };
       }
 
       return { isValid: true, error: null };
@@ -640,9 +627,6 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     try {
       // Susun ringkasan terstruktur dari checklist sehingga riwayat memiliki teks yang jelas
       const ringkasanTindakan = formData.checklistTindakan.join(', ');
-      const ringkasanKebutuhan = formData.statusTindakLanjut === 'Sudah Selesai'
-        ? 'Status tindak lanjut: Sudah selesai.'
-        : `Tindak lanjut masih diperlukan: ${formData.checklistKebutuhanLanjutan.join(', ') || 'Dalam proses'}.`;
 
       const infoKeluarga = formData.namaKeluarga?.trim()
         ? `Keluarga ditemui: ${formData.namaKeluarga.trim()} (${formData.hubunganKeluarga || 'Keluarga'}${formData.kontakKeluarga?.trim() ? `, Telp: ${formData.kontakKeluarga.trim()}` : ''}).`
@@ -650,15 +634,15 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
       const autoSummary = [
         `Kondisi: ${formData.kondisi}.`,
+        formData.kondisi === 'Belum Dapat Dikonfirmasi' && formData.alasanBelumKonfirmasi?.trim()
+          ? `Alasan Belum Dikonfirmasi: ${formData.alasanBelumKonfirmasi.trim()}.`
+          : null,
         infoKeluarga,
         `Tindakan petugas: ${ringkasanTindakan}.`,
-        ringkasanKebutuhan,
         formData.catatanTambahan ? `Catatan: ${formData.catatanTambahan.trim()}` : null
       ].filter(Boolean).join(' ');
 
-      const tindakLanjutTeks = formData.statusTindakLanjut === 'Sudah Selesai'
-        ? 'Tindak lanjut pemantauan selesai'
-        : (formData.checklistKebutuhanLanjutan.join(', ') || formData.catatanTambahan.trim() || 'Perlu pemantauan lanjutan');
+      const tindakLanjutTeks = formData.catatanTambahan.trim() || 'Pemantauan rutin dilanjutkan sesuai kondisi pasien';
 
       const primaryPhoto = effectivePhoto;
 
@@ -696,10 +680,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         hubunganKeluarga: formData.namaKeluarga?.trim() ? (formData.hubunganKeluarga || 'Kerabat / Keluarga Lainnya') : null,
         kontakKeluarga: formData.kontakKeluarga?.trim() || null,
 
-        // Checklist Tindakan & Status Tindak Lanjut
+        // Checklist Tindakan & Catatan Tambahan
         checklistTindakan: formData.checklistTindakan,
-        statusTindakLanjut: formData.statusTindakLanjut,
-        checklistKebutuhanLanjutan: formData.statusTindakLanjut === 'Masih Perlu Ditindaklanjuti' ? formData.checklistKebutuhanLanjutan : [],
         catatanTambahan: formData.catatanTambahan.trim() || null,
 
         hasilPemantauan: autoSummary,
@@ -1124,17 +1106,17 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   })}
                 </div>
 
-                {/* Kolom Khusus: Jika Dirujuk */}
+                {/* Kolom Khusus: Alasan Belum Dikonfirmasi */}
                 {formData.kondisi === 'Belum Dapat Dikonfirmasi' && (
                   <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2 mt-2">
                     <label className="block font-bold text-amber-950 text-xs">
-                      Alasan Belum Adanya Konfirmasi <span className="text-red-500">*</span>
+                      Alasan Belum Dikonfirmasi <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
                       value={formData.alasanBelumKonfirmasi}
                       onChange={(e) => updateFormField('alasanBelumKonfirmasi', e.target.value)}
-                      placeholder="Contoh: Korban masih di ruang IGD/operasi atau keluarga belum dapat dihubungi..."
+                      placeholder="Contoh: Data pasien belum ditemukan di RS atau pihak RS/keluarga belum dapat memberi kepastian status..."
                       className="w-full text-xs rounded-lg border border-amber-300 bg-white px-3 py-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
                     />
                   </div>
@@ -1452,105 +1434,11 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                 </label>
               </div>
 
-              {/* BAGIAN D: STATUS TINDAK LANJUT */}
-              <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
-                <div>
-                  <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider mb-0.5">
-                    D. Kebutuhan Tindak Lanjut Kunjungan Ini <span className="text-red-500">*</span>
-                  </label>
-                  <p className="text-[11px] text-slate-500 mb-2">
-                    Pilih apakah masih ada berkas atau urusan tambahan yang perlu ditangani setelah kunjungan ini.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${formData.statusTindakLanjut === 'Masih Perlu Ditindaklanjuti'
-                      ? 'border-amber-500 bg-amber-50/70 shadow-xs ring-1 ring-amber-500'
-                      : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
-                      }`}
-                  >
-                    <input
-                      type="radio"
-                      name="statusTindakLanjut"
-                      value="Masih Perlu Ditindaklanjuti"
-                      checked={formData.statusTindakLanjut === 'Masih Perlu Ditindaklanjuti'}
-                      onChange={(e) => updateFormField('statusTindakLanjut', e.target.value)}
-                      className="mt-0.5 text-amber-600 focus:ring-amber-500"
-                    />
-                    <div>
-                      <span className="font-bold text-amber-950 block">Ada Tindak Lanjut / Berkas Susulan</span>
-                      <span className="text-[11px] text-amber-800 leading-snug block mt-0.5">
-                        Masih ada berkas, konfirmasi RS, atau urusan lanjutan yang perlu dicatat dan ditangani.
-                      </span>
-                    </div>
-                  </label>
-
-                  <label
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-2.5 ${formData.statusTindakLanjut === 'Sudah Selesai'
-                      ? 'border-emerald-500 bg-emerald-50/70 shadow-xs ring-1 ring-emerald-500'
-                      : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
-                      }`}
-                  >
-                    <input
-                      type="radio"
-                      name="statusTindakLanjut"
-                      value="Sudah Selesai"
-                      checked={formData.statusTindakLanjut === 'Sudah Selesai'}
-                      onChange={(e) => updateFormField('statusTindakLanjut', e.target.value)}
-                      className="mt-0.5 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    <div>
-                      <span className="font-bold text-emerald-950 block">Tidak Ada Tindak Lanjut Tambahan</span>
-                      <span className="text-[11px] text-emerald-800 leading-snug block mt-0.5">
-                        Semua tugas kunjungan hari ini sudah beres (pemantauan rutin tetap lanjut jika pasien masih dirawat).
-                      </span>
-                    </div>
-                  </label>
-                </div>
-
-                {formData.statusTindakLanjut === 'Masih Perlu Ditindaklanjuti' && (
-                  <div className="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2.5 mt-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-amber-950 text-xs">
-                        Pilih Kebutuhan Tindak Lanjut yang Masih Diperlukan:
-                      </span>
-                      <span className="text-[10px] text-amber-800 font-semibold">
-                        {formData.checklistKebutuhanLanjutan.length} dipilih
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {OPSI_KEBUTUHAN_LANJUTAN.map((item, idx) => {
-                        const isChecked = formData.checklistKebutuhanLanjutan.includes(item);
-                        return (
-                          <label
-                            key={idx}
-                            className={`flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${isChecked
-                              ? 'border-amber-400 bg-white font-semibold text-amber-950 shadow-2xs'
-                              : 'border-amber-200/80 hover:bg-white/80 text-slate-700'
-                              }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => handleToggleKebutuhanLanjutan(item)}
-                              className="mt-0.5 rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer shrink-0"
-                            />
-                            <span className="text-[11px] leading-relaxed select-none">{item}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* BAGIAN E: CATATAN TAMBAHAN */}
+              {/* BAGIAN D: CATATAN TAMBAHAN */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider">
-                    E. Catatan Tambahan (Opsional)
+                    D. Catatan Tambahan (Opsional)
                   </label>
                   <span className="text-[10px] text-slate-400 italic">Boleh dikosongkan</span>
                 </div>
@@ -1751,11 +1639,6 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     <span className="px-2.5 py-0.5 rounded-full font-bold text-[11px] bg-blue-100 text-blue-900 border border-blue-200">
                       {formData.kondisi}
                     </span>
-                    <span className="text-slate-400">•</span>
-                    <span className="text-slate-500 text-[11px]">Status Tindak Lanjut:</span>
-                    <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${formData.statusTindakLanjut === 'Sudah Selesai' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-                      {formData.statusTindakLanjut}
-                    </span>
                   </div>
 
                   {formData.kondisi === 'Meninggal Dunia' && (
@@ -1773,6 +1656,12 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   {formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja' && (
                     <div className="p-2 rounded-lg bg-stone-100 border border-stone-300 text-stone-900 text-[11px]">
                       <strong>Tidak Bersedia Menggunakan Jaminan Jasa Raharja:</strong> Tanggal {formData.tanggalPenolakan} — {formData.keteranganPenolakan}
+                    </div>
+                  )}
+
+                  {formData.kondisi === 'Belum Dapat Dikonfirmasi' && formData.alasanBelumKonfirmasi?.trim() && (
+                    <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-[11px]">
+                      <strong>Alasan Belum Dikonfirmasi:</strong> {formData.alasanBelumKonfirmasi}
                     </div>
                   )}
 

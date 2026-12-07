@@ -20,6 +20,7 @@ const STORAGE_KEY_OFFICERS = 'jr_monitoring_officers_v4';
 const STORAGE_KEY_CURRENT_USER = 'jr_monitoring_current_user_v2';
 const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
 const STORAGE_KEY_DELETED_VICTIM_IDS = 'jr_monitoring_deleted_victim_ids_v1';
+const STORAGE_KEY_VICTIM_EDITS = 'jr_monitoring_victim_edits_v1';
 
 // Daftar nama & pola dummy yang dilarang muncul dalam sistem
 export const DUMMY_VICTIM_NAMES = [
@@ -1230,6 +1231,10 @@ export const storageService = {
               mapped.tanggalPulang = existing.tanggalPulang;
             }
           }
+          const localEdits = this.getVictimEditsFor(mapped);
+          if (localEdits) {
+            Object.assign(mapped, localEdits);
+          }
         });
 
         // Hanya gunakan data riil dari backend MySQL (tanpa data mock/dummy dan tanpa data yang sudah dihapus)
@@ -1521,6 +1526,79 @@ export const storageService = {
         (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(String(id)))
     );
     return found ? normalizeVictim(found) : null;
+  },
+
+  /**
+   * Mengambil map edit data korban lokal agar tidak tertimpa saat sync backend
+   */
+  getVictimEditsMap() {
+    try {
+      const raw = safeGetItem(STORAGE_KEY_VICTIM_EDITS);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  },
+
+  getVictimEditsFor(victim) {
+    if (!victim) return null;
+    const map = this.getVictimEditsMap();
+    const keys = [victim.id, victim.caseId, victim.nomorTiket]
+      .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
+      .map((k) => String(k).trim());
+    for (const k of keys) {
+      if (map[k] && typeof map[k] === 'object') {
+        return map[k];
+      }
+    }
+    return null;
+  },
+
+  /**
+   * Perbarui identitas / data kejadian korban di cache lokal (tanpa mengubah backend)
+   */
+  updateVictim(id, updatedFields = {}) {
+    if (!id || !updatedFields || typeof updatedFields !== 'object') return null;
+    try {
+      const victims = this.getVictims();
+      const idStr = String(id).trim();
+      const idx = victims.findIndex(
+        (v) =>
+          String(v.id) === idStr ||
+          v.nomorTiket === idStr ||
+          String(v.caseId) === idStr ||
+          (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(idStr))
+      );
+      if (idx === -1) return null;
+
+      const current = victims[idx];
+      const patch = {
+        ...updatedFields,
+        updatedAt: new Date().toISOString()
+      };
+      const updated = { ...current, ...patch };
+      const nextVictims = [...victims];
+      nextVictims[idx] = updated;
+      this.saveVictims(nextVictims);
+
+      const editsMap = this.getVictimEditsMap();
+      const keysToSave = [idStr, current.id, current.caseId, current.nomorTiket]
+        .filter((k) => k !== null && k !== undefined && String(k).trim() !== '')
+        .map((k) => String(k).trim());
+      keysToSave.forEach((k) => {
+        editsMap[k] = { ...(editsMap[k] || {}), ...patch };
+      });
+      safeSetItem(STORAGE_KEY_VICTIM_EDITS, JSON.stringify(editsMap));
+
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new Event('jr_victims_updated'));
+      }
+      return normalizeVictim(updated);
+    } catch (e) {
+      console.error('[storageService] Error in updateVictim:', e);
+      return null;
+    }
   },
 
   /**
@@ -3151,7 +3229,8 @@ export const storageService = {
 
     // Aturan Status Pemantauan Korban:
     if (kondisi === 'Belum Dapat Dikonfirmasi') {
-      vCopy.statusPemantauan = 'Menunggu Konfirmasi Kondisi';
+      vCopy.statusPemantauan = MONITORING_STATUS.DALAM_PEMANTAUAN;
+      vCopy.status_pemantauan = 'Pemantauan Aktif';
       vCopy.jadwalPemantauanBerikutnya = new Date(new Date(monDate).getTime() + 72 * 60 * 60 * 1000).toISOString();
     } else if (kondisi === 'Meninggal Dunia') {
       vCopy.statusPemantauan = 'Selesai Dipantau';
