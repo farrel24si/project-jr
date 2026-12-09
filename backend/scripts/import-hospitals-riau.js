@@ -44,8 +44,9 @@ const activeHospitals = [
   ['RS UNIV RIAU (UNRI)', 'Kampus Bina Widya, Jl. HR. Soebrantas KM 12,5, Kel. Simpang Baru, Kec. Binawidya, Kota Pekanbaru, Riau 28293', 0.478915, 101.380240],
   ['RSAU dr. Sukirman Lanud Roesmin Nurjadin', 'Jl. Adisucipto, Kel. Sidomulyo Timur, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28289', 0.463110, 101.430180],
   ['RSD MADANI KOTA PEKANBARU', 'Jl. Garuda Sakti KM 2, Kel. Simpang Baru, Kec. Binawidya, Kota Pekanbaru, Riau 28292', 0.478245, 101.378910],
-  ['RBIA ANDINI PEKANBARU', 'Jl. Tuanku Tambusai No. 55, Kel. Tangkerang Barat, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28124', 0.500890, 101.431650],
+  ['RSIA ANDINI PEKANBARU', 'Jl. Tuanku Tambusai No. 55, Kel. Tangkerang Barat, Kec. Marpoyan Damai, Kota Pekanbaru, Riau 28124', 0.500890, 101.431650],
   ['RSUD PETALA BUMI', 'Jl. Dr. Soetomo No. 65, Kel. Sekip, Kec. Lima Puluh, Kota Pekanbaru, Riau 28155', 0.527340, 101.458120],
+  ['KLINIK UTAMA NUSALIMA PEKANBARU', 'Jl. Ronggowarsito No. 40, Kel. Suka Maju / Cinta Raja, Kec. Sail, Kota Pekanbaru, Riau 28127', 0.512802, 101.461111],
 
   // ── Kota Dumai (5) ──
   ['RS AWAL BROS DUMAI', 'Jl. Jend. Sudirman No. 88, Kel. Bintan, Kec. Dumai Kota, Kota Dumai, Riau 28812', 1.674920, 101.448530],
@@ -59,7 +60,7 @@ const activeHospitals = [
   ['RSU MUTIA SARI DURI', 'Jl. Bathin Betuah No. 1A / Jl. Kebun Karet No. 5, Kel. Air Jamban, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.281450, 101.208920],
   ['RSU THURSINA DURI', 'Jl. Hang Tuah No. 93, Kel. Balik Alam, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.264320, 101.213450],
   ['RSUD BENGKALIS', 'Jl. Kelapapati Tengah No. 90, Kel. Kelapapati, Kec. Bengkalis, Kab. Bengkalis, Riau 28711', 1.472810, 102.126450],
-  ['UPT BK RSUD KEC. MANDAU D', 'Jl. Stadion No. 10, Kel. Air Jamban, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.289120, 101.215340],
+  ['UPT BK RSUD KEC. MANDAU DURI', 'Jl. Stadion No. 10, Kel. Air Jamban, Kec. Mandau (Duri), Kab. Bengkalis, Riau 28784', 1.289120, 101.215340],
 
   // ── Kabupaten Rokan Hilir (6) ──
   ['RS AWAL BROS BAGAN BATU', 'Jl. Lintas Riau – Sumatera Utara No. 88 KM 1, Kepenghuluan Bagan Batu, Kec. Bagan Sinembah, Kab. Rokan Hilir, Riau 28992', 1.703120, 100.408910],
@@ -81,6 +82,7 @@ const activeHospitals = [
   ['RS PELITA', 'Jl. Raya Pekanbaru – Sungai Pagar RT 001/RW 001, Desa Lubuk Sakat, Kec. Perhentian Raja, Kab. Kampar, Riau 28462', 0.334120, 101.398450],
   ['RS TANDUN', 'Jl. Raya Tandun, Desa Talang Danto, Kec. Tapung Hulu, Kab. Kampar, Riau 28464', 0.568120, 100.724510],
   ['RSUD BANGKINANG', 'Jl. Lingkar Luar Bangkinang – Batu Belah KM 01, Kel. Kumantan, Kec. Bangkinang Kota, Kab. Kampar, Riau 28463', 0.338910, 101.038120],
+  ['KLINIK PELITA HATI, KAB. KAMPAR', 'Jl. Raya Pekanbaru – Sungai Pagar, Desa Lubuk Sakat, Kec. Perhentian Raja, Kab. Kampar, Riau 28452', 0.3444, 101.4217],
 
   // ── Kabupaten Pelalawan (4) ──
   ['RS AMALIA MEDIKA', 'Jl. Maharaja Indra No. 433, Kel. Pangkalan Kerinci Kota, Kec. Pangkalan Kerinci, Kab. Pelalawan, Riau 28353', 0.395120, 101.861450],
@@ -97,7 +99,7 @@ const activeHospitals = [
   ['RS 3M PLUS', 'Jl. Lingkar II, Kel. Tembilahan Kota, Kec. Tembilahan, Kab. Indragiri Hilir, Riau 29214', -0.318910, 103.151230],
   ['RSUD RAJA MUSA SEI GUNTUNG', 'Jl. Tunas Harapan, Kel. Tagaraja (Sungai Guntung), Kec. Kateman, Kab. Indragiri Hilir, Riau 29255', 0.291230, 103.605410],
   ['RSUD TENGKU SULUNG', 'Jl. Penunjang, Kel. Pulau Kijang, Kec. Reteh, Kab. Indragiri Hilir, Riau 29273', -0.696812, 103.189062],
-  ['UPTD RSUD PURI HUSADA', 'Jl. Veteran No. 52, Kel. Tembilahan Hilir, Kec. Tembilahan, Kab. Indragiri Hilir, Riau 29281', -0.323318, 103.164131],
+  ['UPTD RSUD PURI HUSADA TEMBILAHAN', 'Jl. Veteran No. 52, Kel. Tembilahan Hilir, Kec. Tembilahan, Kab. Indragiri Hilir, Riau 29281', -0.323318, 103.164131],
 
   // ── Kabupaten Siak (3) ──
   ['KLINIK HORPINTA MEDICAL CENTER', 'Jl. Simpang Libo Baru KM 77 (arah Waduk Road), Kampung Telaga Sam-Sam, Kec. Kandis, Kab. Siak, Riau 28686', 0.931240, 101.215680],
@@ -108,8 +110,15 @@ const activeHospitals = [
   ['KLINIK UTAMA KUANTAN MEDIKA, KAB. KUANSING', 'Jl. Tuanku Tambusai No. 86, Desa Koto Taluk, Kec. Kuantan Tengah, Kab. Kuantan Singingi, Riau 29566', -0.531240, 101.564120],
   ['RSUD TELUK KUANTAN', 'Jl. Kesehatan No. 1, Desa Sungai Jering, Kec. Kuantan Tengah, Kab. Kuantan Singingi, Riau 29566', -0.510812, 101.541188],
   // Entri DB eksisting `UPT RSUD PEMERINTAH KAF` dipetakan ke UPT RSUD Kab. Kepulauan Meranti.
-  ['UPT RSUD PEMERINTAH KAF', 'Jl. Dorak, Desa Banglas, Kec. Tebing Tinggi, Kab. Kepulauan Meranti, Riau 28753', 0.998450, 102.718910]
+  ['UPT RSUD PEMERINTAH KAB. KEPULAUAN MERANTI', 'Jl. Dorak, Desa Banglas, Kec. Tebing Tinggi, Kab. Kepulauan Meranti, Riau 28753', 0.998450, 102.718910]
 ].map(([nama_rs, alamat, latitude, longitude]) => ({ nama_rs, alamat, latitude, longitude, is_active: 1 }));
+
+const legacyNameAliases = new Map([
+  [normalizeNamaRs('RSIA ANDINI PEKANBARU'), 'RBIA ANDINI PEKANBARU'],
+  [normalizeNamaRs('UPT BK RSUD KEC. MANDAU DURI'), 'UPT BK RSUD KEC. MANDAU D'],
+  [normalizeNamaRs('UPTD RSUD PURI HUSADA TEMBILAHAN'), 'UPTD RSUD PURI HUSADA'],
+  [normalizeNamaRs('UPT RSUD PEMERINTAH KAB. KEPULAUAN MERANTI'), 'UPT RSUD PEMERINTAH KAF']
+]);
 
 const inactiveNames = [];
 // Catatan: entri generik `RS AB HANGTUAH` sengaja tidak diimpor karena `Hangtuah`
@@ -125,7 +134,7 @@ const officerTargets = [
 ];
 
 async function main() {
-  if (hospitals.length !== 69 || activeHospitals.length !== 69 || inactiveHospitals.length !== 0) throw new Error('Daftar RS tidak valid.');
+  if (hospitals.length !== 71 || activeHospitals.length !== 71 || inactiveHospitals.length !== 0) throw new Error('Daftar RS tidak valid.');
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -134,13 +143,28 @@ async function main() {
     let inserted = 0;
     let updated = 0;
     for (const hospital of hospitals) {
-      const matched = byNormalizedName.get(normalizeNamaRs(hospital.nama_rs));
+      const targetKey = normalizeNamaRs(hospital.nama_rs);
+      let matched = byNormalizedName.get(targetKey);
+      let isRename = false;
+      if (!matched) {
+        const legacyName = legacyNameAliases.get(targetKey);
+        if (legacyName) {
+          matched = byNormalizedName.get(normalizeNamaRs(legacyName));
+          if (matched) isRename = true;
+        }
+      }
       if (matched) {
         updated += 1;
-        if (!dryRun) await conn.execute(
-          'UPDATE hospitals SET alamat = ?, latitude = ?, longitude = ?, is_active = ?, radius_meter = ? WHERE id = ?',
-          [hospital.alamat, hospital.latitude, hospital.longitude, hospital.is_active, RADIUS_METER, matched.id]
-        );
+        if (!dryRun) {
+          await conn.execute(
+            'UPDATE hospitals SET nama_rs = ?, alamat = ?, latitude = ?, longitude = ?, is_active = ?, radius_meter = ? WHERE id = ?',
+            [hospital.nama_rs, hospital.alamat, hospital.latitude, hospital.longitude, hospital.is_active, RADIUS_METER, matched.id]
+          );
+          if (isRename) {
+            byNormalizedName.delete(normalizeNamaRs(matched.nama_rs));
+            byNormalizedName.set(targetKey, { id: matched.id, nama_rs: hospital.nama_rs });
+          }
+        }
       } else {
         inserted += 1;
         if (!dryRun) {
@@ -148,7 +172,7 @@ async function main() {
             'INSERT INTO hospitals (nama_rs, alamat, latitude, longitude, is_active, radius_meter) VALUES (?, ?, ?, ?, ?, ?)',
             [hospital.nama_rs, hospital.alamat, hospital.latitude, hospital.longitude, hospital.is_active, RADIUS_METER]
           );
-          byNormalizedName.set(normalizeNamaRs(hospital.nama_rs), { id: result.insertId, nama_rs: hospital.nama_rs });
+          byNormalizedName.set(targetKey, { id: result.insertId, nama_rs: hospital.nama_rs });
         }
       }
     }
@@ -175,7 +199,7 @@ async function main() {
 
     if (dryRun) await conn.rollback(); else await conn.commit();
     console.log(`${dryRun ? 'DRY RUN' : 'IMPORT'}: inserted=${inserted}, updated=${updated}`);
-    console.log('Expected managed hospitals: total=69, active=69, inactive=0');
+    console.log('Expected managed hospitals: total=71, active=71, inactive=0');
     if (!dryRun) {
       const [currentHospitals] = await conn.query('SELECT nama_rs, is_active FROM hospitals');
       const managedNames = new Set(hospitals.map((hospital) => normalizeNamaRs(hospital.nama_rs)));
