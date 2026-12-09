@@ -3,7 +3,7 @@ const router = express.Router();
 const pool = require('../config/db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { VALID_STATUSES, normalizeDateDDMMYYYY } = require('../bot/parser');
-const { insertCaseWithRetry } = require('../services/caseCreation');
+const { insertCaseWithRetry, findOfficerForHospital } = require('../services/caseCreation');
 const { notifyNewAssignment } = require('../services/notificationDelivery');
 
 const OPTIONAL_FIELDS = [
@@ -77,6 +77,9 @@ function validOptionalFields(body) {
   if (body.status_kondisi !== undefined && !VALID_STATUSES.includes(body.status_kondisi)) return false;
   if (body.status_keterjaminan !== undefined && !VALID_KETERJAMINAN.includes(body.status_keterjaminan)) return false;
   if (body.no_gl !== undefined && body.no_gl !== null && String(body.no_gl).length > 50) return false;
+  if (body.ruangan_rs !== undefined && body.ruangan_rs !== null && String(body.ruangan_rs).trim().length > 150) return false;
+  if (body.nomor_laporan !== undefined && body.nomor_laporan !== null && String(body.nomor_laporan).trim().length > 100) return false;
+  if (body.telepon_korban !== undefined && body.telepon_korban !== null && String(body.telepon_korban).trim().length > 30) return false;
   return true;
 }
 
@@ -87,6 +90,9 @@ function validatePatchCasePayload(body) {
   const src = { ...body };
   if (src.lokasi_kejadian !== undefined && src.kronologi === undefined) {
     src.kronologi = src.lokasi_kejadian;
+  }
+  if (src.usia !== undefined && src.umur === undefined) {
+    src.umur = src.usia;
   }
 
   const updates = {};
@@ -164,8 +170,12 @@ router.post('/', authenticate, authorize('kabag', 'admin_pelayanan', 'petugas'),
   try {
     const body = req.body || {};
     const hospitalId = Number(body.hospital_id);
-    if (!Number.isInteger(hospitalId) || hospitalId <= 0 || !String(body.nama_korban || '').trim()) {
+    const cleanNamaKorban = String(body.nama_korban || '').trim();
+    if (!Number.isInteger(hospitalId) || hospitalId <= 0 || !cleanNamaKorban) {
       return res.status(400).json({ success: false, message: 'hospital_id dan nama_korban wajib diisi.' });
+    }
+    if (cleanNamaKorban.length > 150) {
+      return res.status(422).json({ success: false, message: 'nama_korban maksimal 150 karakter.' });
     }
     if (!validOptionalFields(body)) {
       const badDateField = ['tgl_laka', 'tgl_masuk', 'tgl_gl'].find(
@@ -249,21 +259,38 @@ router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize(
     await conn.beginTransaction();
 
     const [[caseData]] = await conn.execute(
-      'SELECT id, nomor_tiket, nama_korban, status_kondisi, hospital_id, assigned_officer_id FROM cases WHERE id = ? FOR UPDATE',
+      'SELECT id, nomor_tiket, nama_korban, status_kondisi, status_pemantauan, hospital_id, assigned_officer_id FROM cases WHERE id = ? FOR UPDATE',
       [caseId]
     );
     if (!caseData) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
+    }
+    if (
+      caseData.status_pemantauan === 'Selesai Dipantau' ||
+      ['Selesai', 'Sudah Pulang', 'Meninggal Dunia'].includes(caseData.status_kondisi)
+    ) {
+      await conn.rollback().catch(() => {});
+      return res.status(422).json({ success: false, message: 'Tidak dapat mengubah petugas rujukan pada kasus yang sudah selesai.' });
     }
 
     const [[referral]] = await conn.execute(
-      'SELECT id, case_id, target_hospital_id, previous_officer_id, new_officer_id FROM case_referrals WHERE id = ? AND case_id = ? FOR UPDATE',
+      'SELECT id, case_id, target_hospital_id, previous_officer_id, new_officer_id, status_rujukan FROM case_referrals WHERE id = ? AND case_id = ? FOR UPDATE',
       [referralId, caseId]
     );
     if (!referral) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Rujukan tidak ditemukan pada kasus ini.' });
+    }
+    if (
+      referral.status_rujukan !== 'Aktif' ||
+      Number(referral.target_hospital_id) !== Number(caseData.hospital_id)
+    ) {
+      await conn.rollback().catch(() => {});
+      return res.status(422).json({
+        success: false,
+        message: 'Hanya rujukan aktif terkini yang dapat di-override petugasnya.'
+      });
     }
 
     const [[plot]] = await conn.execute(
@@ -275,7 +302,7 @@ router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize(
       [referral.target_hospital_id, officerId]
     );
     if (!plot) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(422).json({
         success: false,
         message: 'Petugas tidak memiliki plotting aktif di rumah sakit tujuan rujukan.'
@@ -334,7 +361,7 @@ router.patch('/:caseId/referrals/:referralId/assignee', authenticate, authorize(
       }
     });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     console.error('[API] PATCH /cases/:caseId/referrals/:referralId/assignee error:', err);
     return res.status(500).json({ success: false, message: 'Gagal memperbarui petugas rujukan.' });
   } finally {
@@ -391,14 +418,14 @@ router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'admin_pelaya
     );
 
     if (!existingCase) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
     }
 
     if (req.user.role === 'petugas') {
       const officerIdNum = Number(req.user.officerId);
       if (!Number.isInteger(officerIdNum) || officerIdNum <= 0 || existingCase.assigned_officer_id == null || Number(existingCase.assigned_officer_id) !== officerIdNum) {
-        await conn.rollback();
+        await conn.rollback().catch(() => {});
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
       }
     }
@@ -424,9 +451,282 @@ router.patch('/:id/keterjaminan', authenticate, authorize('kabag', 'admin_pelaya
       }
     });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     console.error('[API] PATCH /cases/:id/keterjaminan error:', err);
     return res.status(500).json({ success: false, message: 'Gagal memperbarui keterjaminan kasus.' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+function validateMdTimePayload(body, nowMs = Date.now()) {
+  const tgl = typeof body?.tanggal_meninggal === 'string' ? body.tanggal_meninggal.trim() : '';
+  const jam = typeof body?.jam_meninggal === 'string' ? body.jam_meninggal.trim().replace(/\s*WIB/i, '') : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) {
+    return { error: 'tanggal_meninggal wajib berformat YYYY-MM-DD.' };
+  }
+  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(jam)) {
+    return { error: 'jam_meninggal wajib berformat HH:mm (24 jam).' };
+  }
+  const dt = new Date(`${tgl}T${jam}:00+07:00`);
+  if (Number.isNaN(dt.getTime())) {
+    return { error: 'Waktu meninggal dunia tidak valid.' };
+  }
+  if (dt.getTime() > nowMs + 60000) {
+    return { error: 'Tanggal dan jam meninggal dunia tidak boleh berada di masa depan.' };
+  }
+  const dicatatOleh = typeof body?.dicatat_oleh === 'string' && body.dicatat_oleh.trim()
+    ? body.dicatat_oleh.trim().slice(0, 150)
+    : 'Petugas Jasa Raharja';
+  return { tanggal_meninggal: tgl, jam_meninggal: jam, dicatat_oleh: dicatatOleh };
+}
+
+// POST /api/cases/:id/reactivate — Aktivasi pemantauan kembali untuk rawat lanjutan (Episode baru)
+router.post('/:id/reactivate', authenticate, authorize('petugas', 'admin_pelayanan'), async (req, res) => {
+  const caseId = Number(req.params.id);
+  if (!Number.isInteger(caseId) || caseId <= 0) {
+    return res.status(400).json({ success: false, message: 'ID kasus tidak valid.' });
+  }
+
+  const body = req.body || {};
+  let normalizedTglMasuk = null;
+  if (body.tanggal_masuk !== undefined && body.tanggal_masuk !== null && String(body.tanggal_masuk).trim() !== '') {
+    normalizedTglMasuk = normalizeCaseDateInput(body.tanggal_masuk);
+    if (normalizedTglMasuk === null) {
+      return res.status(422).json({ success: false, message: 'Format tanggal_masuk tidak valid.' });
+    }
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+
+    const [[caseData]] = await conn.execute(
+      'SELECT id, nomor_tiket, nama_korban, status_kondisi, hospital_id, rumah_sakit, assigned_officer_id FROM cases WHERE id = ? FOR UPDATE',
+      [caseId]
+    );
+    if (!caseData) {
+      await conn.rollback().catch(() => {});
+      return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
+    }
+    if (caseData.status_kondisi === 'Meninggal Dunia') {
+      await conn.rollback().catch(() => {});
+      return res.status(422).json({ success: false, message: 'Kasus Meninggal Dunia tidak dapat diaktifkan kembali.' });
+    }
+
+    let targetHospital = null;
+    if (body.hospital_id) {
+      const hId = Number(body.hospital_id);
+      if (Number.isInteger(hId) && hId > 0) {
+        [[targetHospital]] = await conn.execute(
+          'SELECT id, nama_rs FROM hospitals WHERE id = ? AND is_active = 1',
+          [hId]
+        );
+      }
+    } else if (typeof body.rumah_sakit === 'string' && body.rumah_sakit.trim()) {
+      [[targetHospital]] = await conn.execute(
+        'SELECT id, nama_rs FROM hospitals WHERE LOWER(TRIM(nama_rs)) = LOWER(TRIM(?)) AND is_active = 1 LIMIT 1',
+        [body.rumah_sakit]
+      );
+    } else if (caseData.hospital_id) {
+      [[targetHospital]] = await conn.execute(
+        'SELECT id, nama_rs FROM hospitals WHERE id = ? AND is_active = 1',
+        [caseData.hospital_id]
+      );
+    }
+
+    if (!targetHospital) {
+      await conn.rollback().catch(() => {});
+      return res.status(422).json({ success: false, message: 'Rumah sakit rawat lanjutan tidak ditemukan atau tidak aktif.' });
+    }
+
+    let targetOfficer = null;
+    if (req.user.role === 'petugas' && req.user.officerId) {
+      const [[selfPlot]] = await conn.execute(
+        `SELECT o.id, o.nama, o.telepon
+         FROM officer_hospitals oh
+         JOIN officers o ON o.id = oh.officer_id
+         WHERE oh.hospital_id = ? AND oh.officer_id = ? AND oh.is_active = 1 AND o.is_active = 1`,
+        [targetHospital.id, req.user.officerId]
+      );
+      if (selfPlot) {
+        targetOfficer = selfPlot;
+      }
+    }
+    if (!targetOfficer) {
+      targetOfficer = await findOfficerForHospital(conn, targetHospital.id);
+    }
+    const targetOfficerId = targetOfficer ? (targetOfficer.officer_id || targetOfficer.id) : null;
+
+    await conn.execute(
+      `UPDATE cases SET
+         hospital_id = ?,
+         rumah_sakit = ?,
+         assigned_officer_id = ?,
+         status_kondisi = 'Rawat Inap',
+         status_pemantauan = 'Belum Dikunjungi',
+         tgl_masuk = COALESCE(?, tgl_masuk)
+       WHERE id = ?`,
+      [targetHospital.id, targetHospital.nama_rs, targetOfficerId, normalizedTglMasuk || null, caseId]
+    );
+
+    await conn.execute("DELETE FROM visits WHERE case_id = ? AND status_kunjungan = 'Menunggu'", [caseId]);
+    const [[maxRow]] = await conn.execute(
+      'SELECT COALESCE(MAX(kunjungan_ke), 0) AS max_ke FROM visits WHERE case_id = ?',
+      [caseId]
+    );
+    const maxKe = Number(maxRow?.max_ke || 0);
+    const cleanCatatan = typeof body.catatan === 'string' && body.catatan.trim()
+      ? body.catatan.trim().slice(0, 1000)
+      : `Pasien kembali menjalani rawat lanjutan di ${targetHospital.nama_rs}.`;
+
+    await conn.execute(
+      `INSERT INTO visits
+         (case_id, officer_id, kunjungan_ke, jadwal_kunjungan, waktu_aktual_kunjungan, status_kunjungan, catatan_kondisi)
+       VALUES (?, ?, ?, NOW(), NOW(), 'Selesai Tepat Waktu', ?)`,
+      [caseId, req.user.officerId || targetOfficerId || null, maxKe + 1, `[AKTIVASI_ULANG] ${cleanCatatan}`]
+    );
+
+    const [nextVisitRes] = await conn.execute(
+      `INSERT INTO visits (case_id, kunjungan_ke, jadwal_kunjungan, status_kunjungan)
+       VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 72 HOUR), 'Menunggu')`,
+      [caseId, maxKe + 2]
+    );
+
+    await conn.commit();
+
+    if (targetOfficer && targetOfficer.telepon && nextVisitRes.insertId) {
+      const getSocket = req.app && typeof req.app.get === 'function' ? req.app.get('waSocket') : null;
+      const sock = typeof getSocket === 'function' ? getSocket() : null;
+      notifyNewAssignment(sock, {
+        caseId,
+        visitId: nextVisitRes.insertId,
+        officerId: targetOfficerId,
+        officerName: targetOfficer.nama,
+        officerPhone: targetOfficer.telepon,
+        ticket: caseData.nomor_tiket,
+        victimName: caseData.nama_korban,
+        hospitalName: targetHospital.nama_rs,
+        condition: 'Rawat Inap',
+        scheduledAt: new Date(Date.now() + 72 * 60 * 60 * 1000)
+      }).catch((notifyErr) => {
+        console.error('[API] Gagal kirim notifikasi WA aktivasi ulang:', notifyErr.message);
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'Pemantauan kasus berhasil diaktifkan kembali.',
+      data: {
+        case_id: caseId,
+        hospital_id: targetHospital.id,
+        rumah_sakit: targetHospital.nama_rs,
+        assigned_officer_id: targetOfficerId,
+        visit_id: nextVisitRes.insertId
+      }
+    });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    console.error('[API] POST /cases/:id/reactivate error:', err);
+    return res.status(500).json({ success: false, message: 'Gagal mengaktifkan pemantauan kembali.' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+// PATCH /api/cases/:id/md-time — Perbarui tanggal & jam meninggal dunia di MySQL
+router.patch('/:id/md-time', authenticate, authorize('petugas', 'admin_pelayanan'), async (req, res) => {
+  const caseId = Number(req.params.id);
+  if (!Number.isInteger(caseId) || caseId <= 0) {
+    return res.status(400).json({ success: false, message: 'ID kasus tidak valid.' });
+  }
+
+  const parsedMd = validateMdTimePayload(req.body);
+  if (parsedMd.error) {
+    return res.status(422).json({ success: false, message: parsedMd.error });
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+
+    const [[existingCase]] = await conn.execute(
+      'SELECT id, assigned_officer_id FROM cases WHERE id = ? FOR UPDATE',
+      [caseId]
+    );
+    if (!existingCase) {
+      await conn.rollback().catch(() => {});
+      return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
+    }
+
+    if (req.user.role === 'petugas') {
+      const officerIdNum = Number(req.user.officerId);
+      if (
+        !Number.isInteger(officerIdNum) ||
+        officerIdNum <= 0 ||
+        existingCase.assigned_officer_id == null ||
+        Number(existingCase.assigned_officer_id) !== officerIdNum
+      ) {
+        await conn.rollback().catch(() => {});
+        return res.status(403).json({ success: false, message: 'Akses ditolak.' });
+      }
+    }
+
+    const mdTag = `[MD] Tanggal: ${parsedMd.tanggal_meninggal} | Jam: ${parsedMd.jam_meninggal} | Dicatat Oleh: ${parsedMd.dicatat_oleh}.`;
+    const [[latestVisit]] = await conn.execute(
+      `SELECT id, catatan_kondisi
+       FROM visits
+       WHERE case_id = ? AND status_kunjungan <> 'Menunggu'
+       ORDER BY kunjungan_ke DESC, id DESC
+       LIMIT 1
+       FOR UPDATE`,
+      [caseId]
+    );
+
+    if (latestVisit) {
+      const prevNote = String(latestVisit.catatan_kondisi || '');
+      const updatedNote = /\[MD\][^\n]*/i.test(prevNote)
+        ? prevNote.replace(/\[MD\][^\n]*/i, mdTag)
+        : (prevNote ? `${mdTag}\n${prevNote}` : mdTag);
+      await conn.execute('UPDATE visits SET catatan_kondisi = ? WHERE id = ?', [updatedNote, latestVisit.id]);
+    } else {
+      const [[maxRow]] = await conn.execute(
+        'SELECT COALESCE(MAX(kunjungan_ke), 0) AS max_ke FROM visits WHERE case_id = ?',
+        [caseId]
+      );
+      const maxKe = Number(maxRow?.max_ke || 0);
+      await conn.execute(
+        `INSERT INTO visits
+           (case_id, officer_id, kunjungan_ke, jadwal_kunjungan, waktu_aktual_kunjungan, status_kunjungan, catatan_kondisi)
+         VALUES (?, ?, ?, NOW(), NOW(), 'Selesai Tepat Waktu', ?)`,
+        [caseId, req.user.officerId || null, maxKe + 1, mdTag]
+      );
+    }
+
+    await conn.execute(
+      "UPDATE cases SET status_kondisi = 'Meninggal Dunia', status_pemantauan = 'Selesai Dipantau' WHERE id = ?",
+      [caseId]
+    );
+    await conn.execute("DELETE FROM visits WHERE case_id = ? AND status_kunjungan = 'Menunggu'", [caseId]);
+
+    await conn.commit();
+
+    return res.json({
+      success: true,
+      message: 'Waktu meninggal dunia berhasil diperbarui.',
+      data: {
+        case_id: caseId,
+        tanggal_meninggal: parsedMd.tanggal_meninggal,
+        jam_meninggal: parsedMd.jam_meninggal,
+        dicatat_oleh: parsedMd.dicatat_oleh
+      }
+    });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    console.error('[API] PATCH /cases/:id/md-time error:', err);
+    return res.status(500).json({ success: false, message: 'Gagal memperbarui waktu meninggal dunia.' });
   } finally {
     if (conn) conn.release();
   }
@@ -458,14 +758,14 @@ router.patch('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), asyn
       [caseId]
     );
     if (!existingCase) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
     }
 
     if (req.user.role === 'petugas') {
       const officerIdNum = Number(req.user.officerId);
       if (!Number.isInteger(officerIdNum) || officerIdNum <= 0 || existingCase.assigned_officer_id == null || Number(existingCase.assigned_officer_id) !== officerIdNum) {
-        await conn.rollback();
+        await conn.rollback().catch(() => {});
         return res.status(403).json({ success: false, message: 'Akses ditolak. Hanya petugas penanggung jawab yang dapat mengedit data korban.' });
       }
     }
@@ -480,7 +780,7 @@ router.patch('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), asyn
 
     return res.json({ success: true, data: updatedCase });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     console.error('[API] PATCH /cases/:id error:', err);
     return res.status(500).json({ success: false, message: 'Gagal memperbarui data korban.' });
   } finally {
@@ -722,6 +1022,7 @@ router._helpers = {
   validOptionalFields,
   normalizeCaseDateInput,
   validatePatchCasePayload,
+  validateMdTimePayload,
   checkLookupNikRateLimit
 };
 

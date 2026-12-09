@@ -16,7 +16,15 @@ function isValidHospitalCoords(latitude, longitude, radiusMeter) {
   const lat = Number(latitude);
   const lng = Number(longitude);
   const rad = Number(radiusMeter);
-  return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && rad > 0;
+  return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && rad > 0 && Math.round(rad) >= 1;
+}
+
+function isValidHospitalText(namaRs, alamat) {
+  if (typeof namaRs !== 'string' || !namaRs.trim() || namaRs.trim().length > 100) return false;
+  if (alamat !== null && alamat !== undefined && (typeof alamat !== 'string' || alamat.trim().length > 255)) {
+    return false;
+  }
+  return true;
 }
 
 router.get('/', authenticate, async (req, res) => {
@@ -36,16 +44,13 @@ router.get('/', authenticate, async (req, res) => {
 router.post('/', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { nama_rs, alamat = null, latitude, longitude, radius_meter = 200 } = req.body || {};
-    if (
-      typeof nama_rs !== 'string' ||
-      !nama_rs.trim() ||
-      !isValidHospitalCoords(latitude, longitude, radius_meter)
-    ) {
-      return res.status(400).json({ success: false, message: 'nama_rs, latitude, longitude, dan radius_meter wajib valid.' });
+    if (!isValidHospitalText(nama_rs, alamat) || !isValidHospitalCoords(latitude, longitude, radius_meter)) {
+      return res.status(400).json({ success: false, message: 'nama_rs (maks 100), alamat (maks 255), latitude, longitude, dan radius_meter (>= 1m) wajib valid.' });
     }
+    const cleanAlamat = typeof alamat === 'string' ? (alamat.trim() || null) : null;
     const [result] = await pool.execute(
       'INSERT INTO hospitals (nama_rs, alamat, latitude, longitude, radius_meter) VALUES (?, ?, ?, ?, ?)',
-      [nama_rs.trim(), alamat || null, Number(latitude), Number(longitude), Math.round(Number(radius_meter))]
+      [nama_rs.trim(), cleanAlamat, Number(latitude), Number(longitude), Math.round(Number(radius_meter))]
     );
     const [[hospital]] = await pool.execute('SELECT * FROM hospitals WHERE id = ?', [result.insertId]);
     res.status(201).json({ success: true, data: hospital });
@@ -59,17 +64,14 @@ router.post('/', authenticate, authorize('admin_pelayanan'), async (req, res) =>
 router.put('/:id', authenticate, authorize('admin_pelayanan'), async (req, res) => {
   try {
     const { nama_rs, alamat = null, latitude, longitude, radius_meter, is_active } = req.body || {};
-    if (
-      typeof nama_rs !== 'string' ||
-      !nama_rs.trim() ||
-      !isValidHospitalCoords(latitude, longitude, radius_meter)
-    ) {
-      return res.status(400).json({ success: false, message: 'nama_rs, latitude, longitude, dan radius_meter wajib valid.' });
+    if (!isValidHospitalText(nama_rs, alamat) || !isValidHospitalCoords(latitude, longitude, radius_meter)) {
+      return res.status(400).json({ success: false, message: 'nama_rs (maks 100), alamat (maks 255), latitude, longitude, dan radius_meter (>= 1m) wajib valid.' });
     }
+    const cleanAlamat = typeof alamat === 'string' ? (alamat.trim() || null) : null;
     const [result] = await pool.execute(
       `UPDATE hospitals SET nama_rs = ?, alamat = ?, latitude = ?, longitude = ?, radius_meter = ?,
        is_active = COALESCE(?, is_active) WHERE id = ?`,
-      [nama_rs.trim(), alamat || null, Number(latitude), Number(longitude), Math.round(Number(radius_meter)),
+      [nama_rs.trim(), cleanAlamat, Number(latitude), Number(longitude), Math.round(Number(radius_meter)),
         typeof is_active === 'boolean' ? is_active : null, req.params.id]
     );
     if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Rumah sakit tidak ditemukan.' });

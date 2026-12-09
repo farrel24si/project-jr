@@ -106,11 +106,7 @@ export default function KabagDashboard() {
 
   // Filter petugas riil yang terdaftar (selalu kecualikan data dummy)
   const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra', 'andi pratama', 'rina kusuma', 'dedi saputra', 'sari wulandari', 'bagus santoso', 'lestari dewi'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return lower && !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
+    return (list || []).filter((o) => Boolean((o.nama || '').trim()));
   };
 
   const [officers, setOfficers] = useState(() => filterValidOfficers(storageService.getOfficers()));
@@ -1948,6 +1944,7 @@ export default function KabagDashboard() {
           isOpen={!!selectedVictimForDrawer}
           onClose={() => setSelectedVictimForDrawer(null)}
           victim={selectedVictimForDrawer}
+          onRefresh={loadData}
         />
       )}
     </div>

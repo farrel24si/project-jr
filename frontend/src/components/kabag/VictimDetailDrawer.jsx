@@ -1,30 +1,40 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Modal from '../common/Modal';
-import AuthenticatedImage from '../common/AuthenticatedImage';
 import RiwayatPerawatanTimeline, { resolveReferralHospitals } from '../common/RiwayatPerawatanTimeline';
 import ModalDetailKunjunganReadOnly from '../petugas/ModalDetailKunjunganReadOnly';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { storageService } from '../../services/storageService';
 import { calculateFirstVisitSla, calculateMonitoringSla } from '../../services/slaService';
-import { cleanPhoneNumber, cleanSumberInformasi } from '../../services/backendMapper';
 import { formatDateTimeIndo } from '../../utils/dateUtils';
 import { isSameHospital } from '../../utils/referralUtils';
 import { isVictimFinished, isPenolakanJaminanVictim, isArchivedVictim, getCompletionReason } from '../../utils/monitoringStatus';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
 import { 
   Building2, 
-  MapPin, 
-  Calendar, 
   Clock, 
   User, 
-  Activity, 
   AlertOctagon,
   CheckCircle2,
   AlertCircle,
   Loader2,
-  X
+  Edit3
 } from 'lucide-react';
+
+function toNumericOfficerId(offOrId) {
+  if (!offOrId) return '';
+  if (typeof offOrId === 'object') {
+    const direct = Number(offOrId.backendOfficerId ?? offOrId.backendId);
+    if (Number.isInteger(direct) && direct > 0) return String(direct);
+    const digits = String(offOrId.id || '').replace(/\D/g, '');
+    return digits ? String(Number(digits)) : '';
+  }
+  const num = Number(offOrId);
+  if (Number.isInteger(num) && num > 0) return String(num);
+  const digits = String(offOrId).replace(/\D/g, '');
+  return digits ? String(Number(digits)) : '';
+}
 
 function getLastVisitTimestamp(v) {
   if (!v) return null;
@@ -58,7 +68,7 @@ function getLastVisitTimestamp(v) {
 
 export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim, onRefresh }) {
   const { currentUser } = useAuth();
-  const [selectedPhoto, setSelectedPhoto] = useState(null);
+  const navigate = useNavigate();
   const [selectedVisitForDetail, setSelectedVisitForDetail] = useState(null);
   const [overrideVictim, setOverrideVictim] = useState(null);
 
@@ -81,14 +91,17 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
   }, [propVictim?.id, isOpen]);
 
   useEffect(() => {
-    const defaultOffId =
+    const defaultOffId = toNumericOfficerId(
       latestBackendRef?.new_officer_id ||
       latestBackendRef?.newOfficerId ||
       latestBackendRef?.petugasTujuanId ||
+      victim?.assigned_officer_id ||
+      victim?.backendOfficerId ||
       victim?.petugasId ||
-      '';
-    setSelectedOverrideOfficerId(defaultOffId ? String(defaultOffId) : '');
-  }, [victim?.id, victim?.petugasId, referralIdNum]);
+      ''
+    );
+    setSelectedOverrideOfficerId(defaultOffId);
+  }, [victim?.id, victim?.petugasId, victim?.assigned_officer_id, referralIdNum]);
 
   if (!victim) return null;
 
@@ -188,24 +201,6 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
       );
     }
 
-    if (isPenolakanJaminanVictim(victim)) {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-stone-100 text-stone-800 border border-stone-300">
-          <span className="w-2 h-2 rounded-full bg-stone-500"></span>
-          <span>Tidak Bersedia Menggunakan Jaminan Jasa Raharja</span>
-        </span>
-      );
-    }
-
-    if (victim.kondisiTerakhir === 'Meninggal Dunia') {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">
-          <span className="w-2 h-2 rounded-full bg-red-500"></span>
-          <span>Meninggal Dunia</span>
-        </span>
-      );
-    }
-
     return (
       <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-[#145DA0] border border-blue-200">
         <span className="w-2 h-2 rounded-full bg-[#145DA0]"></span>
@@ -251,7 +246,11 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
               <span className="text-slate-300">•</span>
               <span>NIK: <strong className="font-mono text-slate-700">{victim.nik || '—'}</strong></span>
               <span className="text-slate-300">•</span>
-              <span>{victim.usia} Thn ({victim.jenisKelamin})</span>
+              <span>
+                {victim.usia !== null && victim.usia !== undefined && victim.usia !== '' && victim.usia !== '—'
+                  ? `${victim.usia} Thn`
+                  : 'Usia —'} ({victim.jenisKelamin || '—'})
+              </span>
               <span className="text-slate-300">•</span>
               <span>RS: <strong className="text-slate-700">{victim.rumahSakit}</strong></span>
             </p>
@@ -452,11 +451,14 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
             </div>
 
             {['kabag', 'admin_pelayanan'].includes(currentUser?.role) &&
+              !isVictimFinished(victim) &&
+              (!latestBackendRef?.status || latestBackendRef.status === 'Aktif' || String(latestBackendRef.status).startsWith('Dirujuk')) &&
               Number.isInteger(caseIdNum) && caseIdNum > 0 &&
               Number.isInteger(referralIdNum) && referralIdNum > 0 && (() => {
                 const targetHospitalId = Number(
                   latestBackendRef?.target_hospital_id ||
                   latestBackendRef?.targetHospitalId ||
+                  victim.hospital_id ||
                   victim.hospitalId ||
                   0
                 );
@@ -467,7 +469,7 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
                   victim.rumahSakit;
                 const activeOfficers = storageService.getOfficers().filter((o) => o && o.status !== 'Nonaktif');
                 const matchedOfficers = activeOfficers.filter((o) => {
-                  const byId = targetHospitalId > 0 && Array.isArray(o.hospitals) && o.hospitals.some((h) => Number(h.id) === targetHospitalId);
+                  const byId = targetHospitalId > 0 && Array.isArray(o.hospitals) && o.hospitals.some((h) => Number(h.hospital_id || h.id) === targetHospitalId);
                   const byName = targetHospitalName && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isSameHospital(rs, targetHospitalName));
                   return byId || byName;
                 });
@@ -523,11 +525,15 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
                         className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-[#145DA0]"
                       >
                         <option value="">-- Pilih Petugas RS Tujuan --</option>
-                        {officerOptions.map((off) => (
-                          <option key={off.id} value={String(off.id)}>
-                            {off.nama}{off.wilayah ? ` (${off.wilayah})` : ''}
-                          </option>
-                        ))}
+                        {officerOptions.map((off) => {
+                          const numId = toNumericOfficerId(off);
+                          if (!numId) return null;
+                          return (
+                            <option key={off.id || numId} value={numId}>
+                              {off.nama}{off.wilayah ? ` (${off.wilayah})` : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                       <button
                         type="button"
@@ -579,8 +585,23 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
           monitoringSla={monitoringSla}
         />
 
-        {/* Footer: Close Button */}
-        <div className="flex items-center justify-end pt-3 border-t border-slate-200">
+        {/* Footer: Action & Close Buttons */}
+        <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200">
+          <div>
+            {currentUser?.role === 'admin_pelayanan' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate(`/pelayanan/korban/${victim.id}`);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-[#145DA0] border border-blue-200 font-bold text-xs shadow-2xs transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Buka Halaman Detail &amp; Edit Korban</span>
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -599,34 +620,6 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
           activity={selectedVisitForDetail}
           victim={victim}
         />
-      )}
-
-      {/* Lightbox Modal jika klik foto */}
-      {selectedPhoto && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs"
-          onClick={() => setSelectedPhoto(null)}
-        >
-          <div className="max-w-2xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="p-3 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">Pratinjau Foto Bukti Kunjungan</span>
-              <button
-                type="button"
-                onClick={() => setSelectedPhoto(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-3 bg-slate-900 flex items-center justify-center min-h-[300px]">
-              <AuthenticatedImage
-                src={selectedPhoto}
-                alt="Foto Kunjungan Penuh"
-                className="max-h-[75vh] w-auto object-contain rounded"
-              />
-            </div>
-          </div>
-        </div>
       )}
     </Modal>
   );

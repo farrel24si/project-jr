@@ -22,15 +22,33 @@ function pickOfficerPayload(body) {
   return payload;
 }
 
+function isValidOfficerPhone(phone) {
+  if (typeof phone !== 'string') return false;
+  const clean = phone.trim();
+  const digits = clean.replace(/\D/g, '');
+  return (
+    clean.length > 0 &&
+    clean.length <= 30 &&
+    digits.length >= 10 &&
+    digits.length <= 15 &&
+    (clean.startsWith('08') || clean.startsWith('628') || clean.startsWith('+628'))
+  );
+}
+
 // Semua role boleh melihat daftar petugas aktif (dibutuhkan untuk assignment).
 // Kabag dan admin_pelayanan boleh melihat yang nonaktif.
 router.get('/', authenticate, async (req, res) => {
   try {
     const includeInactive = ['kabag', 'admin_pelayanan'].includes(req.user.role) && req.query.include_inactive === 'true';
     const [officers] = await pool.execute(
-      `SELECT o.*, u.username, u.role, u.is_active AS akun_aktif
+      `SELECT o.*, COALESCE(o.avatar_url, u.avatar_url) AS avatar_url, u.username, u.role, u.is_active AS akun_aktif
        FROM officers o
-       LEFT JOIN users u ON u.officer_id = o.id
+       LEFT JOIN users u ON u.id = (
+         SELECT u2.id FROM users u2
+         WHERE u2.officer_id = o.id
+         ORDER BY u2.is_active DESC, u2.id DESC
+         LIMIT 1
+       )
        ${includeInactive ? '' : 'WHERE o.is_active = 1'}
        ORDER BY o.nama ASC`
     );
@@ -44,9 +62,14 @@ router.get('/', authenticate, async (req, res) => {
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const [[officer]] = await pool.execute(
-      `SELECT o.*, u.username, u.role, u.is_active AS akun_aktif
+      `SELECT o.*, COALESCE(o.avatar_url, u.avatar_url) AS avatar_url, u.username, u.role, u.is_active AS akun_aktif
        FROM officers o
-       LEFT JOIN users u ON u.officer_id = o.id
+       LEFT JOIN users u ON u.id = (
+         SELECT u2.id FROM users u2
+         WHERE u2.officer_id = o.id
+         ORDER BY u2.is_active DESC, u2.id DESC
+         LIMIT 1
+       )
        WHERE o.id = ?`,
       [req.params.id]
     );
@@ -86,10 +109,23 @@ router.put('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), async 
     const body = req.body || {};
     const isAdminPelayanan = req.user.role === 'admin_pelayanan';
 
-    // Petugas hanya boleh memperbarui data kontak/profil dirinya sendiri, tidak boleh mengubah status aktif
+    // Petugas hanya boleh memperbarui nomor telepon dirinya sendiri, tidak boleh mengubah field master atau status aktif
     if (!isAdminPelayanan) {
       if (!req.user.officerId || String(req.user.officerId) !== String(req.params.id) || body.is_active !== undefined) {
         return res.status(403).json({ success: false, message: 'Akses ditolak.' });
+      }
+      const nonPhoneFieldSent = Object.keys(body).some((k) => k !== 'telepon' && body[k] !== undefined);
+      if (nonPhoneFieldSent) {
+        return res.status(403).json({
+          success: false,
+          message: 'Petugas hanya dapat mengubah nomor telepon profilnya sendiri.'
+        });
+      }
+      if (!isValidOfficerPhone(String(body.telepon ?? ''))) {
+        return res.status(400).json({
+          success: false,
+          message: 'Nomor HP harus diawali 08 atau 628 dan terdiri dari 10-15 digit.'
+        });
       }
     }
 
@@ -100,13 +136,19 @@ router.put('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), async 
     if (payload.nama !== undefined && !payload.nama) {
       return res.status(400).json({ success: false, message: 'nama petugas tidak boleh kosong.' });
     }
+    if (payload.telepon !== undefined && payload.telepon !== null && !isValidOfficerPhone(payload.telepon)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Nomor HP harus diawali 08 atau 628 dan terdiri dari 10-15 digit.'
+      });
+    }
 
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
     const [[existing]] = await conn.execute('SELECT id FROM officers WHERE id = ? FOR UPDATE', [req.params.id]);
     if (!existing) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Petugas tidak ditemukan.' });
     }
 
@@ -124,18 +166,42 @@ router.put('/:id', authenticate, authorize('admin_pelayanan', 'petugas'), async 
 
     await conn.execute(`UPDATE officers SET ${setClauses.join(', ')} WHERE id = ?`, values);
 
+    // Sinkronkan field profil pada tabel users tertaut agar /api/auth/me dan /api/auth/login tidak menampilkan data lama
+    const userSyncMap = {
+      nama: 'nama_lengkap',
+      jabatan: 'jabatan',
+      wilayah: 'wilayah',
+      telepon: 'telepon',
+      email: 'email'
+    };
+    const userSyncClauses = [];
+    const userSyncValues = [];
+    for (const [offField, usrCol] of Object.entries(userSyncMap)) {
+      if (payload[offField] !== undefined) {
+        userSyncClauses.push(`${usrCol} = ?`);
+        userSyncValues.push(payload[offField]);
+      }
+    }
+    if (userSyncClauses.length > 0) {
+      userSyncValues.push(req.params.id);
+      await conn.execute(`UPDATE users SET ${userSyncClauses.join(', ')} WHERE officer_id = ?`, userSyncValues);
+    }
+
     // Sinkronkan status aktif akun login saat petugas dinonaktifkan/diaktifkan kembali secara atomik.
     if (body.is_active === false) {
       await conn.execute('UPDATE users SET is_active = 0 WHERE officer_id = ?', [req.params.id]);
     } else if (body.is_active === true) {
-      await conn.execute('UPDATE users SET is_active = 1 WHERE officer_id = ?', [req.params.id]);
+      await conn.execute(
+        'UPDATE users SET is_active = 1 WHERE officer_id = ? ORDER BY id DESC LIMIT 1',
+        [req.params.id]
+      );
     }
 
     const [[officer]] = await conn.execute('SELECT * FROM officers WHERE id = ?', [req.params.id]);
     await conn.commit();
     res.json({ success: true, data: officer });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ success: false, message: 'NIP atau email petugas sudah terdaftar.' });
     }
@@ -154,14 +220,14 @@ router.delete('/:id', authenticate, authorize('admin_pelayanan'), async (req, re
     await conn.beginTransaction();
     const [result] = await conn.execute('UPDATE officers SET is_active = 0 WHERE id = ?', [req.params.id]);
     if (!result.affectedRows) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       return res.status(404).json({ success: false, message: 'Petugas tidak ditemukan.' });
     }
     await conn.execute('UPDATE users SET is_active = 0 WHERE officer_id = ?', [req.params.id]);
     await conn.commit();
     res.json({ success: true, message: 'Petugas dinonaktifkan.' });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     console.error('[API] DELETE /officers error:', err);
     res.status(500).json({ success: false, message: 'Gagal menonaktifkan petugas.' });
   } finally {
@@ -189,7 +255,7 @@ router.get('/:id/hospitals', authenticate, async (req, res) => {
               h.nama_rs, h.alamat
        FROM officer_hospitals oh
        JOIN hospitals h ON h.id = oh.hospital_id
-       WHERE oh.officer_id = ? AND oh.is_active = 1
+       WHERE oh.officer_id = ? AND oh.is_active = 1 AND h.is_active = 1
        ORDER BY oh.is_primary DESC, h.nama_rs ASC`,
       [req.params.id]
     );
@@ -274,5 +340,7 @@ router.delete('/:officerId/hospitals/:hospitalId', authenticate, authorize('admi
     res.status(500).json({ success: false, message: 'Gagal melepas petugas dari rumah sakit.' });
   }
 });
+
+router._helpers = { isValidOfficerPhone, pickOfficerPayload };
 
 module.exports = router;

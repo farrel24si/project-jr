@@ -120,7 +120,7 @@ async function insertCaseWithRetry(payload, options = {}, maxRetry = 5) {
         visit: visitRow
       };
     } catch (err) {
-      await conn.rollback();
+      await conn.rollback().catch(() => {});
       if (err && err.code === 'ER_DUP_ENTRY' && attempt < maxRetry) {
         continue;
       }

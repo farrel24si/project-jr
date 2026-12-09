@@ -1032,6 +1032,145 @@ async function testPatchCaseEditKorbanValidationAndRbac() {
   console.log('PASS testPatchCaseEditKorbanValidationAndRbac');
 }
 
+function testAuthProfileValidationAndRbac() {
+  const authRouter = require('../src/routes/auth');
+  const { validateProfileUpdate } = authRouter._helpers;
+
+  const kabagOk = validateProfileUpdate('kabag', {
+    nama: 'Dr. Budi Kabag',
+    jabatan: 'Kepala Bagian Pelayanan',
+    cabang: 'Cabang Riau',
+    wilayah: 'Provinsi Riau',
+    email: 'Budi.Kabag@JasaRaharja.co.id',
+    telepon: '081270019988'
+  });
+  assert.strictEqual(kabagOk.errorStatus, undefined);
+  assert.strictEqual(kabagOk.userUpdates.nama_lengkap, 'Dr. Budi Kabag');
+  assert.strictEqual(kabagOk.userUpdates.email, 'budi.kabag@jasaraharja.co.id');
+  assert.strictEqual(kabagOk.officerUpdates.telepon, '081270019988');
+
+  const badEmail = validateProfileUpdate('kabag', { email: 'bukan-email' });
+  assert.strictEqual(badEmail.errorStatus, 400);
+
+  const badPhone = validateProfileUpdate('petugas', { telepon: '0215551234' });
+  assert.strictEqual(badPhone.errorStatus, 400);
+
+  const petugasOk = validateProfileUpdate('petugas', { telepon: '081234567890' });
+  assert.strictEqual(petugasOk.errorStatus, undefined);
+  assert.strictEqual(petugasOk.officerUpdates.telepon, '081234567890');
+
+  const petugasForbidden = validateProfileUpdate('petugas', { nama: 'Hacker', telepon: '081234567890' });
+  assert.strictEqual(petugasForbidden.errorStatus, 403);
+
+  console.log('PASS testAuthProfileValidationAndRbac');
+}
+
+function testAvatarMagicBytesValidation() {
+  const authRouter = require('../src/routes/auth');
+  const { hasValidAvatarMagicBytes } = authRouter._helpers;
+
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const webp = Buffer.from('RIFF1234WEBP', 'ascii');
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
+
+  assert.strictEqual(hasValidAvatarMagicBytes(jpg, 'image/jpeg'), true);
+  assert.strictEqual(hasValidAvatarMagicBytes(png, 'image/png'), true);
+  assert.strictEqual(hasValidAvatarMagicBytes(webp, 'image/webp'), true);
+  assert.strictEqual(hasValidAvatarMagicBytes(svg, 'image/png'), false);
+  console.log('PASS testAvatarMagicBytesValidation');
+}
+
+async function testAuthenticateRefreshesOfficerId() {
+  const jwt = require('jsonwebtoken');
+  const pool = require('../src/config/db');
+  const { authenticate, JWT_SECRET } = require('../src/middleware/auth');
+  const originalExecute = pool.execute;
+
+  try {
+    // Token lama berisi officerId: 5, tetapi di DB officer_id sudah dilepas menjadi null (atau dipindah ke 9)
+    const token = jwt.sign({ userId: 77, officerId: 5, role: 'petugas' }, JWT_SECRET, { expiresIn: '1h' });
+    pool.execute = async () => [[{ id: 77, role: 'petugas', officer_id: 9, is_active: 1 }]];
+
+    const req = { headers: { authorization: `Bearer ${token}` } };
+    let nextCalled = false;
+    await authenticate(req, { status() { return this; }, json() { return this; } }, () => { nextCalled = true; });
+    assert.strictEqual(nextCalled, true);
+    assert.strictEqual(req.user.officerId, 9, 'authenticate harus me-refresh officerId dari DB');
+  } finally {
+    pool.execute = originalExecute;
+  }
+  console.log('PASS testAuthenticateRefreshesOfficerId');
+}
+
+async function testOfficersPutPetugasPhoneOnlyRbac() {
+  const officersRouter = require('../src/routes/officers');
+  const putLayer = officersRouter.stack.find(
+    (layer) => layer.route && layer.route.path === '/:id' && layer.route.methods.put
+  );
+  const putHandler = putLayer.route.stack[putLayer.route.stack.length - 1].handle;
+
+  let statusForbiddenField = 200;
+  await putHandler(
+    {
+      params: { id: '3' },
+      user: { role: 'petugas', officerId: 3 },
+      body: { nama: 'Ganti Nama Sendiri', telepon: '081234567890' }
+    },
+    { status(c) { statusForbiddenField = c; return this; }, json() { return this; } }
+  );
+  assert.strictEqual(statusForbiddenField, 403, 'Petugas harus ditolak 403 bila mengubah field selain telepon');
+
+  let statusBadPhone = 200;
+  await putHandler(
+    {
+      params: { id: '3' },
+      user: { role: 'petugas', officerId: 3 },
+      body: { telepon: '12345' }
+    },
+    { status(c) { statusBadPhone = c; return this; }, json() { return this; } }
+  );
+  assert.strictEqual(statusBadPhone, 400, 'Nomor telepon tidak valid harus ditolak 400');
+  console.log('PASS testOfficersPutPetugasPhoneOnlyRbac');
+}
+
+function testParserBoundsUmurAndNamaLength() {
+  const overflowAge = parseLaporanRS('#LAPORLAKA\nRS: RS Syafira\nNama: Budi\nUmur: 081234567890\nStatus: Rawat Inap');
+  assert.strictEqual(overflowAge.isValid, true);
+  assert.strictEqual(overflowAge.data.umur, null, 'Umur > 150 harus dinormalisasi menjadi null');
+
+  const negAge = parseLaporanRS('#LAPORLAKA\nRS: RS Syafira\nNama: Budi\nUmur: -4\nStatus: Rawat Inap');
+  assert.strictEqual(negAge.data.umur, null, 'Umur negatif harus dinormalisasi menjadi null');
+
+  const tooLongName = parseLaporanRS(`#LAPORLAKA\nRS: RS Syafira\nNama: ${'A'.repeat(151)}\nStatus: Rawat Inap`);
+  assert.strictEqual(tooLongName.isValid, false, 'Nama > 150 karakter harus ditolak dengan pesan jelas');
+  console.log('PASS testParserBoundsUmurAndNamaLength');
+}
+
+function testCasesUsiaAliasAndMdTimeValidation() {
+  const casesRouter = require('../src/routes/cases');
+  const { validatePatchCasePayload, validateMdTimePayload } = casesRouter._helpers;
+
+  const patched = validatePatchCasePayload({ usia: 42 });
+  assert.strictEqual(patched.error, undefined);
+  assert.strictEqual(patched.updates.umur, 42, 'Alias usia harus dipetakan ke kolom umur');
+
+  const fixedNow = new Date('2026-12-09T12:00:00+07:00').getTime();
+  const mdValid = validateMdTimePayload(
+    { tanggal_meninggal: '2026-12-09', jam_meninggal: '09:45', dicatat_oleh: 'Siti' },
+    fixedNow
+  );
+  assert.strictEqual(mdValid.error, undefined);
+  assert.strictEqual(mdValid.jam_meninggal, '09:45');
+
+  const mdFuture = validateMdTimePayload(
+    { tanggal_meninggal: '2026-12-10', jam_meninggal: '09:45' },
+    fixedNow
+  );
+  assert.ok(mdFuture.error, 'Waktu kematian di masa depan harus ditolak');
+  console.log('PASS testCasesUsiaAliasAndMdTimeValidation');
+}
+
 const tests = [
   testAuthRefusesMissingJwtSecret,
   testNormalizeWhatsAppNumber,
@@ -1075,7 +1214,13 @@ const tests = [
   testImageMagicBytesValidation,
   testCasesOptionalFieldsNullUmurAndFreeTextJenisLaka,
   testRbacRejectsNullOfficerId,
-  testPatchCaseEditKorbanValidationAndRbac
+  testPatchCaseEditKorbanValidationAndRbac,
+  testAuthProfileValidationAndRbac,
+  testAvatarMagicBytesValidation,
+  testAuthenticateRefreshesOfficerId,
+  testOfficersPutPetugasPhoneOnlyRbac,
+  testParserBoundsUmurAndNamaLength,
+  testCasesUsiaAliasAndMdTimeValidation
 ];
 
 let failed = 0;

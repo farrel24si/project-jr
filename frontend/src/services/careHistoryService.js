@@ -12,7 +12,7 @@
 
 import { parseCatatanKondisi, parseDateToTimestamp } from './backendMapper.js';
 import { getCachedPhoto } from './photoService.js';
-import { formatDateTimeIndo } from '../utils/dateUtils.js';
+import { formatDateTimeIndo, parseDateSafe } from '../utils/dateUtils.js';
 import { isSameHospital } from '../utils/referralUtils.js';
 import {
   MONITORING_STATUS,
@@ -28,8 +28,8 @@ function toTimestamp(dateStr) {
 export function formatCareDate(dateStr) {
   if (!dateStr) return '—';
   try {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime())) return dateStr;
+    const d = parseDateSafe(dateStr);
+    if (!d) return dateStr;
     return d.toLocaleDateString('id-ID', {
       day: 'numeric',
       month: 'short',
@@ -112,7 +112,7 @@ export function groupCareEpisodes(victim) {
     if (!seenActKeys.has(key)) {
       seenActKeys.add(key);
       const parsed = parseCatatanKondisi(act.catatan_kondisi || act.hasilKomunikasi || act.hasilKunjungan || act.hasilPemantauan);
-      const photo = act.fotoUrl || act.foto_bukti_url || getCachedPhoto(act.visitId) || getCachedPhoto(act.id);
+      const photo = act.fotoUrl || act.foto_bukti_url || (act.visitId ? getCachedPhoto(`VISIT-${act.visitId}`) : null) || getCachedPhoto(act.id);
       uniqueEvents.push({
         ...act,
         cleanCatatan: parsed.cleanRingkasan || act.catatanTambahan || act.hasilKomunikasi || act.hasilKunjungan || act.hasilPemantauan || 'Kunjungan telah selesai.',
@@ -167,9 +167,11 @@ export function groupCareEpisodes(victim) {
   );
 
   let episodeVisitCounter = 0;
+  const consumedReferrals = new Set();
 
   const findMatchingReferral = (fromHosp, toHosp) => {
     return rawReferrals.find((ref) => {
+      if (consumedReferrals.has(ref)) return false;
       const refFrom = ref.dariRs || ref.rumahSakitAsal || ref.source_hospital_nama;
       const refTo = ref.keRs || ref.rumahSakitTujuan || ref.target_hospital_nama;
       const fromMatches = !fromHosp || !refFrom || isSameHospital(refFrom, fromHosp);
@@ -199,6 +201,7 @@ export function groupCareEpisodes(victim) {
       'RS Rujukan';
 
     if (isSameHospital(resolvedTarget, prevHosp)) return false;
+    if (matchedRef) consumedReferrals.add(matchedRef);
 
     const effectiveDate = refDate || matchedRef?.tanggal || matchedRef?.created_at || victim.tanggalRujukan || initialDate;
     const effectiveFromOfficer = fromOfficerName || matchedRef?.petugasAsalNama || currentEp.petugasNama;
@@ -355,25 +358,24 @@ export function groupCareEpisodes(victim) {
     }
   });
 
-  // Pastikan rujukan resmi dari riwayatRujukan yang belum memicu perpindahan episode tetap memisahkan episode
+  // Pastikan rujukan resmi dari riwayatRujukan yang belum dikonsumsi tetap memisahkan episode aktif secara kronologis
   if (rawReferrals.length > 0) {
     rawReferrals.forEach((ref) => {
+      if (consumedReferrals.has(ref)) return;
       const ke = ref.keRs || ref.rumahSakitTujuan || ref.target_hospital_nama || victim.rumahSakit;
-      if (!ke) return;
-      const alreadyHasTargetEp =
-        isSameHospital(currentEp.rumahSakit, ke) ||
-        episodes.some((ep) => isSameHospital(ep.rumahSakit, ke));
-      if (!alreadyHasTargetEp) {
-        closeEpisodeForReferral({
-          targetHospital: ke,
-          refDate: ref.tanggal || ref.created_at || victim.tanggalRujukan || initialDate,
-          fromOfficerName: ref.petugasAsalNama,
-          toOfficerName: ref.petugasTujuanNama,
-          toOfficerId: ref.petugasTujuanId,
-          reason: ref.alasan || ref.catatan,
-          refRecord: ref
-        });
-      }
+      if (!ke || isSameHospital(currentEp.rumahSakit, ke)) return;
+      const refTs = toTimestamp(ref.tanggal || ref.created_at);
+      const epStartTs = toTimestamp(currentEp.tanggalMulai);
+      if (refTs > 0 && epStartTs > 0 && refTs < epStartTs - 5000) return;
+      closeEpisodeForReferral({
+        targetHospital: ke,
+        refDate: ref.tanggal || ref.created_at || victim.tanggalRujukan || initialDate,
+        fromOfficerName: ref.petugasAsalNama,
+        toOfficerName: ref.petugasTujuanNama,
+        toOfficerId: ref.petugasTujuanId,
+        reason: ref.alasan || ref.catatan,
+        refRecord: ref
+      });
     });
   }
 
@@ -412,7 +414,12 @@ export function groupCareEpisodes(victim) {
 
   // Pastikan petugas & RS episode aktif selaras dengan penugasan saat ini
   if (currentEp.isAktif) {
-    if (victim.rumahSakit) currentEp.rumahSakit = victim.rumahSakit;
+    if (victim.rumahSakit) {
+      currentEp.rumahSakit = victim.rumahSakit;
+      if (!currentEp.rumahSakitList.some((rs) => isSameHospital(rs, victim.rumahSakit))) {
+        currentEp.rumahSakitList = [victim.rumahSakit];
+      }
+    }
     if (victim.namaPetugas) currentEp.petugasNama = victim.namaPetugas;
     if (victim.petugasId) currentEp.petugasId = victim.petugasId;
   }

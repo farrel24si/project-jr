@@ -33,6 +33,16 @@ export function canvasToWebpDataUrl(canvas, quality = 0.8) {
   return null;
 }
 
+function computeDownscaledDimensions(origW, origH, maxWidth, maxHeight) {
+  const safeMaxW = maxWidth > 0 ? maxWidth : origW;
+  const safeMaxH = maxHeight > 0 ? maxHeight : origH;
+  const scale = Math.min(1, safeMaxW / origW, safeMaxH / origH);
+  return {
+    width: Math.max(1, Math.round(origW * scale)),
+    height: Math.max(1, Math.round(origH * scale))
+  };
+}
+
 /**
  * Safely converts an uploaded or camera image File to a downscaled WebP Data URL
  * (with JPEG fallback) using createImageBitmap or URL.createObjectURL to avoid
@@ -41,20 +51,18 @@ export function canvasToWebpDataUrl(canvas, quality = 0.8) {
 export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, quality = 0.8) {
   if (!file) return null;
 
-  // 1. Try createImageBitmap with resize (fastest, memory safe)
+  // 1. Try createImageBitmap without forced upscaling, enforcing both maxWidth and maxHeight
   if (typeof window !== 'undefined' && typeof window.createImageBitmap === 'function') {
     try {
-      const bitmap = await window.createImageBitmap(file, {
-        resizeWidth: maxWidth,
-        resizeQuality: 'medium'
-      });
+      const bitmap = await window.createImageBitmap(file);
       if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+        const { width, height } = computeDownscaledDimensions(bitmap.width, bitmap.height, maxWidth, maxHeight);
         const canvas = document.createElement('canvas');
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.drawImage(bitmap, 0, 0);
+          ctx.drawImage(bitmap, 0, 0, width, height);
           if (typeof bitmap.close === 'function') bitmap.close();
           const result = canvasToWebpDataUrl(canvas, quality);
           if (result) return result;
@@ -62,7 +70,7 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
       }
       if (bitmap && typeof bitmap.close === 'function') bitmap.close();
     } catch (e) {
-      // Fallback if browser doesn't support options or throws
+      // Fallback if browser throws
     }
   }
 
@@ -75,22 +83,12 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
         img.onload = () => {
           try {
             URL.revokeObjectURL(objectUrl);
-            let width = img.naturalWidth || img.width;
-            let height = img.naturalHeight || img.height;
-            if (!width || !height) {
+            const rawW = img.naturalWidth || img.width;
+            const rawH = img.naturalHeight || img.height;
+            if (!rawW || !rawH) {
               return resolve(null);
             }
-            if (width > height) {
-              if (width > maxWidth) {
-                height = Math.round((height * maxWidth) / width);
-                width = maxWidth;
-              }
-            } else {
-              if (height > maxHeight) {
-                width = Math.round((width * maxHeight) / height);
-                height = maxHeight;
-              }
-            }
+            const { width, height } = computeDownscaledDimensions(rawW, rawH, maxWidth, maxHeight);
             const canvas = document.createElement('canvas');
             canvas.width = width;
             canvas.height = height;
@@ -149,20 +147,10 @@ export function compressImage(imageDataUrl, maxWidth = 640, maxHeight = 480, qua
 
     const img = new Image();
     img.onload = () => {
-      let width = img.width;
-      let height = img.height;
-
-      if (width > height) {
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-      } else {
-        if (height > maxHeight) {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
+      if (!img.width || !img.height) {
+        return resolve(imageDataUrl);
       }
+      const { width, height } = computeDownscaledDimensions(img.width, img.height, maxWidth, maxHeight);
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -205,27 +193,18 @@ export function stampPhotoWatermark(
       return resolve(imageDataUrl);
     }
 
-    // Waktu realtime saat foto diambil / distempel
-    const actualTime = waktu ? new Date(waktu) : new Date();
+    // Waktu realtime saat foto diambil / distempel (aman terhadap input tanggal tidak valid)
+    const parsedTime = waktu ? new Date(waktu) : new Date();
+    const actualTime = Number.isNaN(parsedTime.getTime()) ? new Date() : parsedTime;
 
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
     img.onload = () => {
-      let width = img.width;
-      let height = img.height;
-
-      if (width > height) {
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-      } else {
-        if (height > maxHeight) {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
+      if (!img.width || !img.height) {
+        return resolve(imageDataUrl);
       }
+      const { width, height } = computeDownscaledDimensions(img.width, img.height, maxWidth, maxHeight);
 
       const canvas = document.createElement('canvas');
       canvas.width = width;

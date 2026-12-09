@@ -3,7 +3,7 @@
  * Includes JWT Authentication, Cases, Visits, Hospitals, and Officers endpoints.
  */
 
-const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
+const API_BASE = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '').replace(/\/+$/, '');
 const TOKEN_KEY = 'jr_auth_token';
 
 export function getAuthToken() {
@@ -133,7 +133,9 @@ export const api = {
     });
     const json = await safeJson(res);
     if (!res.ok || !json.success) {
-      throw new Error(json.message || 'Login gagal.');
+      const err = new Error(json.message || 'Login gagal.');
+      err.status = res.status;
+      throw err;
     }
     if (json.token) {
       setAuthToken(json.token);
@@ -248,6 +250,40 @@ export const api = {
     const json = await safeJson(res);
     if (!res.ok || !json.success) {
       throw new Error(json.message || 'Gagal memperbarui data korban ke server.');
+    }
+    return json.data || json;
+  },
+
+  /**
+   * Mengaktifkan kembali pemantauan kasus pasca pulang (Rawat Lanjutan) ke MySQL
+   * POST /api/cases/:id/reactivate
+   */
+  async reactivateCase(caseId, payload) {
+    const res = await fetchWithFallback(`/api/cases/${caseId}/reactivate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    const json = await safeJson(res);
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || 'Gagal mengaktifkan kembali pemantauan kasus di server.');
+    }
+    return json.data || json;
+  },
+
+  /**
+   * Memperbarui tanggal & jam Meninggal Dunia (MD) ke MySQL
+   * PATCH /api/cases/:id/md-time
+   */
+  async updateCaseMdTime(caseId, payload) {
+    const res = await fetchWithFallback(`/api/cases/${caseId}/md-time`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    const json = await safeJson(res);
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || 'Gagal memperbarui waktu kematian korban di server.');
     }
     return json.data || json;
   },
@@ -545,5 +581,41 @@ export const api = {
     }
 
     return json;
+  },
+
+  /**
+   * Perbarui profil user aktif ke MySQL agar sinkron lintas perangkat
+   * PATCH /api/auth/profile
+   */
+  async updateMyProfile(payload) {
+    const res = await fetchWithFallback('/api/auth/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    });
+    const json = await safeJson(res);
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || `Gagal memperbarui profil (HTTP ${res.status}).`);
+    }
+    return json.data || json;
+  },
+
+  /**
+   * Unggah foto profil user aktif ke backend (/uploads/avatars/...) & MySQL
+   * POST /api/auth/avatar
+   */
+  async uploadMyAvatar(file) {
+    const formData = new FormData();
+    formData.append('avatar', file);
+    const res = await fetchWithFallback('/api/auth/avatar', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 45000
+    });
+    const json = await safeJson(res);
+    if (!res.ok || !json.success) {
+      throw new Error(json.message || `Gagal mengunggah foto profil (HTTP ${res.status}).`);
+    }
+    return json.data || json;
   }
 };

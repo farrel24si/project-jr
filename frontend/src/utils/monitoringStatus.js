@@ -7,6 +7,9 @@
  * 5. Selesai Tidak Bersedia: Korban / keluarga menyatakan tidak bersedia menggunakan jaminan Jasa Raharja.
  */
 
+import { parseDateSafe } from './dateUtils.js';
+import { isSameHospital } from './referralUtils.js';
+
 export const MONITORING_STATUS = {
   BELUM_DIPANTAU: 'Belum Dipantau',
   DALAM_PEMANTAUAN: 'Dalam Pemantauan',
@@ -32,6 +35,7 @@ export const ALL_MONITORING_STATUSES = [
 const ACTIVE_CARE_CONDITIONS = new Set([
   'rawat inap',
   'masih dirawat',
+  'sedang dirawat',
   'luka ringan',
   'luka berat',
   'rawat lanjutan',
@@ -39,6 +43,11 @@ const ACTIVE_CARE_CONDITIONS = new Set([
   'dirujuk ke rs lain',
   'belum dapat dikonfirmasi'
 ]);
+
+function toSafeTimestamp(val) {
+  const d = parseDateSafe(val);
+  return d ? d.getTime() : 0;
+}
 
 export function isFinishedStatus(status) {
   return FINISHED_MONITORING_STATUSES.includes(status);
@@ -64,29 +73,79 @@ export function hasPhysicalVisit(v) {
   const acts = Array.isArray(v.riwayatAktivitas) ? v.riwayatAktivitas : [];
   const reactLogs = acts.filter((a) => a && (a.isReactivationLog === true || String(a.jenisAktivitas || '').toLowerCase().includes('aktivasi pemantauan kembali')));
 
+  const rawRefs = Array.isArray(v.riwayatRujukan) && v.riwayatRujukan.length > 0
+    ? v.riwayatRujukan
+    : (Array.isArray(v.referrals) ? v.referrals : []);
+
+  const physicalMap = new Map();
+  const pushPhysical = (item, fallbackIdx) => {
+    if (!isActualPhysicalVisit(item)) return;
+    const key = item.id || item.visitId || `PHYS-${fallbackIdx}-${item.waktuAktualKunjungan || item.tanggalKunjungan || item.tanggal || ''}`;
+    if (!physicalMap.has(key)) physicalMap.set(key, item);
+  };
+  acts.forEach((a, i) => pushPhysical(a, `A${i}`));
+  if (v.kunjunganPertama) pushPhysical(v.kunjunganPertama, 'KP');
+  if (Array.isArray(v.riwayatKunjungan)) v.riwayatKunjungan.forEach((rk, i) => pushPhysical(rk, `RK${i}`));
+  if (Array.isArray(v.riwayatPemantauan)) v.riwayatPemantauan.forEach((rp, i) => pushPhysical(rp, `RP${i}`));
+  const allPhysical = Array.from(physicalMap.values());
+
+  let latestReact = null;
+  let reactTs = 0;
+  let reactEp = 0;
   if (reactLogs.length > 0) {
-    const latestReact = reactLogs.reduce((best, cur) => {
-      const tCur = new Date(cur.waktuAktualKunjungan || cur.tanggalKunjungan || cur.tanggal || 0).getTime() || 0;
-      const tBest = new Date(best.waktuAktualKunjungan || best.tanggalKunjungan || best.tanggal || 0).getTime() || 0;
+    latestReact = reactLogs.reduce((best, cur) => {
+      const tCur = toSafeTimestamp(cur.waktuAktualKunjungan || cur.tanggalKunjungan || cur.tanggal);
+      const tBest = toSafeTimestamp(best.waktuAktualKunjungan || best.tanggalKunjungan || best.tanggal);
       return tCur >= tBest ? cur : best;
     }, reactLogs[0]);
-    const reactEp = Number(latestReact.episodeNumber) || 0;
-    const reactTs = new Date(latestReact.waktuAktualKunjungan || latestReact.tanggalKunjungan || latestReact.tanggal || 0).getTime() || 0;
+    reactEp = Number(latestReact.episodeNumber) || 0;
+    reactTs = toSafeTimestamp(latestReact.waktuAktualKunjungan || latestReact.tanggalKunjungan || latestReact.tanggal);
+  }
 
-    return acts.some((a) => {
-      if (!isActualPhysicalVisit(a)) return false;
+  let latestRef = null;
+  let refTs = 0;
+  if (rawRefs.length > 0) {
+    latestRef = rawRefs.reduce((best, cur) => {
+      const tCur = toSafeTimestamp(cur.tanggal || cur.created_at);
+      const tBest = toSafeTimestamp(best.tanggal || best.created_at);
+      return tCur >= tBest ? cur : best;
+    }, rawRefs[0]);
+    refTs = toSafeTimestamp(latestRef.tanggal || latestRef.created_at);
+  }
+
+  // Boundary Episode Rujukan (v6): episode baru di RS rujukan dimulai dari 0 kunjungan
+  if (latestRef && (!latestReact || refTs >= reactTs)) {
+    const refTarget = latestRef.keRs || latestRef.rumahSakitTujuan || latestRef.target_hospital_nama || v.rumahSakitTujuan || v.rumahSakit || null;
+    const refSource = latestRef.dariRs || latestRef.rumahSakitAsal || latestRef.source_hospital_nama || v.rumahSakitAsal || null;
+    if (refTarget && (!refSource || !isSameHospital(refTarget, refSource))) {
+      return allPhysical.some((a) => {
+        const aTs = toSafeTimestamp(a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal);
+        const aCond = String(a.kondisiKorban || a.kondisi || '').trim().toLowerCase();
+        const isOutgoingRefVisit = aCond === 'dirujuk' || aCond.startsWith('dirujuk ke');
+        const matchesSourceOnly = Boolean(
+          a.rumahSakit && refSource && isSameHospital(a.rumahSakit, refSource) && !isSameHospital(a.rumahSakit, refTarget)
+        );
+        if (matchesSourceOnly) return false;
+        if (refTs > 0 && aTs > refTs + 5000) return true;
+        if (a.rumahSakit && isSameHospital(a.rumahSakit, refTarget) && !isOutgoingRefVisit && (refTs === 0 || aTs >= refTs - 1000)) {
+          return true;
+        }
+        return false;
+      });
+    }
+  }
+
+  if (latestReact) {
+    return allPhysical.some((a) => {
       if (reactEp > 0 && a.episodeNumber) {
         return Number(a.episodeNumber) >= reactEp;
       }
-      const aTs = new Date(a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal || 0).getTime() || 0;
+      const aTs = toSafeTimestamp(a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal);
       return aTs > reactTs;
     });
   }
 
-  if (v.kunjunganPertama && isActualPhysicalVisit(v.kunjunganPertama)) return true;
-  if (Array.isArray(v.riwayatKunjungan) && v.riwayatKunjungan.some(isActualPhysicalVisit)) return true;
-  if (acts.some(isActualPhysicalVisit)) return true;
-  return false;
+  return allPhysical.length > 0;
 }
 
 /**

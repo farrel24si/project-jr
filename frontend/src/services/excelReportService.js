@@ -1,8 +1,7 @@
 import ExcelJS from 'exceljs';
-import { formatDateIndo, formatDateTimeIndo } from '../utils/dateUtils';
-import { MONITORING_STATUS, getMonitoringStatus } from '../utils/monitoringStatus';
+import { formatDateIndo, formatDateTimeIndo, getTodayWibDateString, parseDateSafe } from '../utils/dateUtils';
+import { getMonitoringStatus, hasPhysicalVisit, isActualPhysicalVisit } from '../utils/monitoringStatus';
 import { getReferralPerspectiveInfo, isSameHospital } from '../utils/referralUtils';
-import { calculateFirstVisitSla, calculateMonitoringSla } from './slaService';
 
 function sanitizeSheetName(rawName, usedNames) {
   const cleaned = String(rawName || 'Tanpa Nama RS')
@@ -25,29 +24,25 @@ function sanitizeSheetName(rawName, usedNames) {
 }
 
 function getLastFollowUpText(v) {
-  const completedActs = Array.isArray(v.riwayatAktivitas)
-    ? v.riwayatAktivitas.filter((a) => a.statusKunjungan !== 'Menunggu')
-    : [];
-  const hasFirstDone = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
-  const hasCompletedVisit =
-    completedActs.length > 0 ||
-    (Array.isArray(v.riwayatKunjungan) && v.riwayatKunjungan.length > 0) ||
-    hasFirstDone;
-
-  if (!hasCompletedVisit) {
+  if (!v || !hasPhysicalVisit(v)) {
     return 'Belum Ada';
   }
 
+  const candidates = [
+    ...(Array.isArray(v.riwayatAktivitas) ? v.riwayatAktivitas : []),
+    ...(Array.isArray(v.riwayatKunjungan) ? v.riwayatKunjungan : []),
+    ...(v.kunjunganPertama ? [v.kunjunganPertama] : [])
+  ]
+    .filter((a) => isActualPhysicalVisit(a))
+    .map((a) => a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal)
+    .filter((d) => parseDateSafe(d) !== null)
+    .sort((a, b) => (parseDateSafe(b)?.getTime() || 0) - (parseDateSafe(a)?.getTime() || 0));
+
   const lastDate =
-    completedActs[0]?.waktuAktualKunjungan ||
-    completedActs[0]?.tanggalKunjungan ||
-    completedActs[0]?.tanggal ||
+    candidates[0] ||
     v.tanggalKunjunganTerakhir ||
     v.waktuPemantauanTerakhir ||
-    v.tanggalPemantauanTerakhir ||
-    v.kunjunganPertama?.waktuAktualKunjungan ||
-    v.kunjunganPertama?.tanggalKunjungan ||
-    v.kunjunganPertama?.tanggal;
+    v.tanggalPemantauanTerakhir;
 
   return lastDate ? formatDateIndo(lastDate) : 'Belum Ada';
 }
@@ -286,7 +281,7 @@ async function buildAndDownloadExcelWorkbook({
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   });
   const url = URL.createObjectURL(blob);
-  const dateSlug = new Date().toISOString().slice(0, 10);
+  const dateSlug = getTodayWibDateString();
   const userSlug = currentUser?.profile?.nama
     ? `_${currentUser.profile.nama.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`
     : '';

@@ -6,6 +6,7 @@ import ModalDetailKunjunganReadOnly from '../../components/petugas/ModalDetailKu
 import SortableHeader from '../../components/common/SortableHeader';
 import { getOfficerInitials } from '../../components/OfficerAvatar';
 import { formatDateIndo, formatTimeIndo, parseDateSafe } from '../../utils/dateUtils';
+import { isSameHospital } from '../../utils/referralUtils';
 import {
   History,
   Search,
@@ -181,7 +182,7 @@ export default function PetugasHistoryPage() {
 
       if (!matchSearch) return false;
 
-      if (filterHospital !== 'ALL' && act.rumahSakit !== filterHospital) return false;
+      if (filterHospital !== 'ALL' && !isSameHospital(act.rumahSakit, filterHospital)) return false;
 
       if (filterType !== 'ALL') {
         if (filterType === 'Kunjungan Pertama') {
@@ -193,8 +194,9 @@ export default function PetugasHistoryPage() {
 
       if (filterCondition !== 'ALL') {
         const cond = act.kondisiKorban || '';
-        if (filterCondition === 'Selesai' && !['Sudah Pulang', 'Pulang', 'Selesai'].includes(cond)) return false;
-        if (filterCondition === 'Masih Dirawat' && !['Masih Dirawat', 'Rawat Inap'].includes(cond)) return false;
+        const condLow = cond.toLowerCase();
+        if (filterCondition === 'Selesai' && !['sudah pulang', 'pulang', 'selesai'].includes(condLow)) return false;
+        if (filterCondition === 'Masih Dirawat' && !['masih dirawat', 'sedang dirawat', 'rawat inap', 'rawat lanjutan', 'luka ringan', 'luka berat', 'belum dapat dikonfirmasi'].includes(condLow)) return false;
         if (filterCondition === 'Dirujuk' && !cond.startsWith('Dirujuk')) return false;
         if (filterCondition === 'Meninggal Dunia' && !cond.includes('Meninggal')) return false;
       }

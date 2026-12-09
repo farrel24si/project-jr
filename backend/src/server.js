@@ -16,7 +16,9 @@ const { startWhatsAppBot, stopWhatsAppBot, scheduleReconnect, getActiveWhatsAppS
 const { startNotificationScheduler } = require('./services/notificationScheduler');
 
 const app = express();
-app.set('trust proxy', 1);
+if (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true') {
+  app.set('trust proxy', 1);
+}
 const port = Number(process.env.PORT) || 5000;
 const uploadsDir = path.resolve(__dirname, '..', 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });

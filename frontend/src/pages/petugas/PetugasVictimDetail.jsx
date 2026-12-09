@@ -18,7 +18,7 @@ import {
   getCompletionReason
 } from '../../utils/monitoringStatus';
 import { cleanPhoneNumber, cleanSumberInformasi } from '../../services/backendMapper';
-import { formatDateIndo as formatDate, formatDateTimeIndo as formatDateTime } from '../../utils/dateUtils';
+import { formatDateIndo as formatDate, formatDateTimeIndo as formatDateTime, getTodayWibDateString } from '../../utils/dateUtils';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -91,6 +91,15 @@ export default function PetugasVictimDetail() {
   const [editMdDate, setEditMdDate] = useState('');
   const [editMdTime, setEditMdTime] = useState('');
   const [editMdError, setEditMdError] = useState('');
+  const [isSavingEditMd, setIsSavingEditMd] = useState(false);
+
+  const userRole = currentUser?.role;
+  const isPetugasViewer = userRole === 'petugas';
+  const isPelayananViewer = userRole === 'admin_pelayanan';
+  const isKabagViewer = userRole === 'kabag' || userRole === 'super_admin';
+  const backListPath = isPelayananViewer
+    ? '/pelayanan/korban'
+    : (isKabagViewer ? '/kabag/korban' : '/petugas/korban');
 
   const toDateInputValue = (val) => {
     const str = String(val || '').trim();
@@ -187,7 +196,7 @@ export default function PetugasVictimDetail() {
       if (fresh) {
         setVictim(fresh);
       } else if (!data) {
-        navigate('/petugas/korban');
+        navigate(backListPath);
       }
     } catch (err) {
       console.warn('[PetugasVictimDetail] Error loadVictim:', err.message);
@@ -208,18 +217,7 @@ export default function PetugasVictimDetail() {
     try {
       const activeVicId = sessionStorage.getItem('jr_active_monitoring_victim_id');
       if (activeVicId && victim && (String(victim.id) === String(activeVicId) || String(victim.caseId) === String(activeVicId))) {
-        const isFin =
-          victim.kondisiTerakhir === 'Sudah Pulang' ||
-          victim.kondisiTerakhir === 'Pulang' ||
-          victim.kondisiTerakhir === 'Selesai' ||
-          victim.kondisiTerakhir === 'Meninggal Dunia' ||
-          victim.status_kondisi === 'Sudah Pulang' ||
-          victim.status_kondisi === 'Pulang' ||
-          victim.status_kondisi === 'Selesai' ||
-          victim.status_kondisi === 'Meninggal Dunia' ||
-          victim.statusPemantauan === 'Selesai Dipantau' ||
-          victim.statusPemantauan === 'Selesai' ||
-          Boolean(victim.tanggalMeninggal);
+        const isFin = checkVictimFinished(victim) || !isPetugasViewer;
         if (isFin) {
           sessionStorage.removeItem('jr_active_monitoring_victim_id');
           setIsMonitoringModalOpen(false);
@@ -228,7 +226,7 @@ export default function PetugasVictimDetail() {
         }
       }
     } catch (e) { }
-  }, [victim?.id, victim?.caseId, victim?.statusPemantauan, victim?.kondisiTerakhir, victim?.status_kondisi, victim?.tanggalMeninggal]);
+  }, [victim, isPetugasViewer]);
 
   // Verifikasi Otorisasi: Petugas berhak mengakses korban yang sedang ditangani maupun yang pernah ditangani sebelum rujukan
   const activeOfficerIdent = currentUser?.profile || currentUser?.profile?.id || currentUser?.profile?.backendOfficerId || currentUser?.profile?.nama;
@@ -303,10 +301,10 @@ export default function PetugasVictimDetail() {
         </p>
         <button
           type="button"
-          onClick={() => navigate('/petugas/korban')}
+          onClick={() => navigate(backListPath)}
           className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0f4980] transition-colors cursor-pointer"
         >
-          Kembali ke Daftar Korban Saya
+          Kembali ke Daftar Korban
         </button>
       </div>
     );
@@ -360,34 +358,47 @@ export default function PetugasVictimDetail() {
 
   const monitoringSla = calculateMonitoringSla(victim);
 
-  const isKabagViewer = currentUser?.role === 'kabag';
-
   return (
     <div className="space-y-6 pb-12">
       {/* ── 1. TOP HEADER: NAVIGASI & TOMBOL AKSI UTAMA ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-4">
         <button
           type="button"
-          onClick={() => isKabagViewer ? navigate(-1) : navigate('/petugas/korban')}
+          onClick={() => isKabagViewer ? navigate(-1) : navigate(backListPath)}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-white px-3.5 py-2 rounded-xl border border-slate-200/90 shadow-2xs transition-colors self-start cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>{isKabagViewer ? 'Kembali' : 'Kembali ke Daftar Korban'}</span>
         </button>
 
-        {/* Action Buttons: Catat Kunjungan / Edit Korban (khusus Petugas) */}
+        {/* Action Buttons: disesuaikan ketat dengan RBAC (Kabag Read-Only, Pelayanan Edit Korban, Petugas Operasional Penuh) */}
         <div className="flex items-center gap-2 flex-wrap">
           {isKabagViewer ? (
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
               <Lock className="w-3.5 h-3.5 text-slate-500" />
               <span>Mode Audit Kepala Bagian (Read-Only)</span>
             </div>
+          ) : isPelayananViewer ? (
+            <>
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-50 text-[#145DA0] border border-blue-200 shadow-2xs">
+                <span>Mode Bagian Pelayanan</span>
+              </div>
+              <button
+                type="button"
+                onClick={openEditVictimModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 shadow-2xs transition-all cursor-pointer"
+                title="Edit identitas & data korban"
+              >
+                <Edit3 className="w-4 h-4 text-[#145DA0]" />
+                <span>Edit Korban</span>
+              </button>
+            </>
           ) : isOriginOfficer ? (
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-purple-100 text-purple-800 border border-purple-200 shadow-2xs">
               <Lock className="w-3.5 h-3.5 text-purple-700" />
               <span>Arsip Riwayat Penanganan (Read-Only)</span>
             </div>
-          ) : (
+          ) : isPetugasViewer ? (
             <>
               {/* Jika belum selesai dan bukan dirujuk keluar, tampilkan tombol Catat Kunjungan */}
               {!isFinished && !isReferredOut && (
@@ -427,7 +438,7 @@ export default function PetugasVictimDetail() {
                 <span className="hidden sm:inline">Edit Korban</span>
               </button>
             </>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -539,11 +550,11 @@ export default function PetugasVictimDetail() {
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {!isKabagViewer && !isOriginOfficer && currentUser?.role === 'petugas' && (
+                {isPetugasViewer && !isOriginOfficer && (
                   <button
                     type="button"
                     onClick={() => {
-                      setEditMdDate(victim.tanggalMeninggal || new Date().toISOString().split('T')[0]);
+                      setEditMdDate(victim.tanggalMeninggal || getTodayWibDateString());
                       setEditMdTime((victim.jamMeninggal || '12:00').replace(/\s*WIB/i, '').trim());
                       setEditMdError('');
                       setIsEditMdModalOpen(true);
@@ -769,17 +780,17 @@ export default function PetugasVictimDetail() {
       {/* ── 4. BAGIAN UTAMA: RIWAYAT PERJALANAN KORBAN (BEAD LINE TIMELINE) ── */}
       <RiwayatPerawatanTimeline
         victim={filteredVictimForView}
-        onOpenTransitionModal={isKabagViewer || isOriginOfficer || (isFinished && !canReactivate) ? null : (type) => {
+        onOpenTransitionModal={!isPetugasViewer || isOriginOfficer || (isFinished && !canReactivate) ? null : (type) => {
           setTransitionModalType(type || 'RAWAT_LANJUTAN');
           setTransitionModalOpen(true);
         }}
         onSelectVisit={(visit) => setSelectedVisitForDetail(visit)}
-        onOpenMonitoringModal={isKabagViewer || isOriginOfficer || isFinished ? null : () => setIsMonitoringModalOpen(true)}
-        monitoringSla={isKabagViewer || isFinished || isOriginOfficer ? null : monitoringSla}
+        onOpenMonitoringModal={!isPetugasViewer || isOriginOfficer || isFinished ? null : () => setIsMonitoringModalOpen(true)}
+        monitoringSla={!isPetugasViewer || isFinished || isOriginOfficer ? null : monitoringSla}
       />
 
-      {/* Modal Formulir Pemantauan Lanjutan - hanya dimount jika pemantauan belum selesai */}
-      {!isFinished && (
+      {/* Modal Formulir Pemantauan Lanjutan - hanya dimount jika petugas & pemantauan belum selesai */}
+      {isPetugasViewer && !isFinished && (
         <FormPemantauanModal
           isOpen={isMonitoringModalOpen}
           onClose={() => setIsMonitoringModalOpen(false)}
@@ -881,7 +892,7 @@ export default function PetugasVictimDetail() {
                 <input
                   type="date"
                   value={editMdDate}
-                  max={new Date().toISOString().split('T')[0]}
+                  max={getTodayWibDateString()}
                   onChange={(e) => {
                     setEditMdDate(e.target.value);
                     setEditMdError('');
@@ -912,14 +923,16 @@ export default function PetugasVictimDetail() {
             <div className="flex gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
+                disabled={isSavingEditMd}
                 onClick={() => setIsEditMdModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={() => {
+                disabled={isSavingEditMd}
+                onClick={async () => {
                   if (!editMdDate) {
                     setEditMdError('Tanggal meninggal dunia wajib diisi.');
                     return;
@@ -935,20 +948,28 @@ export default function PetugasVictimDetail() {
                   }
                   const officerName = currentUser?.profile?.nama || victim.namaPetugas || 'Petugas Jasa Raharja';
                   const officerId = currentUser?.profile?.id || victim.petugasId;
-                  const updated = storageService.updateMeninggalDunia(victim.id, {
-                    tanggalMeninggal: editMdDate,
-                    jamMeninggal: editMdTime,
-                    dicatatOleh: officerName,
-                    petugasId: officerId
-                  });
-                  if (updated) {
-                    setVictim(updated);
+                  setIsSavingEditMd(true);
+                  setEditMdError('');
+                  try {
+                    const updated = await storageService.updateMeninggalDunia(victim.id, {
+                      tanggalMeninggal: editMdDate,
+                      jamMeninggal: editMdTime,
+                      dicatatOleh: officerName,
+                      petugasId: officerId
+                    });
+                    if (updated) {
+                      setVictim(updated);
+                    }
+                    setIsEditMdModalOpen(false);
+                  } catch (err) {
+                    setEditMdError(err?.message || 'Gagal memperbarui waktu kematian ke server.');
+                  } finally {
+                    setIsSavingEditMd(false);
                   }
-                  setIsEditMdModalOpen(false);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
               >
-                Simpan Waktu Kematian
+                {isSavingEditMd ? 'Menyimpan...' : 'Simpan Waktu Kematian'}
               </button>
             </div>
           </div>

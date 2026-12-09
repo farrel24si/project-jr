@@ -58,12 +58,72 @@ export function parseDateSafe(dateInput) {
   return null;
 }
 
+function isTimezoneAwareInput(dateInput) {
+  if (!dateInput) return false;
+  if (typeof dateInput === 'number' || dateInput instanceof Date) return true;
+  if (typeof dateInput === 'string') {
+    const s = dateInput.trim();
+    return /T\d{2}:\d{2}/i.test(s) && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+  }
+  return false;
+}
+
+function getWibParts(dateObj) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(dateObj);
+    const map = {};
+    parts.forEach((p) => {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    });
+    return {
+      year: parseInt(map.year, 10),
+      monthIndex: parseInt(map.month, 10) - 1,
+      day: parseInt(map.day, 10),
+      hours: parseInt(map.hour, 10) % 24,
+      minutes: parseInt(map.minute, 10)
+    };
+  } catch (_) {
+    const wibDate = new Date(dateObj.getTime() + 7 * 60 * 60 * 1000);
+    return {
+      year: wibDate.getUTCFullYear(),
+      monthIndex: wibDate.getUTCMonth(),
+      day: wibDate.getUTCDate(),
+      hours: wibDate.getUTCHours(),
+      minutes: wibDate.getUTCMinutes()
+    };
+  }
+}
+
+/**
+ * Mengembalikan tanggal hari ini dalam zona waktu Asia/Jakarta (WIB) dengan format YYYY-MM-DD
+ */
+export function getTodayWibDateString(referenceDate = new Date()) {
+  const d = parseDateSafe(referenceDate) || new Date();
+  const { year, monthIndex, day } = getWibParts(d);
+  return `${String(year).padStart(4, '0')}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 /**
  * Format tanggal Indonesia seragam: contoh "11 November 2026"
  */
 export function formatDateIndo(dateInput) {
   const d = parseDateSafe(dateInput);
   if (!d) return dateInput ? String(dateInput) : '—';
+
+  if (isTimezoneAwareInput(dateInput)) {
+    const { day, monthIndex, year } = getWibParts(d);
+    const monthName = INDONESIAN_MONTHS[monthIndex] || '';
+    return `${day} ${monthName} ${year}`;
+  }
 
   const day = d.getDate();
   const monthName = INDONESIAN_MONTHS[d.getMonth()] || '';
@@ -79,7 +139,7 @@ function hasExplicitTime(dateInput) {
   if (!dateInput) return false;
   if (typeof dateInput === 'number') return true;
   if (dateInput instanceof Date) {
-    return dateInput.getHours() !== 0 || dateInput.getMinutes() !== 0;
+    return true;
   }
   const s = String(dateInput).trim();
   if (/T\d{2}:\d{2}/.test(s)) return true;
@@ -88,11 +148,15 @@ function hasExplicitTime(dateInput) {
 }
 
 /**
- * Mengambil jam & menit aktual dari tanggal yang telah di-parse.
+ * Mengambil jam & menit aktual dari tanggal yang telah di-parse (WIB untuk timestamp berzona waktu).
  */
 export function getRealisticTime(dateInput) {
   const d = parseDateSafe(dateInput);
   if (!d) return { hours: 0, minutes: 0 };
+  if (isTimezoneAwareInput(dateInput)) {
+    const { hours, minutes } = getWibParts(d);
+    return { hours, minutes };
+  }
   return { hours: d.getHours(), minutes: d.getMinutes() };
 }
 
@@ -103,12 +167,13 @@ export function getRealisticTime(dateInput) {
 export function formatTimeIndo(dateInput, defaultTime = '—') {
   const d = parseDateSafe(dateInput);
   if (!d) return defaultTime;
-  if (!hasExplicitTime(dateInput) && d.getHours() === 0 && d.getMinutes() === 0) {
+  const { hours, minutes } = getRealisticTime(dateInput);
+  if (!hasExplicitTime(dateInput) && hours === 0 && minutes === 0) {
     return defaultTime;
   }
 
-  const hStr = String(d.getHours()).padStart(2, '0');
-  const mStr = String(d.getMinutes()).padStart(2, '0');
+  const hStr = String(hours).padStart(2, '0');
+  const mStr = String(minutes).padStart(2, '0');
   return `${hStr}.${mStr} WIB`;
 }
 
@@ -121,7 +186,7 @@ export function formatDateTimeIndo(dateInput) {
   if (!d) return dateInput ? String(dateInput) : '—';
   const formattedTime = formatTimeIndo(dateInput, '');
   if (!formattedTime) {
-    return formatDateIndo(d);
+    return formatDateIndo(dateInput);
   }
-  return `${formatDateIndo(d)}, ${formattedTime}`;
+  return `${formatDateIndo(dateInput)}, ${formattedTime}`;
 }

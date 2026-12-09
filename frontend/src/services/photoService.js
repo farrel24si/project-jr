@@ -1,8 +1,9 @@
-import { getAuthToken } from './api.js';
+import { getAuthToken, clearAuthToken } from './api.js';
 
 const memoryPhotoCache = new Map();
 const inFlightRequests = new Map();
-const MAX_MEMORY_PHOTO_ENTRIES = 80;
+const MAX_MEMORY_PHOTO_ENTRIES = 150;
+let photoCacheEpoch = 0;
 const SESSION_CACHE_PREFIX = 'jr_photo_cache_';
 const LOCAL_CACHE_PREFIX = 'jr_photo_loc_';
 
@@ -148,6 +149,10 @@ if (typeof window !== 'undefined') {
 export function normalizePhotoKey(key) {
   if (!key) return '';
   const s = String(key).trim();
+  const avatarMatch = s.match(/\/?uploads\/(avatars\/[^?#]+)/i);
+  if (avatarMatch) {
+    return avatarMatch[1];
+  }
   if (s.includes('/')) {
     return s.split('/').pop().split('?')[0];
   }
@@ -205,10 +210,16 @@ export function getCachedPhoto(key) {
   const normalizedKey = normalizePhotoKey(rawKey);
 
   if (memoryPhotoCache.has(rawKey)) {
-    return memoryPhotoCache.get(rawKey);
+    const val = memoryPhotoCache.get(rawKey);
+    memoryPhotoCache.delete(rawKey);
+    memoryPhotoCache.set(rawKey, val);
+    return val;
   }
   if (normalizedKey && memoryPhotoCache.has(normalizedKey)) {
-    return memoryPhotoCache.get(normalizedKey);
+    const val = memoryPhotoCache.get(normalizedKey);
+    memoryPhotoCache.delete(normalizedKey);
+    memoryPhotoCache.set(normalizedKey, val);
+    return val;
   }
 
   // Cek sessionStorage
@@ -218,8 +229,8 @@ export function getCachedPhoto(key) {
         sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${normalizedKey}`) ||
         sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${rawKey}`);
       if (stored && !stored.startsWith('blob:')) {
-        memoryPhotoCache.set(normalizedKey, stored);
-        memoryPhotoCache.set(rawKey, stored);
+        setBoundedMemoryPhoto(normalizedKey, stored);
+        if (rawKey !== normalizedKey) setBoundedMemoryPhoto(rawKey, stored);
         return stored;
       }
     } catch (_) {}
@@ -232,8 +243,8 @@ export function getCachedPhoto(key) {
         localStorage.getItem(`${LOCAL_CACHE_PREFIX}${normalizedKey}`) ||
         localStorage.getItem(`${LOCAL_CACHE_PREFIX}${rawKey}`);
       if (stored && !stored.startsWith('blob:')) {
-        memoryPhotoCache.set(normalizedKey, stored);
-        memoryPhotoCache.set(rawKey, stored);
+        setBoundedMemoryPhoto(normalizedKey, stored);
+        if (rawKey !== normalizedKey) setBoundedMemoryPhoto(rawKey, stored);
         return stored;
       }
     } catch (_) {}
@@ -243,6 +254,7 @@ export function getCachedPhoto(key) {
 }
 
 export async function clearPhotoCache() {
+  photoCacheEpoch += 1;
   for (const val of memoryPhotoCache.values()) {
     if (typeof val === 'string' && val.startsWith('blob:')) {
       try { URL.revokeObjectURL(val); } catch (_) {}
@@ -302,8 +314,23 @@ export async function loadAuthenticatedPhoto(src) {
         try {
           const tx = db.transaction(STORE_NAME, 'readonly');
           const store = tx.objectStore(STORE_NAME);
-          const req = store.get(src) || (normalizePhotoKey(src) ? store.get(normalizePhotoKey(src)) : null);
-          req.onsuccess = () => res(req.result?.data || null);
+          const normKey = normalizePhotoKey(src);
+          const req = store.get(src);
+          req.onsuccess = () => {
+            if (req.result?.data) {
+              res(req.result.data);
+              return;
+            }
+            if (normKey && normKey !== src) {
+              try {
+                const reqFallback = store.get(normKey);
+                reqFallback.onsuccess = () => res(reqFallback.result?.data || null);
+                reqFallback.onerror = () => res(null);
+                return;
+              } catch (_) {}
+            }
+            res(null);
+          };
           req.onerror = () => res(null);
         } catch (_) {
           res(null);
@@ -317,21 +344,23 @@ export async function loadAuthenticatedPhoto(src) {
     return src;
   }
 
-  const filename = normalizePhotoKey(src);
-  if (!filename) return null;
+  const relMatch = src.match(/\/?uploads\/([^?#]+)/i);
+  const relPath = relMatch ? relMatch[1] : normalizePhotoKey(src);
+  if (!relPath) return null;
 
   // Deduplikasi fetch paralel untuk file upload yang sama
-  if (inFlightRequests.has(filename)) {
-    return inFlightRequests.get(filename);
+  if (inFlightRequests.has(relPath)) {
+    return inFlightRequests.get(relPath);
   }
 
-  const targetPath = `/uploads/${filename}`;
-  const apiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
+  const targetPath = `/uploads/${relPath}`;
+  const apiBase = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '').replace(/\/+$/, '');
   const candidateUrls = apiBase && !targetPath.startsWith(apiBase)
     ? [`${apiBase}${targetPath}`, targetPath]
     : [targetPath];
 
   const fetchPromise = (async () => {
+    const reqEpoch = photoCacheEpoch;
     const token = getAuthToken();
     const headers = {};
     if (token) {
@@ -346,7 +375,9 @@ export async function loadAuthenticatedPhoto(src) {
         });
 
         if (res.status === 401) {
-          if (typeof window !== 'undefined') {
+          const hadToken = Boolean(getAuthToken());
+          clearAuthToken();
+          if (hadToken && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('jr_auth_expired', { detail: { endpoint: baseUrl } }));
           }
           return null;
@@ -367,11 +398,14 @@ export async function loadAuthenticatedPhoto(src) {
         if (!blob || blob.size === 0) {
           continue;
         }
+        if (reqEpoch !== photoCacheEpoch || !getAuthToken()) {
+          return null;
+        }
 
         const objectUrl = URL.createObjectURL(blob);
         setBoundedMemoryPhoto(src, objectUrl);
-        setBoundedMemoryPhoto(targetPath, objectUrl);
-        setBoundedMemoryPhoto(filename, objectUrl);
+        if (targetPath !== src) setBoundedMemoryPhoto(targetPath, objectUrl);
+        if (relPath !== targetPath && relPath !== src) setBoundedMemoryPhoto(relPath, objectUrl);
         return objectUrl;
       } catch (err) {
         console.warn(`[photoService] Error fetching authenticated photo ${baseUrl}:`, err.message);
@@ -380,11 +414,11 @@ export async function loadAuthenticatedPhoto(src) {
     return null;
   })();
 
-  inFlightRequests.set(filename, fetchPromise);
+  inFlightRequests.set(relPath, fetchPromise);
   try {
     return await fetchPromise;
   } finally {
-    inFlightRequests.delete(filename);
+    inFlightRequests.delete(relPath);
   }
 }
 

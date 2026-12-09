@@ -244,10 +244,24 @@ export default function KabagVictimList() {
       }
 
       if (conditionFilter !== 'ALL') {
-        if (conditionFilter === 'Dirawat' && !(v.kondisiTerakhir === 'Masih Dirawat' || v.kondisiTerakhir === 'Rawat Inap')) return false;
-        if (conditionFilter === 'Pulang' && !(v.kondisiTerakhir === 'Sudah Pulang' || v.kondisiTerakhir === 'Pulang' || v.statusPemantauan === 'Selesai Dipantau')) return false;
+        const condLow = (v.kondisiTerakhir || '').toLowerCase();
+        if (conditionFilter === 'Dirawat' && !(
+          condLow === 'masih dirawat' ||
+          condLow === 'sedang dirawat' ||
+          condLow === 'rawat inap' ||
+          condLow === 'luka ringan' ||
+          condLow === 'luka berat' ||
+          condLow === 'rawat lanjutan' ||
+          condLow === 'belum dapat dikonfirmasi'
+        )) return false;
+        if (conditionFilter === 'Pulang' && !(
+          condLow === 'sudah pulang' ||
+          condLow === 'pulang' ||
+          v.statusPemantauan === 'Selesai Pulang' ||
+          v.statusPemantauan === 'Selesai Dipantau'
+        )) return false;
         if (conditionFilter === 'Dirujuk' && !((v.kondisiTerakhir || '').startsWith('Dirujuk') || v.statusPerawatan === 'Rujukan')) return false;
-        if (conditionFilter === 'Meninggal' && v.kondisiTerakhir !== 'Meninggal Dunia') return false;
+        if (conditionFilter === 'Meninggal' && !(v.kondisiTerakhir === 'Meninggal Dunia' || v.statusPemantauan === 'Selesai MD')) return false;
       }
 
       if (monitoringStatusFilter !== 'ALL') {
@@ -333,7 +347,7 @@ export default function KabagVictimList() {
     });
 
     return result;
-  }, [victims, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy, tableSort, startDate, endDate]);
+  }, [victims, officers, search, officerFilter, hospitalFilter, conditionFilter, monitoringStatusFilter, sortBy, tableSort, startDate, endDate]);
 
   // Pagination
   const totalPages = Math.ceil(filteredAndSorted.length / PAGE_SIZE) || 1;
@@ -522,7 +536,9 @@ export default function KabagVictimList() {
 
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => {
+              storageService.syncWithBackend(true).then(loadData).catch(loadData);
+            }}
             className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
@@ -829,19 +845,13 @@ export default function KabagVictimList() {
                             <User className="w-4 h-4 text-[#145DA0]" />
                           </div>
                           <div>
-                            {isPelayanan ? (
-                              <span className="font-bold text-slate-900 block text-xs text-left">
-                                {v.nama}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setSelectedVictim(v)}
-                                className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs text-left cursor-pointer"
-                              >
-                                {v.nama}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedVictim(v)}
+                              className="font-bold text-slate-900 hover:text-[#145DA0] hover:underline block text-xs text-left cursor-pointer"
+                            >
+                              {v.nama}
+                            </button>
                             <span className="text-[10px] text-slate-400 font-mono font-normal block">
                               {v.nik ? `NIK: ${v.nik}` : (v.nomorLaporan || `ID: ${v.id}`)}
                             </span>
@@ -1073,7 +1083,7 @@ export default function KabagVictimList() {
           victim={selectedVictim}
           isOpen={Boolean(selectedVictim)}
           onClose={() => setSelectedVictim(null)}
-          onUpdate={loadData}
+          onRefresh={loadData}
         />
       )}
     </div>

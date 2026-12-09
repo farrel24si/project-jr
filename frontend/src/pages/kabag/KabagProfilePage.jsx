@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { fileToSafeDataUrl } from '../../services/photoUtils';
+import { loadAuthenticatedPhoto, getCachedPhoto, normalizePhotoKey } from '../../services/photoService';
 import ModalConfirmChangePhone from '../../components/common/ModalConfirmChangePhone';
 import {
   ShieldCheck,
@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 export default function KabagProfilePage() {
-  const { currentUser, isPelayanan, updatePassword, updatePhoneNumber, updateKabagProfile } = useAuth();
+  const { currentUser, isPelayanan, updatePassword, updatePhoneNumber, updateKabagProfile, updateProfilePhoto } = useAuth();
   const canEditKabagProfile = !isPelayanan && currentUser?.role === 'kabag';
 
   const profile = currentUser?.profile || {};
@@ -33,54 +33,62 @@ export default function KabagProfilePage() {
   const kabagCabang = profile.cabang || 'Cabang Utama Riau';
   const kabagWilayah = profile.wilayah || 'Provinsi Riau';
   const kabagEmail = profile.email || (isPelayanan ? 'pelayanan@jasaraharja.co.id' : 'kabag@jasaraharja.co.id');
-  const kabagPhone = profile.telepon || '0812-7001-9988';
+  const kabagPhone = profile.telepon || '—';
 
-  // Foto Profil khusus Kabag
-  const avatarStorageKey = `jr_kabag_avatar_${profile.backendUserId || profile.id || profile.username || 'KABAG-01'}`;
+  // Foto Profil khusus Kabag (tersinkron dengan server MySQL)
+  const rawAvatarUrl = !isPelayanan ? (profile.avatarUrl || profile.fotoProfil || '') : '';
   const [profilePhoto, setProfilePhoto] = useState(() => {
-    if (isPelayanan) return '';
-    try {
-      const saved = localStorage.getItem(avatarStorageKey) || '';
-      if (!saved || saved === 'data:,' || (!saved.startsWith('data:image/') && !saved.startsWith('http') && !saved.startsWith('/'))) {
-        return '';
-      }
-      return saved;
-    } catch {
-      return '';
-    }
+    if (!rawAvatarUrl) return '';
+    if (rawAvatarUrl.startsWith('data:') || rawAvatarUrl.startsWith('blob:')) return rawAvatarUrl;
+    const cached = getCachedPhoto(rawAvatarUrl) || getCachedPhoto(normalizePhotoKey(rawAvatarUrl));
+    return cached && typeof cached === 'string' && cached.startsWith('blob:') ? cached : '';
   });
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!rawAvatarUrl) {
+      setProfilePhoto('');
+      return () => { active = false; };
+    }
+    if (rawAvatarUrl.startsWith('data:') || rawAvatarUrl.startsWith('blob:')) {
+      setProfilePhoto(rawAvatarUrl);
+      return () => { active = false; };
+    }
+    const cached = getCachedPhoto(rawAvatarUrl) || getCachedPhoto(normalizePhotoKey(rawAvatarUrl));
+    if (cached && typeof cached === 'string' && cached.startsWith('blob:')) {
+      setProfilePhoto(cached);
+      return () => { active = false; };
+    }
+    loadAuthenticatedPhoto(rawAvatarUrl)
+      .then((url) => {
+        if (active) setProfilePhoto(url || '');
+      })
+      .catch(() => {
+        if (active) setProfilePhoto('');
+      });
+    return () => { active = false; };
+  }, [rawAvatarUrl]);
 
   const handleProfilePhotoChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !canEditKabagProfile) return;
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Ukuran foto maksimal 5 MB.');
-      return;
-    }
+    setIsUploadingPhoto(true);
     try {
-      const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
-      if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/')) {
-        alert('Format foto tidak didukung atau file rusak. Gunakan foto JPG, PNG, atau WebP.');
-        return;
-      }
-      setProfilePhoto(dataUrl);
-      try {
-        localStorage.setItem(avatarStorageKey, dataUrl);
-      } catch (_) {
-        alert('Penyimpanan browser penuh, foto hanya tampil sementara di sesi ini.');
-      }
+      await updateProfilePhoto(file);
+      setProfileSuccessToast('Foto profil berhasil diperbarui dan tersinkron ke akun Anda.');
+      setTimeout(() => setProfileSuccessToast(''), 4000);
     } catch (err) {
-      console.warn('Gagal memproses foto profil:', err);
-      alert('Gagal memproses foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
+      console.warn('Gagal mengunggah foto profil:', err);
+      alert(err?.message || 'Gagal mengunggah foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
+    } finally {
+      setIsUploadingPhoto(false);
     }
   };
 
   const handleProfilePhotoError = () => {
     setProfilePhoto('');
-    try {
-      localStorage.removeItem(avatarStorageKey);
-    } catch (_) {}
   };
 
   // State Edit Profil Pejabat (khusus Kabag)
@@ -91,7 +99,7 @@ export default function KabagProfilePage() {
     cabang: kabagCabang,
     wilayah: kabagWilayah,
     email: kabagEmail,
-    telepon: kabagPhone
+    telepon: kabagPhone === '—' ? '' : kabagPhone
   });
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -104,7 +112,7 @@ export default function KabagProfilePage() {
       cabang: kabagCabang,
       wilayah: kabagWilayah,
       email: kabagEmail,
-      telepon: kabagPhone
+      telepon: kabagPhone === '—' ? '' : kabagPhone
     });
     setProfileError('');
     setIsEditingProfile(true);
@@ -247,7 +255,9 @@ export default function KabagProfilePage() {
             Akun Saya
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Informasi pejabat dan pengaturan keamanan akun
+            {isPelayanan
+              ? 'Informasi akun Bagian Pelayanan dan pengaturan keamanan'
+              : 'Informasi pejabat dan pengaturan keamanan akun'}
           </p>
         </div>
 
@@ -275,7 +285,7 @@ export default function KabagProfilePage() {
               <span className="absolute inset-0 bg-slate-900/45 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                 <Camera className="w-5 h-5" />
               </span>
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={isUploadingPhoto} onChange={handleProfilePhotoChange} className="hidden" />
             </label>
           )}
 
@@ -285,7 +295,7 @@ export default function KabagProfilePage() {
                 {kabagName}
               </h2>
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#0A3981] border border-blue-200">
-                Otoritas Pimpinan Wilayah
+                {isPelayanan ? 'Otoritas Bagian Pelayanan' : 'Otoritas Pimpinan Wilayah'}
               </span>
             </div>
 
@@ -301,10 +311,10 @@ export default function KabagProfilePage() {
           </div>
 
           {canEditKabagProfile && (
-            <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors self-start sm:self-center shrink-0">
+            <label className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors self-start sm:self-center shrink-0 ${isUploadingPhoto ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}>
               <Camera className="w-3.5 h-3.5 text-slate-500" />
-              <span>{profilePhoto ? 'Ganti Foto' : 'Unggah Foto'}</span>
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
+              <span>{isUploadingPhoto ? 'Mengunggah...' : (profilePhoto ? 'Ganti Foto' : 'Unggah Foto')}</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={isUploadingPhoto} onChange={handleProfilePhotoChange} className="hidden" />
             </label>
           )}
         </div>
@@ -318,7 +328,7 @@ export default function KabagProfilePage() {
           <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 gap-2 flex-wrap">
               <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">
-                Informasi Pejabat
+                {isPelayanan ? 'Informasi Akun Pelayanan' : 'Informasi Pejabat'}
               </h3>
               <div className="flex items-center gap-2">
                 {canEditKabagProfile && !isEditingProfile && (
@@ -416,7 +426,7 @@ export default function KabagProfilePage() {
                       type="text"
                       value={profileForm.telepon}
                       onChange={(e) => setProfileForm((p) => ({ ...p, telepon: e.target.value }))}
-                      placeholder="Contoh: 0812-7001-9988"
+                      placeholder="Contoh: 0812xxxxxxxx"
                       className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
                     />
                   </div>
@@ -533,7 +543,7 @@ export default function KabagProfilePage() {
                           setPhoneInput(e.target.value);
                           if (phoneError) setPhoneError('');
                         }}
-                        placeholder="Contoh: 0812-7001-9988"
+                        placeholder="Contoh: 0812xxxxxxxx"
                         autoFocus
                         className="flex-1 px-3 py-2 text-xs rounded-xl border border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono font-semibold bg-white"
                       />
@@ -566,9 +576,11 @@ export default function KabagProfilePage() {
                 ) : (
                   <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 text-xs font-mono font-bold text-slate-800 flex items-center justify-between gap-2">
                     <span className="truncate">{kabagPhone}</span>
-                    <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
-                      Tujuan Notifikasi Aktif
-                    </span>
+                    {kabagPhone && kabagPhone !== '—' && (
+                      <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
+                        Tujuan Notifikasi Aktif
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -594,7 +606,9 @@ export default function KabagProfilePage() {
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Perbarui kata sandi akun pimpinan wilayah secara berkala untuk menjaga keamanan akses sistem.
+              {isPelayanan
+                ? 'Perbarui kata sandi akun Bagian Pelayanan secara berkala untuk menjaga keamanan akses sistem.'
+                : 'Perbarui kata sandi akun pimpinan wilayah secara berkala untuk menjaga keamanan akses sistem.'}
             </p>
 
             {passwordSuccess && (

@@ -10,6 +10,7 @@ export default function AuthenticatedImage({
   src,
   alt = 'Dokumentasi Kunjungan',
   className = '',
+  imgClassName = '',
   fallbackSrc = null,
   onClick,
   ...props
@@ -119,7 +120,9 @@ export default function AuthenticatedImage({
               setHasError(true);
             }
           }}
-          className={`w-full h-full object-cover transition-opacity duration-300 ${isLoading ? 'opacity-0' : 'opacity-100'}`}
+          className={`w-full h-full ${
+            imgClassName || (/\bobject-(cover|contain|fill|none|scale-down)\b/.test(className) ? '' : 'object-cover')
+          } transition-opacity duration-300 ${isLoading ? 'opacity-0' : 'opacity-100'}`}
           {...props}
         />
       ) : !isLoading ? (

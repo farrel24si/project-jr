@@ -16,7 +16,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { storageService } from '../../services/storageService';
 import { calculateFirstVisitSla, calculateMonitoringSla, evaluateOfficerKpi } from '../../services/slaService';
-import { isVictimFinished } from '../../utils/monitoringStatus';
+import { isVictimFinished, isActualPhysicalVisit } from '../../utils/monitoringStatus';
 import { formatDateIndo, parseDateSafe } from '../../utils/dateUtils';
 import { api } from '../../services/api';
 
@@ -92,11 +92,7 @@ export default function KabagReportPage({ embedded = false }) {
 
   // Filter out any dummy names if present
   const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
+    return (list || []).filter((o) => Boolean((o.nama || '').trim()));
   };
 
   const loadData = () => {
@@ -268,25 +264,29 @@ export default function KabagReportPage({ embedded = false }) {
         selesai++;
       }
 
+      const countedKeys = new Set();
+      const registerVisitInPeriod = (item, fallbackPrefix) => {
+        if (!item || !isActualPhysicalVisit(item)) return;
+        const visitDate = item.waktuAktualKunjungan || item.tanggalKunjungan || item.tanggal || item.waktuSelesai;
+        const d = parseDateSafe(visitDate);
+        if (!d || d.getFullYear() !== targetYear || d.getMonth() !== targetMonth) return;
+        const key = item.visitId
+          ? `visit-${item.visitId}`
+          : `${fallbackPrefix}-${item.kunjunganKe || ''}-${d.getTime()}`;
+        if (countedKeys.has(key)) return;
+        countedKeys.add(key);
+        totalKunjungan++;
+      };
+
       // Hitung kunjungan pertama pada periode
       if (v.kunjunganPertama) {
-        const visitDate = v.kunjunganPertama.tanggalKunjungan || v.kunjunganPertama.waktuAktualKunjungan || v.kunjunganPertama.tanggal;
-        const d = parseDateSafe(visitDate);
-        if (d && d.getFullYear() === targetYear && d.getMonth() === targetMonth) {
-          totalKunjungan++;
-        }
+        registerVisitInPeriod(v.kunjunganPertama, 'first');
       }
 
-      // Hitung pemantauan berkala pada periode
+      // Hitung pemantauan berkala pada periode (deduplicated terhadap riwayatAktivitas & riwayatKunjungan)
       const acts = [...(v.riwayatAktivitas || []), ...(v.riwayatKunjungan || [])];
-      acts.forEach((a) => {
-        if (a.jenisAktivitas !== 'Kunjungan Pertama' && a.kunjunganKe !== 1) {
-          const actDate = a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal || a.waktuSelesai;
-          const d = parseDateSafe(actDate);
-          if (d && d.getFullYear() === targetYear && d.getMonth() === targetMonth) {
-            totalKunjungan++;
-          }
-        }
+      acts.forEach((a, idx) => {
+        registerVisitInPeriod(a, `act-${idx}`);
       });
     });
 
@@ -445,7 +445,7 @@ export default function KabagReportPage({ embedded = false }) {
                 Perbandingan Kinerja Petugas
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Jumlah kunjungan tepat waktu vs terlambat untuk seluruh petugas lapangan ({selectedYear})
+                Jumlah kunjungan tepat waktu vs terlambat untuk seluruh petugas lapangan ({MONTH_NAMES[selectedMonth]} {selectedYear})
               </p>
             </div>
             <div className="flex items-center gap-4 text-[11px] font-semibold shrink-0">

@@ -151,12 +151,20 @@ export default function PetugasMonitoringList() {
       const activeVicId = sessionStorage.getItem('jr_active_monitoring_victim_id');
       if (activeVicId && victims.length > 0 && !selectedVictimForMonitoring) {
         const found = victims.find((v) => String(v.id) === String(activeVicId) || String(v.caseId) === String(activeVicId));
-        if (found) {
+        if (found && !isVictimFinished(found)) {
           setSelectedVictimForMonitoring(found);
+        } else {
+          sessionStorage.removeItem('jr_active_monitoring_victim_id');
         }
       }
     } catch (e) {}
   }, [victims, selectedVictimForMonitoring]);
+
+  // Sinkronkan activeTab bila query parameter tab berubah
+  useEffect(() => {
+    const urlTab = searchParams.get('tab') || 'active';
+    setActiveTab((prev) => (prev === urlTab ? prev : urlTab));
+  }, [searchParams]);
 
   // Update URL param saat tab berubah
   const handleTabChange = (tab) => {

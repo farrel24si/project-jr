@@ -33,7 +33,7 @@ function buildNewAssignmentMessage(data) {
     `- Korban: ${data.victimName}\n` +
     `- RS: ${data.hospitalName}\n` +
     `- Kondisi: ${data.condition || 'Rawat Inap'}\n` +
-    `- Batas Kunjungan ke-1: 72 Jam\n\n` +
+    `- Batas Waktu Kunjungan: 72 Jam\n\n` +
     `Silakan lakukan kunjungan fisik dan submit laporan melalui sistem.`
   );
 }

@@ -6,7 +6,9 @@
 export function isValidCoordPair(lat, lng) {
   if (
     lat === null || lat === undefined || lat === '' || typeof lat === 'boolean' || Array.isArray(lat) ||
-    lng === null || lng === undefined || lng === '' || typeof lng === 'boolean' || Array.isArray(lng)
+    lng === null || lng === undefined || lng === '' || typeof lng === 'boolean' || Array.isArray(lng) ||
+    (typeof lat === 'string' && lat.trim() === '') ||
+    (typeof lng === 'string' && lng.trim() === '')
   ) {
     return false;
   }

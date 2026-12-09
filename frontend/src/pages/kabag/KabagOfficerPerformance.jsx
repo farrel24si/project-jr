@@ -42,7 +42,7 @@ import {
   calculateMonitoringSla,
   evaluateOfficerKpi
 } from '../../services/slaService';
-import { isVictimFinished } from '../../utils/monitoringStatus';
+import { isVictimFinished, isActualPhysicalVisit } from '../../utils/monitoringStatus';
 import AuthenticatedImage from '../../components/common/AuthenticatedImage';
 import SortableHeader from '../../components/common/SortableHeader';
 import KabagReportPage from './KabagReportPage';
@@ -72,11 +72,7 @@ export default function KabagOfficerPerformance() {
   const [officers, setOfficers] = useState([]);
 
   const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
+    return (list || []).filter((o) => Boolean((o.nama || '').trim()));
   };
 
   const loadData = () => {
@@ -381,21 +377,28 @@ export default function KabagOfficerPerformance() {
       return false;
     };
 
+    const seenKeys = new Set();
+
     activeOfficerVictims.forEach((v) => {
       const allVisits = [
         ...(v.kunjunganPertama ? [v.kunjunganPertama] : []),
-        ...(v.riwayatAktivitas || []).filter(
-          (a) => a.jenisAktivitas === 'Pemantauan Lanjutan' || a.kunjunganKe > 1
-        )
+        ...(v.riwayatAktivitas || [])
       ];
 
-      allVisits.forEach((visit) => {
+      allVisits.forEach((visit, idx) => {
+        if (!isActualPhysicalVisit(visit) || visit?.isReactivationLog) return;
         if (!isVisitByActiveOfficer(visit, v.rumahSakit)) return;
 
-        const visitDateStr = visit.tanggalKunjungan || visit.tanggal || visit.waktuSelesai || visit.waktuInput;
-        if (!visitDateStr) return;
-        const d = new Date(visitDateStr);
-        if (isNaN(d.getTime())) return;
+        const visitDateStr = visit.waktuAktualKunjungan || visit.tanggalKunjungan || visit.tanggal || visit.waktuSelesai || visit.waktuInput;
+        const d = parseDateSafe(visitDateStr);
+        if (!d || String(d.getFullYear()) !== String(selectedYear)) return;
+
+        const dedupKey = visit.id
+          ? `${v.id}-id-${visit.id}`
+          : `${v.id}-k-${visit.kunjunganKe || ''}-${d.getTime()}-${idx === 0 ? 'kp' : 'act'}`;
+        if (seenKeys.has(dedupKey)) return;
+        seenKeys.add(dedupKey);
+
         const monthIdx = d.getMonth();
         if (monthIdx >= 0 && monthIdx < 12) {
           const wasLate = visit.terlambat || visit.wasLate;
@@ -404,7 +407,7 @@ export default function KabagOfficerPerformance() {
         }
       });
 
-      // Sertakan tugas aktif yang sedang melewati batas waktu SLA 72 jam agar sinkron dengan Donut & KPI
+      // Sertakan tugas aktif yang sedang melewati batas waktu SLA 72 jam pada tahun terpilih agar sinkron dengan Donut & KPI
       const isCurrentHolder = activeOfficer ? storageService.getOfficerVictimRole(activeOfficer, v) === 'CURRENT_HOLDER' : true;
       if (isCurrentHolder && !isVictimFinished(v)) {
         const hasFirstDone = Boolean(v.kunjunganPertama && v.kunjunganPertama.statusKunjungan !== 'Menunggu');
@@ -416,22 +419,23 @@ export default function KabagOfficerPerformance() {
           Boolean(v.isOverdue) ||
           Boolean(v.activePendingVisit?.isOverdue3Days);
         if (isPendingOverdue) {
-          const refDate = new Date(
+          const refDate = parseDateSafe(
             v.activePendingVisit?.jadwalKunjungan ||
             v.jadwalPemantauanBerikutnya ||
-            v.tanggalInformasiDiterima ||
-            Date.now()
-          );
-          const mIdx = !isNaN(refDate.getTime()) ? refDate.getMonth() : new Date().getMonth();
-          if (mIdx >= 0 && mIdx < 12) {
-            data[mIdx].terlambat += 1;
+            v.tanggalInformasiDiterima
+          ) || new Date();
+          if (String(refDate.getFullYear()) === String(selectedYear)) {
+            const mIdx = refDate.getMonth();
+            if (mIdx >= 0 && mIdx < 12) {
+              data[mIdx].terlambat += 1;
+            }
           }
         }
       }
     });
 
     return data;
-  }, [activeOfficerVictims, activeOfficer]);
+  }, [activeOfficerVictims, activeOfficer, selectedYear]);
 
   // Tabel Korban Unik Tab 2:
   // Kolom: Nama Korban | RS | Tgl Kecelakaan | Tgl Masuk RS | Total Kunjungan | SLA | Status | Aksi
@@ -457,6 +461,31 @@ export default function KabagOfficerPerformance() {
         return true;
       }
       return false;
+    };
+
+    const buildChecklistItems = (vis) => {
+      if (!vis) return [];
+      if (Array.isArray(vis.checklist) && vis.checklist.length > 0) {
+        return vis.checklist.map((c) =>
+          typeof c === 'string'
+            ? { item: c, checked: true }
+            : { item: c?.item || c?.label || String(c || ''), checked: Boolean(c?.checked ?? c?.done ?? true) }
+        );
+      }
+      if (Array.isArray(vis.checklistTindakan) && vis.checklistTindakan.length > 0) {
+        return vis.checklistTindakan.map((c) => ({ item: String(c), checked: true }));
+      }
+      const items = [];
+      if (typeof vis.cek_komunikasi_keluarga === 'boolean') {
+        items.push({ item: 'Komunikasi dengan keluarga / pendamping korban', checked: vis.cek_komunikasi_keluarga });
+      }
+      if (typeof vis.cek_edukasi_santunan === 'boolean') {
+        items.push({ item: 'Edukasi hak santunan Jasa Raharja', checked: vis.cek_edukasi_santunan });
+      }
+      if (typeof vis.cek_arahan_lp === 'boolean') {
+        items.push({ item: 'Arahan pengurusan Laporan Polisi (LP)', checked: vis.cek_arahan_lp });
+      }
+      return items;
     };
 
     // Hanya tampilkan korban yang saat ini menjadi tanggung jawab aktif petugas ini (bukan yang sudah dirujuk keluar ke RS lain)
@@ -485,12 +514,7 @@ export default function KabagOfficerPerformance() {
           actualDate: v.kunjunganPertama.tanggalKunjungan || v.kunjunganPertama.tanggal || v.kunjunganPertama.waktuInput,
           hasilKunjungan: v.kunjunganPertama.catatan || v.kunjunganPertama.hasilKunjungan || 'Pasien telah dikunjungi di ruang perawatan',
           kondisiKorban: v.kunjunganPertama.kondisiKorban || v.kondisiTerakhir || 'Masih Dirawat',
-          checklist: v.kunjunganPertama.checklist || [
-            { item: 'Verifikasi Identitas Korban & KTP/KK', checked: true },
-            { item: 'Pemeriksaan Ruang & Nomor Kamar RS', checked: true },
-            { item: 'Pengecekan Surat Jaminan (Guarantee Letter)', checked: true },
-            { item: 'Konfirmasi Kondisi Medis dengan Dokter/Perawat', checked: true }
-          ],
+          checklist: buildChecklistItems(v.kunjunganPertama),
           catatanTindakLanjut: v.kunjunganPertama.catatanTindakLanjut || 'Lakukan pemantauan berkala maksimal 3 hari kemudian.',
           fotoDokumentasi: v.kunjunganPertama.fotoUrl || v.kunjunganPertama.foto || v.kunjunganPertama.fotoKunjungan || null,
           koordinat: v.kunjunganPertama.koordinat || v.kunjunganPertama.gps || (v.kunjunganPertama.latitude && v.kunjunganPertama.longitude ? { lat: v.kunjunganPertama.latitude, lng: v.kunjunganPertama.longitude, address: v.rumahSakit } : null),
@@ -524,11 +548,7 @@ export default function KabagOfficerPerformance() {
           actualDate: a.tanggalKunjungan || a.tanggal || a.waktuSelesai || a.waktuInput,
           hasilKunjungan: a.catatan || a.keterangan || 'Pemantauan perkembangan medis dan pembiayaan',
           kondisiKorban: a.kondisiKorban || a.kondisi || v.kondisiTerakhir || 'Masih Dirawat',
-          checklist: a.checklist || [
-            { item: 'Pembaruan Biaya Pengobatan Sementara', checked: true },
-            { item: 'Konfirmasi Rencana Tindakan / Operasi', checked: true },
-            { item: 'Pengecekan Estimasi Tanggal Keluar RS', checked: true }
-          ],
+          checklist: buildChecklistItems(a),
           catatanTindakLanjut: a.catatanTindakLanjut || a.tindakLanjut || 'Monitoring rutin sesuai jadwal.',
           fotoDokumentasi: a.fotoUrl || a.foto || a.fotoDokumentasi || null,
           koordinat: a.koordinat || a.gps || (a.latitude && a.longitude ? { lat: a.latitude, lng: a.longitude, address: v.rumahSakit } : null),
@@ -602,7 +622,7 @@ export default function KabagOfficerPerformance() {
         const matchRs = row.rumahSakit.toLowerCase().includes(q);
         if (!matchName && !matchRs) return false;
       }
-      if (detailSlaFilter === 'TEPAT' && row.terlambatCount > 0) return false;
+      if (detailSlaFilter === 'TEPAT' && (row.terlambatCount > 0 || row.totalKunjungan === 0)) return false;
       if (detailSlaFilter === 'TERLAMBAT' && row.terlambatCount === 0) return false;
       if (detailSlaFilter === 'MENUNGGU' && row.totalKunjungan > 0) return false;
 

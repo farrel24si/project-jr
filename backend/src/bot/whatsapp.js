@@ -935,7 +935,11 @@ async function startWhatsAppBot() {
   activeSocket = sock;
   whatsappConnected = false;
 
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', (...args) => {
+    Promise.resolve(saveCreds(...args)).catch((err) => {
+      console.error('[WA-BOT] Gagal menyimpan kredensial sesi:', err?.message || err);
+    });
+  });
 
   sock.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect, qr } = update;

@@ -238,7 +238,7 @@ export default function LoginPage() {
                     setIdentifier(sanitized);
                     if (errorMessage) setErrorMessage('');
                   }}
-                  placeholder="contoh: nama@gmail.com"
+                  placeholder="contoh: petugas@jasaraharja.co.id atau username"
                   className={`w-full pl-10 pr-4 py-2.5 rounded-lg border text-sm lowercase focus:outline-none transition-all ${
                     errorMessage && (errorMessage.toLowerCase().includes('email') || !identifier)
                       ? 'border-rose-400 bg-rose-50/20 text-slate-800 focus:ring-2 focus:ring-rose-200 focus:border-rose-500'

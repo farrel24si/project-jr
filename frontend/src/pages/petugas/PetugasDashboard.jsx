@@ -8,12 +8,13 @@ import Modal from '../../components/common/Modal';
 import MonitoringStatusBadge from '../../components/common/MonitoringStatusBadge';
 import SlaBadge from '../../components/common/SlaBadge';
 import SortableHeader from '../../components/common/SortableHeader';
-import { isVictimFinished, getMonitoringStatus, MONITORING_STATUS } from '../../utils/monitoringStatus';
+import { isVictimFinished, getMonitoringStatus, MONITORING_STATUS, isActualPhysicalVisit } from '../../utils/monitoringStatus';
 import {
   evaluateOfficerKpi,
   compareVictimsBySlaPriority,
   calculateFirstVisitSla,
-  calculateMonitoringSla
+  calculateMonitoringSla,
+  getVictimDeadline
 } from '../../services/slaService';
 import { formatDateIndo, formatTimeIndo, formatDateTimeIndo, parseDateSafe } from '../../utils/dateUtils';
 import { getReferralPerspectiveInfo } from '../../utils/referralUtils';
@@ -209,6 +210,7 @@ export default function PetugasDashboard() {
                 victimName: v.nama,
                 hospital: v.rumahSakit,
                 jenis: 'Kunjungan Pertama',
+                kunjunganKe: 1,
                 catatan: v.kunjunganPertama.hasilKunjungan || 'Laporan kunjungan disimpan',
                 kondisi: v.kunjunganPertama.kondisiKorban || v.kondisiTerakhir
               });
@@ -220,7 +222,7 @@ export default function PetugasDashboard() {
       // 2. Riwayat Aktivitas Kunjungan
       const acts = Array.isArray(v.riwayatAktivitas) ? v.riwayatAktivitas : (v.riwayatKunjungan || []);
       acts.forEach((act, actIdx) => {
-        if (!act || act.statusKunjungan === 'Menunggu' || act.jenisAktivitas === 'Kunjungan Pertama' || act.id === v.kunjunganPertama?.id) return;
+        if (!isActualPhysicalVisit(act) || act.isReactivationLog || act.jenisAktivitas === 'Kunjungan Pertama' || act.id === v.kunjunganPertama?.id) return;
         const rawDate =
           act.waktuAktualKunjungan || act.tanggalKunjungan || act.tanggal || act.waktuFoto;
         if (rawDate) {
@@ -236,6 +238,7 @@ export default function PetugasDashboard() {
                 victimName: v.nama,
                 hospital: act.rumahSakit || v.rumahSakit,
                 jenis: act.jenisAktivitas || 'Kunjungan Lanjutan',
+                kunjunganKe: act.kunjunganKe || act.nomorKunjungan || null,
                 catatan: act.catatanTindakLanjut || act.hasilKunjungan || act.hasilPemantauan || 'Laporan kunjungan tersimpan',
                 kondisi: act.kondisiKorban || v.kondisiTerakhir
               });
@@ -330,9 +333,28 @@ export default function PetugasDashboard() {
 
     const candidates = activePatients.length > 0 ? activePatients : victims;
 
-    const sorted = [...candidates].sort((a, b) => compareVictimsBySlaPriority(a, b, now));
+    const sorted = [...candidates].sort((a, b) => {
+      const da = getVictimDeadline(a, now);
+      const db = getVictimDeadline(b, now);
+      if (da && db) return da.getTime() - db.getTime();
+      if (da) return -1;
+      if (db) return 1;
+      return compareVictimsBySlaPriority(a, b, now);
+    });
 
     return sorted.slice(0, 3).map((p) => {
+      const deadlineDate = getVictimDeadline(p, now);
+      if (deadlineDate) {
+        return {
+          id: p.id,
+          tglHari: String(deadlineDate.getDate()).padStart(2, '0'),
+          bulan: deadlineDate.toLocaleDateString('id-ID', { month: 'short' }).toUpperCase(),
+          waktu: `Tenggat ${formatTimeIndo(deadlineDate)}`,
+          nama: p.nama,
+          rumahSakit: p.rumahSakit || 'Rumah Sakit',
+          status: p.kondisiTerakhir || 'Masih Dirawat'
+        };
+      }
       const visitInfo = getVictimLastVisitInfo(p);
       return {
         id: p.id,
@@ -351,7 +373,7 @@ export default function PetugasDashboard() {
     if (allActualActivities.length > 0) {
       return allActualActivities.slice(0, 3).map((act, idx) => {
         let title = 'Laporan kunjungan disimpan';
-        let sub = `${act.victimName} · Kunjungan ke-${idx + 1}`;
+        let sub = `${act.victimName} · ${act.kunjunganKe ? `Kunjungan ke-${act.kunjunganKe}` : (act.jenis || 'Kunjungan')}`;
         let iconType = 'file';
 
         if (act.kondisi === 'Sudah Pulang' || act.kondisi === 'Pulang' || act.kondisi === 'Selesai') {
@@ -556,9 +578,9 @@ export default function PetugasDashboard() {
             </div>
           </div>
           <span className={`text-2xl sm:text-3xl font-black font-mono tracking-tight block mt-2 ${
-            petugasKpi.slaKunjungan !== null && petugasKpi.slaKunjungan < 80 ? 'text-rose-600' : 'text-emerald-600'
+            petugasKpi.slaKunjungan === null ? 'text-slate-500' : petugasKpi.slaKunjungan < 80 ? 'text-rose-600' : 'text-emerald-600'
           }`}>
-            {petugasKpi.slaKunjungan !== null ? `${petugasKpi.slaKunjungan}%` : '100%'}
+            {petugasKpi.slaKunjungan !== null ? `${petugasKpi.slaKunjungan}%` : '—'}
           </span>
           <span className="text-[11px] text-slate-400 block mt-0.5 truncate">
             Ketepatan waktu maks. 72 jam

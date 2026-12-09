@@ -11,6 +11,7 @@ import {
   Activity
 } from 'lucide-react';
 import { storageService } from '../../services/storageService';
+import { isSameHospital as checkSameHospital } from '../../utils/referralUtils';
 
 export default function PatientTransitionModal({
   isOpen,
@@ -60,15 +61,14 @@ export default function PatientTransitionModal({
   const assignedOfficerForTarget = useMemo(() => {
     if (!targetHospital) return null;
     const allOfficers = storageService.getOfficers();
-    const caseRs = targetHospital.trim().toLowerCase();
     return allOfficers.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
-        (rs) => (rs || '').trim().toLowerCase() === caseRs
+        (rs) => checkSameHospital(rs, targetHospital)
       )
     );
   }, [targetHospital]);
 
-  const isSameHospital = (targetHospital || '').trim().toLowerCase() === (victim?.rumahSakit || '').trim().toLowerCase();
+  const isSameHospital = checkSameHospital(targetHospital, victim?.rumahSakit);
 
   if (!isOpen || !victim) return null;
 
@@ -97,7 +97,7 @@ export default function PatientTransitionModal({
           catatan: notes.trim() || `Pasien dirujuk dari ${victim.rumahSakit} ke ${targetHospital.trim()} untuk penanganan medis lanjutan.`
         });
       } else {
-        updatedVictim = storageService.confirmRawatLanjutan(victim.id, {
+        updatedVictim = await storageService.confirmRawatLanjutan(victim.id, {
           rumahSakit: targetHospital.trim(),
           tanggalMasuk: transitionDate,
           catatan: notes.trim() || (isSameHospital

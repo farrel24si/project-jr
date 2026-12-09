@@ -30,7 +30,11 @@ export default function MobileNav() {
   ];
 
   const isPelayananRole = isPelayanan || currentUser?.role === 'admin_pelayanan';
-  const tabs = isPelayananRole ? pelayananTabs : isKabag ? kabagTabs : petugasTabs;
+  const tabs = isPelayananRole
+    ? pelayananTabs
+    : (isKabag || currentUser?.role === 'super_admin')
+      ? kabagTabs
+      : petugasTabs;
 
   return (
     <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 shadow-lg print:hidden">

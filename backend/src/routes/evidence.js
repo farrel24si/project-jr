@@ -5,6 +5,25 @@ const { authenticate } = require('../middleware/auth');
 
 const router = express.Router();
 const uploadsDir = path.resolve(__dirname, '..', '..', 'uploads');
+const avatarsDir = path.resolve(uploadsDir, 'avatars');
+
+router.get('/avatars/:filename', authenticate, (req, res) => {
+  const filename = path.basename(req.params.filename);
+  if (filename !== req.params.filename || !/^AVATAR_U\d+_\d+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
+    return res.status(400).json({ success: false, message: 'Nama file foto profil tidak valid.' });
+  }
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Cache-Control', 'private, max-age=3600');
+  return res.sendFile(filename, { root: avatarsDir }, (err) => {
+    if (err && !res.headersSent) {
+      if (err.code === 'ENOENT') {
+        return res.status(404).json({ success: false, message: 'Foto profil tidak ditemukan.' });
+      }
+      console.error('[API] GET /uploads/avatars/:filename error:', err);
+      return res.status(500).json({ success: false, message: 'Gagal membuka foto profil.' });
+    }
+  });
+});
 
 router.get('/:filename', authenticate, async (req, res) => {
   const filename = path.basename(req.params.filename);

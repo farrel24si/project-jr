@@ -300,6 +300,10 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
          WHERE id = ?`,
         [targetHospital.id, targetHospital.nama_rs, statusTerbaru, targetOfficer?.id || null, caseData.id]
       );
+      await conn.execute(
+        "UPDATE case_referrals SET status_rujukan = 'Selesai' WHERE case_id = ? AND status_rujukan = 'Aktif'",
+        [caseData.id]
+      );
       const [history] = await conn.execute(
         `INSERT INTO case_referrals
          (case_id, source_hospital_id, target_hospital_id, previous_officer_id, new_officer_id,
@@ -378,7 +382,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
       } } : {})
     });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     deleteUploadedFile(req.file);
     console.error('[API] POST /visits/:visitId/submit error:', err);
     res.status(500).json({ success: false, message: 'Gagal menyimpan kunjungan.' });

@@ -4,6 +4,8 @@ import { storageService } from '../../services/storageService';
 import { cachePhoto } from '../../services/photoService';
 import { useAuth } from '../../context/AuthContext';
 import { checkVisitInterval } from '../../services/slaService';
+import { getTodayWibDateString } from '../../utils/dateUtils';
+import { isVictimFinished, hasPhysicalVisit } from '../../utils/monitoringStatus';
 import CameraCapture from '../../components/petugas/CameraCapture';
 import GpsCapture from '../../components/petugas/GpsCapture';
 import {
@@ -127,7 +129,33 @@ export default function PetugasVisitFormPage() {
     );
   }
 
-  const isFirstVisit = !victim?.kunjunganPertama && (victim?.riwayatAktivitas || []).filter((a) => a.statusKunjungan !== 'Menunggu').length === 0;
+  if (isVictimFinished(victim)) {
+    return (
+      <div className="max-w-md mx-auto my-16 p-6 bg-white rounded-3xl border border-emerald-200 shadow-xl text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
+          <CheckCircle2 className="w-7 h-7 text-emerald-600" />
+        </div>
+        <div className="space-y-1">
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+            Pemantauan Selesai
+          </span>
+          <h2 className="text-lg font-black text-slate-900">Kasus Telah Ditutup</h2>
+        </div>
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Pemantauan untuk korban <strong>{victim.nama}</strong> telah selesai ({victim.statusPemantauan || victim.kondisiTerakhir}) sehingga kunjungan baru tidak dapat dicatat lagi.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate(`/petugas/korban/${victim.id}`)}
+          className="w-full py-2.5 px-4 rounded-xl text-xs font-bold bg-[#145DA0] text-white hover:bg-[#0f4980] transition-colors cursor-pointer"
+        >
+          Kembali ke Detail Korban
+        </button>
+      </div>
+    );
+  }
+
+  const isFirstVisit = !hasPhysicalVisit(victim);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -435,7 +463,7 @@ export default function PetugasVisitFormPage() {
                   <input
                     type="date"
                     required
-                    max={new Date().toISOString().split('T')[0]}
+                    max={getTodayWibDateString()}
                     value={tanggalMeninggal}
                     onChange={(e) => {
                       setTanggalMeninggal(e.target.value);
@@ -495,7 +523,7 @@ export default function PetugasVisitFormPage() {
                 />
                 <div className="flex-1">
                   <span className="font-bold text-slate-800 block">
-                    1. Komunikasi dengan Keluarga / Pendamping Korban (cek_komunikasi_keluarga)
+                    1. Komunikasi dengan Keluarga / Pendamping Korban
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Petugas telah bertatap muka atau berkomunikasi dengan pihak keluarga / penjamin pasien.
@@ -512,7 +540,7 @@ export default function PetugasVisitFormPage() {
                 />
                 <div className="flex-1">
                   <span className="font-bold text-slate-800 block">
-                    2. Edukasi Hak Santunan Jasa Raharja (cek_edukasi_santunan)
+                    2. Edukasi Hak Santunan Jasa Raharja
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Menyampaikan informasi hak santunan biaya perawatan RS maksimal Rp20 Juta (atau Rp50 Juta bagi ahli waris jika MD).
@@ -529,7 +557,7 @@ export default function PetugasVisitFormPage() {
                 />
                 <div className="flex-1">
                   <span className="font-bold text-slate-800 block">
-                    3. Arahan Pengurusan Laporan Polisi / LP (cek_arahan_lp)
+                    3. Arahan Pengurusan Laporan Polisi / LP
                   </span>
                   <span className="text-[11px] text-slate-500">
                     Mengarahkan dan membantu koordinasi penerbitan Laporan Polisi dari Unit Laka Lantas kepolisian setempat.
@@ -538,10 +566,10 @@ export default function PetugasVisitFormPage() {
               </label>
             </div>
 
-            {/* Catatan Kondisi Korban (catatan_kondisi) */}
+            {/* Catatan Kondisi Korban */}
             <div>
               <label className="block text-slate-700 font-semibold mb-1">
-                Catatan Kondisi / Perkembangan Medis Pasien (catatan_kondisi) <span className="text-red-500">*</span>
+                Catatan Kondisi / Perkembangan Medis Pasien <span className="text-red-500">*</span>
               </label>
               <textarea
                 required

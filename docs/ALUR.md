@@ -42,10 +42,9 @@ Satu identitas korban (berdasarkan NIK) dapat memiliki lebih dari satu **Episode
 
 ### B. Alur Rujukan Antar Rumah Sakit
 - Jika korban dirujuk ke rumah sakit lain, petugas RS asal memilih kondisi **Dirujuk** dan memilih rumah sakit tujuan.
-- Rujukan tetap berada di dalam **Episode Perawatan yang sama**:
-  - Nomor kunjungan **tetap berlanjut** (tidak reset ke 1).
-  - Riwayat kunjungan petugas RS asal (nama RS asal, nama petugas asal, tanggal, jam, hasil pemantauan) tetap tersimpan dan terlihat oleh petugas RS tujuan maupun Kabag.
-  - Penugasan aktif berpindah ke petugas RS tujuan.
+- Rujukan mengakhiri episode di rumah sakit asal sebagai **`Selesai (Dirujuk)`** (*read-only*) dan memulai **Episode Perawatan baru** di rumah sakit tujuan dengan nomor kunjungan **dimulai kembali dari ke-1**:
+  - Seluruh riwayat kunjungan di RS asal (nama RS asal, nama petugas asal, tanggal, jam, hasil pemantauan, dan keterangan rujukan) tetap tersimpan rapi dan dapat dilihat oleh petugas RS tujuan maupun Kabag.
+  - Penugasan aktif berpindah ke petugas RS tujuan (dan dapat di-*override* oleh Kabag atau Bagian Pelayanan melalui panel Detail Korban).
 
 ### C. Alur Korban Pulang & Kembali Berobat (RS Sama atau RS Berbeda)
 - Jika korban berstatus `Selesai Pulang` kemudian kembali berobat (baik di rumah sakit yang sama maupun rumah sakit berbeda **tanpa proses rujukan**):
@@ -81,7 +80,7 @@ Pada modal **Tambah Korban** (`frontend/src/components/petugas/FormInputKorbanMo
    - Lonceng notifikasi aktif untuk korban baru (`Belum Dipantau`), pasien mendekati tenggat / terlambat SLA, serta rujukan masuk.
    - Pill tanggal dan jam **WIB** real-time terintegrasi langsung di navbar.
 2. **Identitas & Halaman Profil (`index.html`, `Sidebar.jsx`, `KabagProfilePage.jsx`, `PetugasProfilePage.jsx`):**
-   - Open Graph & favicon memakai logo bulat resmi SIMKOR-LAKA berlatar putih (`/img/logo-SIMKORP-bulat.png`).
+   - Open Graph & favicon memakai logo bulat resmi SIMKOR-LAKA berlatar putih (`/img/logo-SIMKOR-Laka-bulat.png`).
    - Halaman profil menggunakan judul bersih **Akun Saya** tanpa ikon/emoji berlebihan.
 3. **Detail Korban Lebih Ringkas (`PetugasVictimDetail.jsx`, `VictimDetailDrawer.jsx`):**
    - Menghilangkan baris *Sumber Informasi* dan *Jenis Kelamin* (menampilkan *Usia*) agar kartu informasi lebih bersih.

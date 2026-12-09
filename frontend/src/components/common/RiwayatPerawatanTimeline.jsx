@@ -704,10 +704,8 @@ export function buildPatientJourney(victim) {
     const officerForSingleRs = allOfficers.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isSameHospital(rs, singleHospital))
     );
-    const resolvedSingleOfficer = officerForSingleRs?.nama ||
-      (isSameHospital(singleHospital, 'RS Syafira') ? 'Siti Isrizkiah' : null) ||
-      (isSameHospital(singleHospital, 'RS Tabrani') ? 'Syaiful Hidayat' : null) ||
-      (isSameHospital(singleHospital, 'RS Bhayangkara') ? 'Dimas Andaru' : null) ||
+    const resolvedSingleOfficer =
+      officerForSingleRs?.nama ||
       victim.namaPetugas ||
       'Petugas Jasa Raharja';
 

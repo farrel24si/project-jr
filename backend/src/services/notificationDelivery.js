@@ -94,6 +94,10 @@ async function notifyNewAssignment(sock, payload, options = {}) {
     return { delivered: false, skipped: true, reason: 'caseId, visitId, dan officerId wajib ada.' };
   }
 
+  if (!dryRun && process.env.ENABLE_WHATSAPP_NOTIFICATIONS !== 'true') {
+    return { delivered: false, skipped: true, reason: 'Notifikasi WhatsApp dinonaktifkan.' };
+  }
+
   const phone = normalizeWhatsAppNumber(payload.officerPhone);
   if (!phone) {
     try {
@@ -103,12 +107,12 @@ async function notifyNewAssignment(sock, payload, options = {}) {
           message_preview, delivery_status, reserved_at, error_message, sent_at
         ) VALUES (?, ?, ?, 'NEW_ASSIGNMENT', ?, ?, 'FAILED', NULL, 'Nomor telepon petugas tidak valid', NULL)
         ON DUPLICATE KEY UPDATE
-          phone_number = VALUES(phone_number),
-          message_preview = VALUES(message_preview),
-          delivery_status = 'FAILED',
-          reserved_at = NULL,
-          error_message = VALUES(error_message),
-          sent_at = NULL`,
+          phone_number = IF(delivery_status = 'SENT', phone_number, VALUES(phone_number)),
+          message_preview = IF(delivery_status = 'SENT', message_preview, VALUES(message_preview)),
+          error_message = IF(delivery_status = 'SENT', error_message, VALUES(error_message)),
+          reserved_at = IF(delivery_status = 'SENT', reserved_at, NULL),
+          sent_at = IF(delivery_status = 'SENT', sent_at, NULL),
+          delivery_status = IF(delivery_status = 'SENT', 'SENT', 'FAILED')`,
         [
           payload.caseId,
           payload.visitId,
@@ -131,10 +135,6 @@ async function notifyNewAssignment(sock, payload, options = {}) {
     condition: payload.condition,
     scheduledAt: payload.scheduledAt
   });
-
-  if (!dryRun && process.env.ENABLE_WHATSAPP_NOTIFICATIONS !== 'true') {
-    return { delivered: false, skipped: true, reason: 'Notifikasi WhatsApp dinonaktifkan.' };
-  }
 
   const reserved = await reserveNotification({
     caseId: payload.caseId,

@@ -1,18 +1,9 @@
 import { useState, useEffect } from 'react';
+import { loadAuthenticatedPhoto, getCachedPhoto, normalizePhotoKey } from '../services/photoService';
 
 export function getOfficerAvatar(officer) {
   if (!officer) return '';
-  try {
-    return (
-      officer.fotoProfil ||
-      officer.avatarUrl ||
-      (officer.id ? localStorage.getItem(`jr_officer_avatar_${officer.id}`) : '') ||
-      (officer.email ? localStorage.getItem(`jr_officer_avatar_${officer.email}`) : '') ||
-      ''
-    );
-  } catch {
-    return '';
-  }
+  return officer.fotoProfil || officer.avatarUrl || officer.avatar_url || '';
 }
 
 export function getOfficerInitials(name) {
@@ -24,7 +15,7 @@ export function getOfficerInitials(name) {
 }
 
 /**
- * Menampilkan foto profil petugas dari localStorage/profil dengan fallback inisial 2 huruf.
+ * Menampilkan foto profil petugas dari server (/uploads/avatars/...) dengan fallback inisial 2 huruf.
  */
 export default function OfficerAvatar({
   officer,
@@ -35,12 +26,51 @@ export default function OfficerAvatar({
 }) {
   const [imgError, setImgError] = useState(false);
   const rawAvatarSrc = getOfficerAvatar(officer);
+  const isProtectedUpload = Boolean(rawAvatarSrc && (rawAvatarSrc.includes('/uploads/') || rawAvatarSrc.startsWith('uploads/')));
+
+  const [resolvedSrc, setResolvedSrc] = useState(() => {
+    if (!rawAvatarSrc) return '';
+    if (!isProtectedUpload) return rawAvatarSrc;
+    const cached = getCachedPhoto(rawAvatarSrc) || getCachedPhoto(normalizePhotoKey(rawAvatarSrc));
+    return cached && typeof cached === 'string' && cached.startsWith('blob:') ? cached : '';
+  });
 
   useEffect(() => {
+    let active = true;
     setImgError(false);
-  }, [rawAvatarSrc]);
 
-  const avatarSrc = !imgError ? rawAvatarSrc : '';
+    if (!rawAvatarSrc) {
+      setResolvedSrc('');
+      return () => { active = false; };
+    }
+
+    if (!isProtectedUpload) {
+      setResolvedSrc(rawAvatarSrc);
+      return () => { active = false; };
+    }
+
+    const cached = getCachedPhoto(rawAvatarSrc) || getCachedPhoto(normalizePhotoKey(rawAvatarSrc));
+    if (cached && typeof cached === 'string' && cached.startsWith('blob:')) {
+      setResolvedSrc(cached);
+      return () => { active = false; };
+    }
+
+    loadAuthenticatedPhoto(rawAvatarSrc)
+      .then((url) => {
+        if (!active) return;
+        setResolvedSrc(url || '');
+      })
+      .catch(() => {
+        if (!active) return;
+        setResolvedSrc('');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [rawAvatarSrc, isProtectedUpload]);
+
+  const avatarSrc = !imgError ? resolvedSrc : '';
   const initials = getOfficerInitials(officer?.nama);
 
   if (avatarSrc) {

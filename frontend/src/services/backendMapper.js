@@ -4,10 +4,10 @@
  */
 
 import { getCachedPhoto, cachePhoto } from './photoService.js';
-import { MONITORING_STATUS } from '../utils/monitoringStatus.js';
+import { MONITORING_STATUS, hasPhysicalVisit } from '../utils/monitoringStatus.js';
 import { isSameHospital } from '../utils/referralUtils.js';
 
-const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
+const API_BASE = ((typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '').replace(/\/+$/, '');
 
 /**
  * Membersihkan format nomor telepon agar tidak menampilkan ID internal WhatsApp bot (@lid)
@@ -19,8 +19,10 @@ export function cleanPhoneNumber(rawPhone) {
     return '—';
   }
   let clean = trimmed.replace(/[^0-9+]/g, '');
-  if (clean.startsWith('62')) clean = '0' + clean.slice(2);
-  if (clean.length < 8 || clean.length > 14) return '—';
+  if (clean.startsWith('+62')) clean = '0' + clean.slice(3);
+  else if (clean.startsWith('62')) clean = '0' + clean.slice(2);
+  clean = clean.replace(/[^0-9]/g, '');
+  if (clean.length < 8 || clean.length > 15) return '—';
   return clean;
 }
 
@@ -203,6 +205,11 @@ export function parseCatatanKondisi(rawText) {
     return {
       kondisi: null,
       metodePemantauan: null,
+      isReactivationLog: false,
+      rumahSakitAktivasi: null,
+      isPenolakanJaminanJR: false,
+      tanggalPenolakan: null,
+      keteranganPenolakan: null,
       tindakanList: [],
       statusTindakLanjut: null,
       kebutuhanLanjutanList: [],
@@ -216,14 +223,26 @@ export function parseCatatanKondisi(rawText) {
     };
   }
 
+  const isReactivationLog = /\[AKTIVASI_ULANG\]/i.test(rawText);
+  let rumahSakitAktivasi = null;
+  if (isReactivationLog) {
+    const rsMatch = rawText.match(/RS:\s*([^|.]+)/i);
+    if (rsMatch && rsMatch[1]) {
+      rumahSakitAktivasi = rsMatch[1].trim();
+    }
+  }
+
   let metodePemantauan = null;
   const metodeMatch = rawText.match(/\[Metode:\s*([^\]]+)\]/i);
   if (metodeMatch && metodeMatch[1]) {
     metodePemantauan = /telepon/i.test(metodeMatch[1]) ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
   }
 
-  const s = rawText.replace(/\[Metode:\s*[^\]]+\]\s*/gi, '').trim();
-  let kondisi = null;
+  const s = rawText
+    .replace(/\[AKTIVASI_ULANG\]\s*/gi, '')
+    .replace(/\[Metode:\s*[^\]]+\]\s*/gi, '')
+    .trim();
+  let kondisi = isReactivationLog ? 'Rawat Inap' : null;
   let tindakanList = [];
 
   // 0. Ekstrak Penolakan Jaminan Jasa Raharja atau Kondisi Korban
@@ -314,6 +333,8 @@ export function parseCatatanKondisi(rawText) {
   return {
     kondisi,
     metodePemantauan,
+    isReactivationLog,
+    rumahSakitAktivasi,
     isPenolakanJaminanJR,
     tanggalPenolakan,
     keteranganPenolakan,
@@ -401,6 +422,9 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   const refsForVisits = (Array.isArray(referralsData) && referralsData.length > 0)
     ? referralsData
     : (Array.isArray(caseData.referrals) ? caseData.referrals : []);
+  const refsChronological = [...refsForVisits].sort(
+    (a, b) => parseDateToTimestamp(a.created_at || a.tanggal) - parseDateToTimestamp(b.created_at || b.tanggal)
+  );
 
   const findOfficerByHospOrId = (hospName, offId) => {
     if (!Array.isArray(registeredOfficers)) return null;
@@ -459,16 +483,26 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     }
 
     // Tentukan RS & petugas aktual untuk kunjungan ini (mempertahankan data RS asal & petugas asal sebelum rujukan)
-    let visitHospital = vis.nama_rs || vis.rumah_sakit || null;
+    let visitHospital = vis.nama_rs || vis.rumah_sakit || (parsed.isReactivationLog ? parsed.rumahSakitAktivasi : null);
     let visitOfficerName = vis.officer_nama || vis.petugas_nama || null;
     let visitOfficerId = vis.officer_id ? String(vis.officer_id) : null;
 
-    if (refsForVisits.length > 0) {
+    if (!parsed.isReactivationLog && refsChronological.length > 0 && isCompleted) {
       const vTs = parseDateToTimestamp(visitDate || vis.created_at);
-      // Cari rujukan yang terjadi pada/setelah kunjungan ini atau kunjungan yang mencatat status Dirujuk
-      const subsequentRef = refsForVisits.find((r) => {
-        const refTs = parseDateToTimestamp(r.created_at);
-        return (refTs > 0 && vTs > 0 && vTs <= refTs + 60000) || visitKondisi === 'Dirujuk' || String(visitKondisi || '').startsWith('Dirujuk');
+      // Cari rujukan paling awal yang terjadi pada/setelah kunjungan ini secara kronologis
+      const subsequentRef = refsChronological.find((r) => {
+        const refTs = parseDateToTimestamp(r.created_at || r.tanggal);
+        if (!refTs || !vTs) return false;
+        if (
+          vis.officer_id &&
+          r.new_officer_id &&
+          Number(vis.officer_id) === Number(r.new_officer_id) &&
+          Number(vis.officer_id) !== Number(r.previous_officer_id || 0) &&
+          vTs > refTs + 2000
+        ) {
+          return false;
+        }
+        return vTs <= refTs + 5000;
       });
       if (subsequentRef) {
         const srcHosp = subsequentRef.source_hospital_nama || subsequentRef.source_hospital?.nama_rs || null;
@@ -477,9 +511,11 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
         }
         const matchedPrevOff = findOfficerByHospOrId(
           visitHospital,
-          subsequentRef.previous_officer_id ?? subsequentRef.prev_officer_id ?? vis.officer_id
+          vis.officer_id ?? subsequentRef.previous_officer_id ?? subsequentRef.prev_officer_id
         );
         visitOfficerName =
+          vis.officer_nama ||
+          vis.petugas_nama ||
           subsequentRef.previous_officer_nama ||
           subsequentRef.prev_officer_nama ||
           matchedPrevOff?.nama ||
@@ -501,11 +537,14 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       visitId: vis.id,
       caseId: vis.case_id,
       kunjunganKe: vis.kunjungan_ke,
+      isReactivationLog: Boolean(parsed.isReactivationLog),
       metodePemantauan: parsed.metodePemantauan || 'Kunjungan Langsung',
-      isNonVisitConfirmation: parsed.metodePemantauan === 'Konfirmasi Telepon',
-      jenisAktivitas: parsed.metodePemantauan === 'Konfirmasi Telepon'
-        ? 'Konfirmasi Kondisi via Telepon'
-        : (vis.kunjungan_ke === 1 ? 'Kunjungan Pertama' : 'Kunjungan Selanjutnya'),
+      isNonVisitConfirmation: Boolean(parsed.isReactivationLog || parsed.metodePemantauan === 'Konfirmasi Telepon'),
+      jenisAktivitas: parsed.isReactivationLog
+        ? 'Aktivasi Pemantauan Kembali (Rawat Lanjutan)'
+        : (parsed.metodePemantauan === 'Konfirmasi Telepon'
+          ? 'Konfirmasi Kondisi via Telepon'
+          : (vis.kunjungan_ke === 1 ? 'Kunjungan Pertama' : 'Kunjungan Selanjutnya')),
       tanggal: visitDate,
       tanggalKunjungan: visitDate,
       jadwalKunjungan: vis.jadwal_kunjungan,
@@ -554,32 +593,35 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   });
 
   // Pisahkan kunjungan yang SUDAH SELESAI dilaksanakan dan yang MASIH MENUNGGU
-  const completedVisits = mappedActivities.filter((v) => v.statusKunjungan !== 'Menunggu');
+  const completedActivities = mappedActivities.filter((v) => v.statusKunjungan !== 'Menunggu');
+  const completedVisits = completedActivities.filter((v) => !v.isReactivationLog);
   const pendingVisits = mappedActivities.filter((v) => v.statusKunjungan === 'Menunggu');
 
-  // Riwayat aktivitas HANYA berisi kunjungan yang SUDAH SELESAI pada tanggal kunjungan aktual
-  // Kunjungan yang masih menunggu tidak boleh dimasukkan ke riwayat selesai seolah-olah sudah terjadi 3 hari kemudian
-  const riwayatAktivitas = [...completedVisits].sort(
-    (a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime()
+  // Riwayat aktivitas berisi seluruh aktivitas selesai (termasuk log aktivasi ulang sebagai penanda episode)
+  const riwayatAktivitas = [...completedActivities].sort(
+    (a, b) => parseDateToTimestamp(b.tanggal) - parseDateToTimestamp(a.tanggal)
   );
 
-  // Kunjungan pertama yang telah selesai (jika ada)
-  const firstCompleted = completedVisits.find((v) => v.kunjunganKe === 1) || null;
+  // Kunjungan pertama yang telah selesai (tidak termasuk log aktivasi ulang)
+  const firstCompleted = completedVisits.find((v) => v.kunjunganKe === 1) || completedVisits[0] || null;
   // Kunjungan yang sedang aktif menunggu untuk dikerjakan
   const activePendingVisit = pendingVisits[0] || null;
-  // Kunjungan selesai paling baru berdasarkan tanggal mutakhir
-  const latestCompleted = riwayatAktivitas[0] || null;
+  // Kunjungan selesai paling baru berdasarkan tanggal mutakhir (tidak termasuk log aktivasi ulang)
+  const latestCompleted = riwayatAktivitas.find((v) => !v.isReactivationLog) || null;
 
   // Hitung status batas 3 hari untuk kunjungan yang sedang menunggu
   if (activePendingVisit) {
-    const prevTime = latestCompleted
-      ? new Date(latestCompleted.tanggalKunjungan).getTime()
-      : new Date(caseData.waktu_lapor_wa).getTime();
-    const deadlineMs = prevTime + 72 * 60 * 60 * 1000;
-    const nowMs = Date.now();
-    activePendingVisit.batasTenggatSla = new Date(deadlineMs).toISOString();
-    activePendingVisit.isOverdue3Days = nowMs > deadlineMs;
-    activePendingVisit.elapsedHours = Math.round((nowMs - prevTime) / (1000 * 60 * 60));
+    const latestBoundary = riwayatAktivitas[0] || null;
+    const prevTime = parseDateToTimestamp(
+      latestBoundary?.tanggalKunjungan || caseData.waktu_lapor_wa || caseData.tgl_masuk
+    );
+    if (prevTime > 0 && Number.isFinite(prevTime)) {
+      const deadlineMs = prevTime + 72 * 60 * 60 * 1000;
+      const nowMs = Date.now();
+      activePendingVisit.batasTenggatSla = new Date(deadlineMs).toISOString();
+      activePendingVisit.isOverdue3Days = nowMs > deadlineMs;
+      activePendingVisit.elapsedHours = Math.round((nowMs - prevTime) / (1000 * 60 * 60));
+    }
   }
 
   // Deteksi pencatatan Meninggal Dunia (MD) sebelum kalkulasi status (tanpa kronologi bebas agar tidak false-positive)
@@ -659,6 +701,19 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     if (!keteranganPenolakanJaminan) keteranganPenolakanJaminan = parsedRej.keteranganPenolakan;
   }
 
+  const rawReferrals = (Array.isArray(referralsData) && referralsData.length > 0)
+    ? referralsData
+    : (Array.isArray(caseData.referrals) ? caseData.referrals : []);
+
+  const hasReactivationLog = completedActivities.some((a) => a.isReactivationLog);
+  const hasVisitInActiveEpisode = hasPhysicalVisit({
+    riwayatAktivitas,
+    kunjunganPertama: firstCompleted,
+    riwayatKunjungan: completedVisits,
+    referrals: rawReferrals,
+    rumahSakit: caseData.rumah_sakit
+  });
+
   // 5 Kategori Resmi Status Pemantauan:
   // 1. Belum Dipantau
   // 2. Dalam Pemantauan
@@ -674,7 +729,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     statusPemantauan = MONITORING_STATUS.SELESAI_MD;
   } else if (isPulangCase) {
     statusPemantauan = MONITORING_STATUS.SELESAI_PULANG;
-  } else if (completedVisits.length === 0 && !firstCompleted) {
+  } else if (!hasVisitInActiveEpisode) {
     statusPemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
   } else {
     statusPemantauan = MONITORING_STATUS.DALAM_PEMANTAUAN;
@@ -686,13 +741,11 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     statusPerawatan = 'Pulang';
   } else if (isDeceased || caseData.status_kondisi === 'Meninggal Dunia') {
     statusPerawatan = 'Meninggal Dunia';
-  } else if (completedVisits.length > 0) {
+  } else if (hasReactivationLog) {
+    statusPerawatan = 'Rawat Lanjutan';
+  } else if (hasVisitInActiveEpisode) {
     statusPerawatan = 'Monitoring Berjalan';
   }
-
-  const rawReferrals = (Array.isArray(referralsData) && referralsData.length > 0)
-    ? referralsData
-    : (Array.isArray(caseData.referrals) ? caseData.referrals : []);
 
   let sourceHospitalFromReferral = null;
   let targetHospitalFromReferral = null;
@@ -711,9 +764,6 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
   if (!targetHospitalFromReferral) {
     targetHospitalFromReferral = caseData.target_hospital_nama || caseData.rumahSakitTujuan || null;
   }
-
-  // Deteksi cerdas rujukan dari riwayat kunjungan faskes sebelumnya, catatan, atau data pasien
-  const caseNotesLower = `${caseData.kronologi || ''} ${caseData.catatan_kondisi || ''} ${caseData.keterangan || ''}`.toLowerCase();
 
   // Jika status_kondisi bertuliskan rujukan tujuan, misal "Dirujuk ke RS Tabrani Rab"
   if (!targetHospitalFromReferral && typeof caseData.status_kondisi === 'string' && caseData.status_kondisi.startsWith('Dirujuk ke ')) {
@@ -737,14 +787,12 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     }
   }
 
-  // Cek apakah kasus ini benar-benar memiliki bukti rujukan resmi
+  // Cek apakah kasus ini benar-benar memiliki bukti rujukan resmi (tanpa menebak dari teks bebas kronologi)
   const hasOfficialReferralContext = Boolean(
     rawReferrals.length > 0 ||
     caseData.source_hospital_nama ||
     caseData.target_hospital_nama ||
-    (typeof caseData.status_kondisi === 'string' && (caseData.status_kondisi.startsWith('Dirujuk') || caseData.status_kondisi.startsWith('Rujukan'))) ||
-    caseNotesLower.includes('rujukan') ||
-    caseNotesLower.includes('dirujuk')
+    (typeof caseData.status_kondisi === 'string' && (caseData.status_kondisi.startsWith('Dirujuk') || caseData.status_kondisi.startsWith('Rujukan')))
   );
 
   if (hasOfficialReferralContext && !sourceHospitalFromReferral) {
@@ -940,7 +988,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     jenisKelamin: caseData.jenis_kelamin || '—',
     jenis_kelamin: caseData.jenis_kelamin || '—',
     alamat: caseData.alamat || '—',
-    telepon: cleanPhoneNumber(caseData.no_pelapor_wa || caseData.telepon_korban || caseData.telepon),
+    telepon: [caseData.telepon_korban, caseData.telepon, caseData.no_pelapor_wa].map(cleanPhoneNumber).find((p) => p !== '—') || '—',
     telepon_korban: caseData.telepon_korban || null,
     no_pelapor_wa: caseData.no_pelapor_wa,
     rumahSakit: caseData.rumah_sakit,
@@ -1008,6 +1056,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
           : (isPulangCase ? MONITORING_STATUS.SELESAI_PULANG : statusPemantauan))),
     status_pemantauan: isPenolakanJaminanJR ? 'Tidak Bersedia Jaminan JR' : (caseData.status_pemantauan || ((isDeceased || isPulangCase) ? 'Selesai Dipantau' : 'Pemantauan Aktif')),
     statusPerawatan: isPenolakanJaminanJR ? 'Tidak Bersedia Jaminan JR' : (isDeceased ? 'Meninggal Dunia' : statusPerawatan),
+    isReactivated: Boolean(hasReactivationLog && !isDeceased && !isPulangCase && !isPenolakanJaminanJR),
     isPenolakanJaminanJR,
     tanggalPenolakanJaminan,
     keteranganPenolakanJaminan,

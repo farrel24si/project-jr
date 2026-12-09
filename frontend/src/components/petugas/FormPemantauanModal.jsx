@@ -9,8 +9,10 @@ import GpsCapture from './GpsCapture';
 import ConditionBadge from '../common/ConditionBadge';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
 import HospitalSingleSearchSelect from '../common/HospitalSingleSearchSelect';
-import { isVictimFinished } from '../../utils/monitoringStatus';
+import { isVictimFinished, getCompletionReason } from '../../utils/monitoringStatus';
 import { isValidCoordPair } from '../../utils/geoUtils';
+import { getTodayWibDateString } from '../../utils/dateUtils';
+import { isSameHospital } from '../../utils/referralUtils';
 import { getNextEpisodeVisitNumber } from '../../services/careHistoryService';
 import {
   AlertOctagon,
@@ -166,7 +168,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     statusTindakLanjut: '',
     checklistKebutuhanLanjutan: [],
     // Khusus pasien pulang
-    tanggalPulang: new Date().toISOString().split('T')[0],
+    tanggalPulang: getTodayWibDateString(),
     // Khusus penolakan jaminan Jasa Raharja
     tanggalPenolakan: '',
     keteranganPenolakan: '',
@@ -235,16 +237,14 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
   // Cari petugas JR penanggung jawab RS tujuan rujukan secara dinamis
   const assignedOfficerForRujukan = useMemo(() => {
-    const rsName = (formData.rumahSakitRujukan || '').trim().toLowerCase();
+    const rsName = (formData.rumahSakitRujukan || '').trim();
     if (!rsName) return null;
     const allOfficers = storageService.getOfficers();
     return allOfficers.find(
-      (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
-        (rs) => {
-          const r1 = (rs || '').trim().toLowerCase();
-          return r1 === rsName || (rsName.length >= 4 && (r1.includes(rsName) || rsName.includes(r1)));
-        }
-      )
+      (o) =>
+        o.status !== 'Nonaktif' &&
+        Array.isArray(o.plottingRs) &&
+        o.plottingRs.some((rs) => isSameHospital(rs, rsName))
     );
   }, [formData.rumahSakitRujukan]);
 
@@ -306,7 +306,12 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           checklistTindakan: [],
           catatanTambahan: '',
           metodePemantauan: '',
-          alasanBelumKonfirmasi: ''
+          alasanBelumKonfirmasi: '',
+          statusTindakLanjut: '',
+          checklistKebutuhanLanjutan: [],
+          tanggalPulang: getTodayWibDateString(),
+          tanggalPenolakan: '',
+          keteranganPenolakan: ''
         });
         setPhotos([]);
         setPhotoData(null);
@@ -661,7 +666,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         isPenolakanJaminanJR: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja',
         tanggalPenolakan: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja' ? formData.tanggalPenolakan : null,
         keteranganPenolakan: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja' ? formData.keteranganPenolakan.trim() : null,
-        tanggalPulang: formData.kondisi === 'Sudah Pulang' ? (formData.tanggalPulang || new Date().toISOString().split('T')[0]) : null,
+        tanggalPulang: formData.kondisi === 'Sudah Pulang' ? (formData.tanggalPulang || getTodayWibDateString()) : null,
 
         // Kontak Keluarga / Pendamping (Opsional)
         namaKeluarga: formData.namaKeluarga?.trim() || null,
@@ -755,10 +760,14 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
               Pemantauan Selesai
             </span>
-            <h3 className="text-base font-bold text-slate-900">Korban Sudah Pulang / Pemantauan Selesai</h3>
+            <h3 className="text-base font-bold text-slate-900">
+              {getCompletionReason(victim)?.label || 'Pemantauan Telah Berakhir'}
+            </h3>
           </div>
           <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-            Korban <strong>{victim.nama}</strong> telah berstatus <strong>Selesai (Sudah Pulang)</strong>. Sesuai ketentuan, pencatatan pemantauan berkala telah berakhir dan tidak dapat mencatat pemantauan lagi.
+            Korban <strong>{victim.nama}</strong> telah berstatus{' '}
+            <strong>{getCompletionReason(victim)?.label || victim.statusPemantauan || 'Selesai'}</strong>
+            {getCompletionReason(victim)?.detail ? ` (${getCompletionReason(victim).detail})` : ''}. Sesuai ketentuan, pencatatan pemantauan berkala telah berakhir dan tidak dapat mencatat pemantauan lagi.
           </p>
           <div className="pt-2">
             <button
@@ -1169,8 +1178,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                       <input
                         type="date"
                         required
-                        value={formData.tanggalPulang || new Date().toISOString().split('T')[0]}
-                        max={new Date().toISOString().split('T')[0]}
+                        value={formData.tanggalPulang || getTodayWibDateString()}
+                        max={getTodayWibDateString()}
                         onChange={(e) => updateFormField('tanggalPulang', e.target.value)}
                         className="w-full px-3 py-2 border border-emerald-300 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs font-medium"
                       />
@@ -1197,7 +1206,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                           type="date"
                           required
                           value={formData.tanggalPenolakan}
-                          max={new Date().toISOString().split('T')[0]}
+                          max={getTodayWibDateString()}
                           onChange={(e) => updateFormField('tanggalPenolakan', e.target.value)}
                           className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-stone-500 text-xs font-medium"
                         />
@@ -1235,7 +1244,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                         <input
                           type="date"
                           required
-                          max={new Date().toISOString().split('T')[0]}
+                          max={getTodayWibDateString()}
                           value={formData.tanggalMeninggal}
                           onChange={(e) => updateFormField('tanggalMeninggal', e.target.value)}
                           className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:ring-red-500 focus:border-red-500"

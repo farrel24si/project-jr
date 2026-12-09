@@ -88,7 +88,7 @@ function parseLaporanRS(text, options = {}) {
       data.nik = rawVal.replace(/\D/g, '');
     } else if (key === 'umur') {
       const parsed = parseInt(rawVal, 10);
-      data.umur = Number.isNaN(parsed) ? null : parsed;
+      data.umur = !Number.isNaN(parsed) && parsed >= 0 && parsed <= 150 ? parsed : null;
     } else if (key === 'alamat') {
       data.alamat = rawVal;
     } else if (key === 'tgl_laka' || key === 'tanggal_laka') {
@@ -115,6 +115,14 @@ function parseLaporanRS(text, options = {}) {
       error: requireRumahSakit
         ? 'Format Belum Lengkap: RS dan Nama wajib diisi.'
         : 'Format Belum Lengkap: Nama wajib diisi.'
+    };
+  }
+
+  if (data.nama_korban.trim().length > 150) {
+    return {
+      isValid: false,
+      data: null,
+      error: 'Nama korban maksimal 150 karakter.'
     };
   }
 

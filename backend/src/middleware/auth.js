@@ -22,13 +22,13 @@ async function authenticate(req, res, next) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     const [[user]] = await pool.execute(
-      'SELECT id, role, is_active FROM users WHERE id = ?',
+      'SELECT id, role, officer_id, is_active FROM users WHERE id = ?',
       [decoded.userId]
     );
     if (!user || !user.is_active) {
       return res.status(401).json({ success: false, message: 'Akun tidak aktif atau sudah dihapus.' });
     }
-    req.user = { ...decoded, role: user.role };
+    req.user = { ...decoded, role: user.role, officerId: user.officer_id || null };
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {

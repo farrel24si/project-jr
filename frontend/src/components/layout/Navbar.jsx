@@ -341,15 +341,22 @@ export default function Navbar({ onToggleSidebar }) {
     timeZone: 'Asia/Jakarta'
   })} WIB`;
 
-  const greeting = useMemo(() => {
-    const hour = currentTime.getHours();
-    if (hour >= 4 && hour < 11) return 'Selamat Pagi';
-    if (hour >= 11 && hour < 15) return 'Selamat Siang';
-    if (hour >= 15 && hour < 18) return 'Selamat Sore';
-    return 'Selamat Malam';
-  }, [currentTime.getHours()]);
+  const wibHour = Number(
+    new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Jakarta'
+    }).format(currentTime)
+  );
 
-  const userName = currentUser?.profile?.nama || currentUser?.nama || (isKabag ? 'Kabag' : 'Petugas');
+  const greeting = useMemo(() => {
+    if (wibHour >= 4 && wibHour < 11) return 'Selamat Pagi';
+    if (wibHour >= 11 && wibHour < 15) return 'Selamat Siang';
+    if (wibHour >= 15 && wibHour < 18) return 'Selamat Sore';
+    return 'Selamat Malam';
+  }, [wibHour]);
+
+  const userName = currentUser?.profile?.nama || currentUser?.nama || (isPelayanan ? 'Pelayanan' : isKabag ? 'Kabag' : 'Petugas');
 
   return (
     <header className="bg-white border-b border-slate-200/90 h-16 px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-2xs print:hidden">

@@ -281,6 +281,14 @@ export default function KabagOfficerDirectory() {
               ? bo.telepon
               : (localOfficer?.telepon && localOfficer.telepon !== '—' ? localOfficer.telepon : '—');
 
+            const effectiveAvatarUrl =
+              bo.avatar_url ||
+              bo.avatarUrl ||
+              bo.fotoProfil ||
+              localOfficer?.avatarUrl ||
+              localOfficer?.fotoProfil ||
+              null;
+
             return {
               id: `PET-${String(bo.id).padStart(2, '0')}`,
               backendId: bo.id,
@@ -293,6 +301,8 @@ export default function KabagOfficerDirectory() {
               telepon: effectivePhone,
               email: effectiveEmail,
               avatar,
+              avatarUrl: effectiveAvatarUrl,
+              fotoProfil: effectiveAvatarUrl,
               status: bo.operational_status || (bo.is_active ? 'Aktif Lapangan' : 'Nonaktif'),
               kapasitas: '0/10 Kasus',
               plottingRs,
@@ -825,19 +835,19 @@ export default function KabagOfficerDirectory() {
           if (otherBackendId && otherBackendId !== officerBackendId) {
             const holds = (otherOff.hospitals || []).some((h) => Number(h.hospital_id || h.id) === hid);
             if (holds) {
-              await api.removeHospitalFromOfficer(otherBackendId, hid).catch(() => {});
+              await api.removeHospitalFromOfficer(otherBackendId, hid);
             }
           }
         }
         if (!currentIds.has(hid)) {
-          await api.plotHospitalToOfficer(officerBackendId, hid).catch((err) => console.warn(err));
+          await api.plotHospitalToOfficer(officerBackendId, hid);
         }
       }
 
       // 2. Lepas plotting RS yang di-uncheck
       for (const plot of currentPlots) {
         if (!selectedIds.includes(plot.hospital_id)) {
-          await api.removeHospitalFromOfficer(officerBackendId, plot.hospital_id).catch((err) => console.warn(err));
+          await api.removeHospitalFromOfficer(officerBackendId, plot.hospital_id);
         }
       }
 
@@ -2330,6 +2340,7 @@ export default function KabagOfficerDirectory() {
           isOpen={Boolean(selectedVictimForDrawer)}
           onClose={() => setSelectedVictimForDrawer(null)}
           victim={selectedVictimForDrawer}
+          onRefresh={loadFreshBackendData}
         />
       )}
 

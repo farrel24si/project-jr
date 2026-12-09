@@ -1,9 +1,10 @@
 import React from 'react';
 import { Target, Clock, ShieldCheck, AlertCircle, CheckCircle2, Info, Zap } from 'lucide-react';
 import { parseDateSafe } from '../../utils/dateUtils';
+import { isArchivedVictim, isVictimFinished } from '../../utils/monitoringStatus';
+import { isValidCoordPair } from '../../utils/geoUtils';
 
 export default function KpiSlaOverview({ victims = [] }) {
-  const total = victims.length;
   let visitedOnTime = 0;
   let visitedLate = 0;
   let unvisitedLate = 0;
@@ -12,6 +13,7 @@ export default function KpiSlaOverview({ victims = [] }) {
   let visitedCount = 0;
 
   victims.forEach((v) => {
+    if (isArchivedVictim(v)) return;
     const receivedDate = parseDateSafe(v.tanggalInformasiDiterima);
     const received = receivedDate ? receivedDate.getTime() : NaN;
     const deadline = Number.isFinite(received) ? received + 72 * 60 * 60 * 1000 : NaN;
@@ -32,10 +34,10 @@ export default function KpiSlaOverview({ victims = [] }) {
         }
       }
 
-      if (v.kunjunganPertama.fotoUrl && v.kunjunganPertama.latitude) {
+      if (v.kunjunganPertama.fotoUrl && isValidCoordPair(v.kunjunganPertama.latitude, v.kunjunganPertama.longitude)) {
         totalDocComplete++;
       }
-    } else if (Number.isFinite(deadline)) {
+    } else if (!isVictimFinished(v) && Number.isFinite(deadline)) {
       const now = Date.now();
       if (now > deadline) {
         unvisitedLate++;

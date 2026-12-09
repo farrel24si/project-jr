@@ -2,6 +2,8 @@ import { createContext, useContext, useState, useEffect, useRef, useCallback } f
 import { storageService } from '../services/storageService';
 import { api, clearAuthToken } from '../services/api';
 import { clearPhotoCache } from '../services/photoService';
+import { fileToSafeDataUrl } from '../services/photoUtils';
+import { dataUrlToFile } from '../services/backendMapper';
 
 const AuthContext = createContext(null);
 
@@ -28,32 +30,6 @@ function getUserIdFromToken(token) {
 // Waktu tidak aktif maksimal sebelum otomatis logout: 15 menit
 const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 
-function getKabagOverrideKey(userLike) {
-  const key = userLike?.backendUserId || userLike?.id || userLike?.username || 'KABAG-01';
-  return `jr_kabag_profile_override_${key}`;
-}
-
-function getKabagProfileOverride(userLike) {
-  try {
-    const raw = localStorage.getItem(getKabagOverrideKey(userLike));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveKabagProfileOverride(userLike, updates) {
-  try {
-    const key = getKabagOverrideKey(userLike);
-    const existing = getKabagProfileOverride(userLike) || {};
-    localStorage.setItem(key, JSON.stringify({ ...existing, ...updates }));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(() => {
     const stored = storageService.getCurrentUser();
@@ -66,6 +42,7 @@ export function AuthProvider({ children }) {
 
   const [authNotice, setAuthNotice] = useState('');
   const inactivityTimerRef = useRef(null);
+  const lastProfileRefreshRef = useRef(0);
 
   /**
    * Fungsi Logout Aman:
@@ -91,7 +68,9 @@ export function AuthProvider({ children }) {
         'jr_monitoring_current_user_v1',
         'jr_adm_sec',
         'jr_pelayanan_password',
-        'jr_pelayanan_phone'
+        'jr_pelayanan_phone',
+        'jr_read_notification_ids',
+        'jr_retired_officer_emails'
       ].forEach((k) => localStorage.removeItem(k));
     } catch (_) { }
 
@@ -177,10 +156,7 @@ export function AuthProvider({ children }) {
                 ? `PET-${String(me.officer_id).padStart(2, '0')}`
                 : (me.role === 'admin_pelayanan' ? 'PELAYANAN-01' : 'KABAG-01');
             const displayName = me.nama || prev?.profile?.nama || (me.role === 'admin_pelayanan' ? 'Bagian Pelayanan' : me.username);
-
-            const kabagOverride = me.role === 'kabag'
-              ? getKabagProfileOverride({ backendUserId: me.id, id: defaultProfileId, username: me.username })
-              : null;
+            const serverAvatarUrl = me.avatar_url || localOfficer?.avatarUrl || prev?.profile?.avatarUrl || '';
 
             const updated = {
               role: me.role,
@@ -189,24 +165,31 @@ export function AuthProvider({ children }) {
                 id: defaultProfileId,
                 backendUserId: me.id,
                 backendOfficerId: me.officer_id,
-                nama: kabagOverride?.nama || displayName,
+                nama: displayName,
                 username: me.username,
-                jabatan: kabagOverride?.jabatan || me.jabatan || prev?.profile?.jabatan || defaultJabatan,
-                cabang: kabagOverride?.cabang || prev?.profile?.cabang || 'Cabang Utama Riau',
-                wilayah: kabagOverride?.wilayah || me.wilayah || prev?.profile?.wilayah || 'Pekanbaru',
-                email: kabagOverride?.email || resolvedEmail,
-                telepon: kabagOverride?.telepon || resolvedPhone,
-                avatar: prev?.profile?.avatar || (displayName ? displayName.slice(0, 2).toUpperCase() : 'JR')
+                nip: me.nip || (localOfficer?.nip && localOfficer.nip !== '—' ? localOfficer.nip : null) || prev?.profile?.nip || '—',
+                jabatan: me.jabatan || prev?.profile?.jabatan || defaultJabatan,
+                cabang: me.cabang || prev?.profile?.cabang || 'Cabang Utama Riau',
+                wilayah: me.wilayah || prev?.profile?.wilayah || 'Pekanbaru',
+                email: resolvedEmail,
+                telepon: resolvedPhone,
+                avatarUrl: serverAvatarUrl,
+                fotoProfil: serverAvatarUrl,
+                avatar: prev?.profile?.avatar || (displayName ? displayName.slice(0, 2).toUpperCase() : 'JR'),
+                plottingRs: Array.isArray(localOfficer?.plottingRs) && localOfficer.plottingRs.length > 0
+                  ? localOfficer.plottingRs
+                  : (prev?.profile?.plottingRs || [])
               }
             };
             storageService.setCurrentUser(updated);
             return updated;
           });
+          lastProfileRefreshRef.current = Date.now();
           await storageService.syncWithBackend(true);
         }
       } catch (err) {
-        // Jika token ditolak server (401), akhiri sesi
-        if (err.message && err.message.includes('401')) {
+        // Jika token ditolak server (401) atau akun dinonaktifkan (404), akhiri sesi
+        if (err.message && (err.message.includes('401') || err.message.includes('404'))) {
           logout('EXPIRED');
         }
       }
@@ -219,9 +202,70 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!currentUser) return undefined;
 
+    const refreshMyProfileIfNeeded = async () => {
+      if (!api.getAuthToken()) return;
+      if (Date.now() - lastProfileRefreshRef.current < 30000) return;
+      lastProfileRefreshRef.current = Date.now();
+      try {
+        const me = await api.getMe();
+        if (!me || !me.role) return;
+        setCurrentUser((prev) => {
+          if (!prev) return prev;
+          const nextNama = me.nama || prev.profile?.nama;
+          const nextJabatan = me.jabatan || prev.profile?.jabatan;
+          const nextCabang = me.cabang || prev.profile?.cabang;
+          const nextWilayah = me.wilayah || prev.profile?.wilayah;
+          const nextEmail = me.email || prev.profile?.email;
+          const nextTelepon = me.telepon ?? prev.profile?.telepon ?? '';
+          const nextNip = me.nip || prev.profile?.nip || '—';
+          const nextAvatarUrl = me.avatar_url !== undefined && me.avatar_url !== null
+            ? me.avatar_url
+            : (prev.profile?.avatarUrl || '');
+          const unchanged =
+            prev.role === me.role &&
+            prev.profile?.nama === nextNama &&
+            prev.profile?.jabatan === nextJabatan &&
+            prev.profile?.cabang === nextCabang &&
+            prev.profile?.wilayah === nextWilayah &&
+            prev.profile?.email === nextEmail &&
+            prev.profile?.telepon === nextTelepon &&
+            prev.profile?.nip === nextNip &&
+            prev.profile?.avatarUrl === nextAvatarUrl &&
+            prev.profile?.backendOfficerId === me.officer_id;
+          if (unchanged) return prev;
+
+          const updated = {
+            ...prev,
+            role: me.role,
+            profile: {
+              ...prev.profile,
+              backendUserId: me.id,
+              backendOfficerId: me.officer_id,
+              nama: nextNama,
+              nip: nextNip,
+              jabatan: nextJabatan,
+              cabang: nextCabang,
+              wilayah: nextWilayah,
+              email: nextEmail,
+              telepon: nextTelepon,
+              avatarUrl: nextAvatarUrl,
+              fotoProfil: nextAvatarUrl
+            }
+          };
+          storageService.setCurrentUser(updated);
+          return updated;
+        });
+      } catch (err) {
+        if (err?.message && (err.message.includes('401') || err.message.includes('404'))) {
+          logout('EXPIRED');
+        }
+      }
+    };
+
     const triggerLiveSync = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       storageService.syncWithBackend(true).catch(() => { });
+      refreshMyProfileIfNeeded();
     };
 
     const handleVisibility = () => {
@@ -242,7 +286,7 @@ export function AuthProvider({ children }) {
       document.removeEventListener('visibilitychange', handleVisibility);
       clearInterval(intervalId);
     };
-  }, [currentUser?.role, currentUser?.profile?.id]);
+  }, [currentUser?.role, currentUser?.profile?.id, logout]);
 
   // Dengarkan pembaruan data master petugas & plotting RS secara real-time
   useEffect(() => {
@@ -267,6 +311,8 @@ export function AuthProvider({ children }) {
                 wilayah: myOfficer.wilayah || prev.profile?.wilayah,
                 email: (myOfficer.email && myOfficer.email !== '—') ? myOfficer.email : prev.profile?.email,
                 telepon: (myOfficer.telepon && myOfficer.telepon !== '—') ? myOfficer.telepon : prev.profile?.telepon,
+                avatarUrl: myOfficer.avatarUrl || prev.profile?.avatarUrl || '',
+                fotoProfil: myOfficer.fotoProfil || myOfficer.avatarUrl || prev.profile?.fotoProfil || '',
                 plottingRs: Array.isArray(myOfficer.plottingRs) ? myOfficer.plottingRs : prev.profile?.plottingRs
               }
             };
@@ -307,9 +353,15 @@ export function AuthProvider({ children }) {
 
     const allOfficers = storageService.getOfficers();
     const userPrefix = emailLower.split('@')[0];
-    const retiredList = typeof localStorage !== 'undefined'
-      ? JSON.parse(localStorage.getItem('jr_retired_officer_emails') || '[]')
-      : [];
+    let retiredList = [];
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const parsedRetired = JSON.parse(localStorage.getItem('jr_retired_officer_emails') || '[]');
+        if (Array.isArray(parsedRetired)) retiredList = parsedRetired;
+      } catch (_) {
+        retiredList = [];
+      }
+    }
 
     // Validasi: Jangan izinkan masuk menggunakan email lama yang telah diganti
     const isOldReplacedEmail =
@@ -330,6 +382,7 @@ export function AuthProvider({ children }) {
 
     // Autentikasi langsung ke Backend Express + MySQL (backend mencocokkan username, prefix @jasaraharja.co.id, atau email)
     let backendNetworkError = false;
+    let serverErrorMessage = '';
     let authErrorMessage = '';
     let backendRes = null;
     try {
@@ -340,7 +393,11 @@ export function AuthProvider({ children }) {
     } catch (err) {
       const errMsg = err.message || '';
       const errLower = errMsg.toLowerCase();
-      if (
+      if (!err.status || err.status === 502 || err.status === 503 || err.status === 504) {
+        backendNetworkError = true;
+      } else if (err.status >= 500) {
+        serverErrorMessage = errMsg || 'Terjadi gangguan pada server saat memproses login.';
+      } else if (
         errLower.includes('username') ||
         errLower.includes('tidak sesuai') ||
         errLower.includes('salah') ||
@@ -350,7 +407,7 @@ export function AuthProvider({ children }) {
       ) {
         authErrorMessage = errMsg;
       } else {
-        backendNetworkError = true;
+        authErrorMessage = errMsg || 'Email atau kata sandi tidak sesuai.';
       }
     }
 
@@ -398,14 +455,11 @@ export function AuthProvider({ children }) {
 
       const finalId = finalOfficer?.id || defaultId;
       const finalBackendOfficerId = finalOfficer?.backendOfficerId || finalOfficer?.backendId || u.officerId || null;
-      const finalNama = finalOfficer?.nama || displayName;
+      const finalNama = displayName || finalOfficer?.nama;
       const finalPlottingRs = officerPlottingRs.length > 0
         ? officerPlottingRs
         : (Array.isArray(finalOfficer?.plottingRs) ? finalOfficer.plottingRs : []);
-
-      const kabagOverride = u.role === 'kabag'
-        ? getKabagProfileOverride({ backendUserId: u.userId, id: finalId, username: u.username })
-        : null;
+      const serverAvatarUrl = u.avatar_url || finalOfficer?.avatarUrl || '';
 
       const newUser = {
         role: u.role,
@@ -414,14 +468,16 @@ export function AuthProvider({ children }) {
           id: finalId,
           backendUserId: u.userId,
           backendOfficerId: finalBackendOfficerId,
-          nama: kabagOverride?.nama || finalNama,
+          nama: finalNama,
           username: u.username,
           nip: u.nip || finalOfficer?.nip || '—',
-          jabatan: kabagOverride?.jabatan || finalOfficer?.jabatan || defaultJabatan,
-          cabang: kabagOverride?.cabang || 'Cabang Utama Riau',
-          wilayah: kabagOverride?.wilayah || finalOfficer?.wilayah || 'Pekanbaru',
-          email: kabagOverride?.email || u.email || emailLower,
-          telepon: kabagOverride?.telepon || u.telepon || finalOfficer?.telepon || '',
+          jabatan: u.jabatan || finalOfficer?.jabatan || defaultJabatan,
+          cabang: u.cabang || 'Cabang Utama Riau',
+          wilayah: u.wilayah || finalOfficer?.wilayah || 'Pekanbaru',
+          email: u.email || emailLower,
+          telepon: u.telepon || finalOfficer?.telepon || '',
+          avatarUrl: serverAvatarUrl,
+          fotoProfil: serverAvatarUrl,
           avatar: finalOfficer?.avatar || avatar,
           plottingRs: finalPlottingRs
         }
@@ -436,6 +492,14 @@ export function AuthProvider({ children }) {
       } catch (_) { }
 
       return { success: true, role: u.role };
+    }
+
+    // Jika backend mengalami internal server error (HTTP 500)
+    if (serverErrorMessage) {
+      return {
+        success: false,
+        message: serverErrorMessage
+      };
     }
 
     // Jika server backend offline / tidak dapat dijangkau
@@ -453,8 +517,8 @@ export function AuthProvider({ children }) {
   };
 
   /**
-   * Mengubah nomor telepon kontak akun (Kabag maupun Petugas)
-   * Menyimpan ke state, penyimpanan profil lokal, dan backend officers
+   * Mengubah nomor telepon kontak akun (Kabag, Pelayanan, maupun Petugas)
+   * Tersimpan permanen ke MySQL via PATCH /api/auth/profile agar sinkron lintas perangkat.
    */
   const updatePhoneNumber = async (newPhone) => {
     if (!currentUser) throw new Error('Pengguna belum terautentikasi.');
@@ -470,46 +534,24 @@ export function AuthProvider({ children }) {
       throw new Error('Nomor HP harus diawali dengan 08 atau 628.');
     }
 
-    if (currentUser.role === 'kabag') {
-      saveKabagProfileOverride(currentUser.profile, { telepon: cleanPhone });
-      const updatedUser = {
-        ...currentUser,
-        profile: {
-          ...currentUser.profile,
-          telepon: cleanPhone
-        }
-      };
-      setCurrentUser(updatedUser);
-      storageService.setCurrentUser(updatedUser);
-      return { success: true };
-    }
-
-    if (currentUser.role !== 'petugas') {
-      throw new Error('Perubahan nomor telepon akun manajemen belum tersedia pada server.');
-    }
-
-    const officerId = currentUser.profile?.id || 'PET-01';
-    const backendOffId = currentUser.profile?.backendOfficerId || Number(String(officerId).replace(/\D/g, ''));
-    if (!backendOffId || Number.isNaN(backendOffId)) {
-      throw new Error('ID petugas server tidak ditemukan.');
-    }
-
-    // Simpan ke tabel officers MySQL lebih dulu; error server dipropagasikan agar UI tidak tampil sukses palsu
-    await api.updateOfficer(backendOffId, { telepon: cleanPhone });
+    const updatedServerProfile = await api.updateMyProfile({ telepon: cleanPhone });
+    const resolvedPhone = updatedServerProfile?.telepon || cleanPhone;
 
     const updatedUser = {
       ...currentUser,
       profile: {
         ...currentUser.profile,
-        telepon: cleanPhone
+        telepon: resolvedPhone
       }
     };
     setCurrentUser(updatedUser);
     storageService.setCurrentUser(updatedUser);
-    storageService.updateOfficer(officerId, { telepon: cleanPhone });
 
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new Event('jr_officers_updated'));
+    if (currentUser.role === 'petugas' && currentUser.profile?.id) {
+      storageService.updateOfficer(currentUser.profile.id, { telepon: resolvedPhone });
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new Event('jr_officers_updated'));
+      }
     }
 
     return { success: true };
@@ -547,8 +589,8 @@ export function AuthProvider({ children }) {
   };
 
   const updateKabagProfile = async (updates) => {
-    if (!currentUser || currentUser.role !== 'kabag') {
-      throw new Error('Hanya akun Kepala Bagian yang dapat mengubah profil ini.');
+    if (!currentUser || !['kabag', 'admin_pelayanan', 'super_admin'].includes(currentUser.role)) {
+      throw new Error('Hanya akun manajemen yang dapat mengubah profil ini.');
     }
 
     const cleanUpdates = {
@@ -580,19 +622,65 @@ export function AuthProvider({ children }) {
       cleanUpdates.telepon = cleanPhone;
     }
 
-    saveKabagProfileOverride(currentUser.profile, cleanUpdates);
+    const updatedServerProfile = await api.updateMyProfile(cleanUpdates);
 
     const updatedUser = {
       ...currentUser,
       profile: {
         ...currentUser.profile,
-        ...cleanUpdates
+        nama: updatedServerProfile?.nama || cleanUpdates.nama,
+        jabatan: updatedServerProfile?.jabatan || cleanUpdates.jabatan,
+        cabang: updatedServerProfile?.cabang || cleanUpdates.cabang,
+        wilayah: updatedServerProfile?.wilayah || cleanUpdates.wilayah,
+        email: updatedServerProfile?.email || cleanUpdates.email,
+        telepon: updatedServerProfile?.telepon ?? cleanUpdates.telepon ?? currentUser.profile?.telepon
       }
     };
     setCurrentUser(updatedUser);
     storageService.setCurrentUser(updatedUser);
 
     return { success: true };
+  };
+
+  const updateProfilePhoto = async (file) => {
+    if (!currentUser) throw new Error('Pengguna belum terautentikasi.');
+    if (!file) throw new Error('File foto profil tidak ditemukan.');
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error('Ukuran foto maksimal 5 MB.');
+    }
+
+    const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
+    if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/')) {
+      throw new Error('Format foto tidak didukung atau file rusak. Gunakan foto JPG, PNG, atau WebP.');
+    }
+
+    const uploadFile = dataUrlToFile(dataUrl, 'avatar.webp');
+    if (!uploadFile) {
+      throw new Error('Gagal memproses file foto profil untuk diunggah.');
+    }
+
+    const res = await api.uploadMyAvatar(uploadFile);
+    const serverAvatarUrl = res?.avatar_url;
+    if (!serverAvatarUrl) {
+      throw new Error('Server tidak mengembalikan URL foto profil.');
+    }
+
+    const updatedUser = {
+      ...currentUser,
+      profile: {
+        ...currentUser.profile,
+        avatarUrl: serverAvatarUrl,
+        fotoProfil: serverAvatarUrl
+      }
+    };
+    setCurrentUser(updatedUser);
+    storageService.setCurrentUser(updatedUser);
+
+    if (currentUser.role === 'petugas') {
+      storageService.syncWithBackend(true).catch(() => {});
+    }
+
+    return { success: true, avatarUrl: serverAvatarUrl };
   };
 
   return (
@@ -605,6 +693,7 @@ export function AuthProvider({ children }) {
         clearAuthNotice,
         updatePhoneNumber,
         updateKabagProfile,
+        updateProfilePhoto,
         updatePassword,
         isAuthenticated: !!currentUser,
         isPetugas: currentUser?.role === 'petugas',

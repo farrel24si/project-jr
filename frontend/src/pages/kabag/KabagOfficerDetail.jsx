@@ -35,6 +35,7 @@ import ConditionBadge from '../../components/common/ConditionBadge';
 import AuthenticatedImage from '../../components/common/AuthenticatedImage';
 import SortableHeader from '../../components/common/SortableHeader';
 import { getReferralPerspectiveInfo } from '../../utils/referralUtils';
+import { isActualPhysicalVisit } from '../../utils/monitoringStatus';
 import { getRealVisitPhoto } from '../../utils/realPhotos';
 import { formatDateIndo as formatIndoDate, formatDateTimeIndo as formatIndoDateTime, parseDateSafe } from '../../utils/dateUtils';
 
@@ -66,11 +67,7 @@ export default function KabagOfficerDetail() {
   const [activeVisitIndex, setActiveVisitIndex] = useState(0);
 
   const filterValidOfficers = (list) => {
-    const DUMMY_FILTER = ['citra dewi', 'budi santoso', 'eko prasetyo', 'doni setiawan', 'maya anggraini', 'hendra pratama', 'siti nurhaliza', 'dimas anggara', 'ahmad fauzi', 'adi putra'];
-    return (list || []).filter((o) => {
-      const lower = (o.nama || '').toLowerCase();
-      return !DUMMY_FILTER.some((d) => lower.includes(d));
-    });
+    return (list || []).filter((o) => Boolean((o.nama || '').trim()));
   };
 
   const loadData = () => {
@@ -92,7 +89,17 @@ export default function KabagOfficerDetail() {
   // 1. Ambil Profil Petugas
   const officer = useMemo(() => {
     if (!officers.length) return null;
-    return officers.find((o) => String(o.id) === String(id) || o.nama.toLowerCase().includes((id || '').toLowerCase())) || officers[0] || null;
+    const rawId = String(id || '').trim();
+    const rawIdLower = rawId.toLowerCase();
+    return (
+      officers.find(
+        (o) =>
+          String(o.id) === rawId ||
+          String(o.backendOfficerId || '') === rawId ||
+          String(o.backendId || '') === rawId ||
+          (o.nama || '').trim().toLowerCase() === rawIdLower
+      ) || null
+    );
   }, [officers, id]);
 
   // 2. Filter Korban yang Ditugaskan ke Petugas Ini Sesuai Periode
@@ -164,13 +171,25 @@ export default function KabagOfficerDetail() {
             tanggalKunjunganAktual: actTime,
             kondisiKorban: v.kunjunganPertama.kondisiKorban || v.kondisiTerakhir || 'Masih Dirawat',
             hasilKunjungan: v.kunjunganPertama.hasilKunjungan || 'Kunjungan fisik perdana ke pasien di rumah sakit telah selesai dilaksanakan.',
-            checklist: [
-              { label: 'Verifikasi identitas korban & kesesuaian berkas NIK/KK', done: true },
-              { label: 'Konfirmasi keabsahan surat jaminan Jasa Raharja di RS', done: true },
-              { label: 'Observasi perkembangan kondisi fisik & tindakan medis pasien', done: true },
-              { label: 'Koordinasi dengan bagian penagihan / administrasi kasir RS', done: true },
-              { label: 'Penyerahan formulir santunan dan edukasi hak biaya rawat', done: true }
-            ],
+            checklist: Array.isArray(v.kunjunganPertama.checklist)
+              ? v.kunjunganPertama.checklist.map((item) =>
+                  typeof item === 'string'
+                    ? { label: item, done: true }
+                    : { label: item?.label || item?.item || String(item || ''), done: Boolean(item?.done ?? item?.checked ?? true) }
+                )
+              : (Array.isArray(v.kunjunganPertama.checklistTindakan) && v.kunjunganPertama.checklistTindakan.length > 0
+                ? v.kunjunganPertama.checklistTindakan.map((item) => ({ label: String(item), done: true }))
+                : [
+                    ...(typeof v.kunjunganPertama.cek_komunikasi_keluarga === 'boolean'
+                      ? [{ label: 'Komunikasi dengan keluarga / pendamping korban', done: v.kunjunganPertama.cek_komunikasi_keluarga }]
+                      : []),
+                    ...(typeof v.kunjunganPertama.cek_edukasi_santunan === 'boolean'
+                      ? [{ label: 'Edukasi hak santunan Jasa Raharja', done: v.kunjunganPertama.cek_edukasi_santunan }]
+                      : []),
+                    ...(typeof v.kunjunganPertama.cek_arahan_lp === 'boolean'
+                      ? [{ label: 'Arahan pengurusan Laporan Polisi (LP)', done: v.kunjunganPertama.cek_arahan_lp }]
+                      : [])
+                  ]),
             catatanTindakLanjut: v.kunjunganPertama.tindakLanjut || v.tindakLanjut || 'Tetap pantau perkembangan perawatan berkala maksimal 3 hari sekali.',
             fotoUrl: v.kunjunganPertama.fotoUrl || null,
             latitude: v.kunjunganPertama.latitude || null,
@@ -185,7 +204,7 @@ export default function KabagOfficerDetail() {
       // Kunjungan Lanjutan
       const acts = v.riwayatAktivitas || v.riwayatKunjungan || [];
       const sortedActs = [...acts]
-        .filter((a) => a && a.statusKunjungan !== 'Menunggu' && a.id !== v.kunjunganPertama?.id && a.jenisAktivitas !== 'Kunjungan Pertama')
+        .filter((a) => isActualPhysicalVisit(a) && !a.isReactivationLog && a.id !== v.kunjunganPertama?.id && a.jenisAktivitas !== 'Kunjungan Pertama')
         .sort((a, b) => new Date(a.tanggal || a.tanggalKunjungan).getTime() - new Date(b.tanggal || b.tanggalKunjungan).getTime());
 
       let prevVisitTime = v.kunjunganPertama?.tanggalKunjungan
@@ -225,11 +244,25 @@ export default function KabagOfficerDetail() {
             tanggalKunjunganAktual: actTime,
             kondisiKorban: act.kondisiKorban || act.kondisi || v.kondisiTerakhir || 'Masih Dirawat',
             hasilKunjungan: act.hasilKunjungan || act.hasilPemantauan || 'Pemantauan perkembangan pasien rawat inap berkala.',
-            checklist: [
-              { label: 'Konfirmasi kondisi fisik terkini pasien dengan perawat jaga', done: true },
-              { label: 'Pengecekan estimasi rincian biaya pengobatan & plafon santunan', done: true },
-              { label: 'Koordinasi rencana tindakan medis lanjutan atau rencana pulang', done: true }
-            ],
+            checklist: Array.isArray(act.checklist)
+              ? act.checklist.map((item) =>
+                  typeof item === 'string'
+                    ? { label: item, done: true }
+                    : { label: item?.label || item?.item || String(item || ''), done: Boolean(item?.done ?? item?.checked ?? true) }
+                )
+              : (Array.isArray(act.checklistTindakan) && act.checklistTindakan.length > 0
+                ? act.checklistTindakan.map((item) => ({ label: String(item), done: true }))
+                : [
+                    ...(typeof act.cek_komunikasi_keluarga === 'boolean'
+                      ? [{ label: 'Komunikasi dengan keluarga / pendamping korban', done: act.cek_komunikasi_keluarga }]
+                      : []),
+                    ...(typeof act.cek_edukasi_santunan === 'boolean'
+                      ? [{ label: 'Edukasi hak santunan Jasa Raharja', done: act.cek_edukasi_santunan }]
+                      : []),
+                    ...(typeof act.cek_arahan_lp === 'boolean'
+                      ? [{ label: 'Arahan pengurusan Laporan Polisi (LP)', done: act.cek_arahan_lp }]
+                      : [])
+                  ]),
             catatanTindakLanjut: act.catatanTindakLanjut || act.tindakLanjut || v.tindakLanjut || 'Lanjutkan pemantauan berkala 3 hari berikutnya.',
             fotoUrl: act.fotoUrl || null,
             latitude: act.latitude || null,

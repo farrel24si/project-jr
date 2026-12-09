@@ -5,6 +5,7 @@ import { storageService } from '../../services/storageService';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { isValidCoordPair } from '../../utils/geoUtils';
+import { isSameHospital } from '../../utils/referralUtils';
 import CameraCapture from './CameraCapture';
 import GpsCapture from './GpsCapture';
 import PatientTransitionModal from './PatientTransitionModal';
@@ -170,15 +171,12 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
       return loggedInOfficer || officerProfile;
     }
     const allOfficers = storageService.getOfficers();
-    const caseRs = (formData.rumahSakit || '').trim().toLowerCase();
+    const caseRs = (formData.rumahSakit || '').trim();
     return allOfficers.find(
       (o) =>
         o.status !== 'Nonaktif' &&
         Array.isArray(o.plottingRs) &&
-        o.plottingRs.some((rs) => {
-          const r1 = (rs || '').trim().toLowerCase();
-          return r1 === caseRs || (caseRs.length >= 4 && (r1.includes(caseRs) || caseRs.includes(r1)));
-        })
+        o.plottingRs.some((rs) => isSameHospital(rs, caseRs))
     );
   }, [formData.rumahSakit, currentUser, loggedInOfficer, officerProfile]);
 
@@ -575,7 +573,9 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
         };
       }
 
-      // Jika korban sudah terdaftar (berdasarkan NIK atau konfirmasi), masukkan ke data korban yang sama sebagai Episode Perawatan baru / lanjutan!
+      // Jika korban sudah terdaftar (berdasarkan NIK atau konfirmasi):
+      // - Untuk data lokal (RS petugas sendiri), sambungkan sebagai Episode Perawatan baru via confirmRawatLanjutan.
+      // - Untuk hasil lookup NIK lintas-RS (isRemoteLookupOnly), buat kasus episode baru di RS ini ke MySQL agar tersambung otomatis berdasarkan NIK!
       if (existingTarget) {
         if (existingTarget.kondisiTerakhir === 'Meninggal Dunia' || existingTarget.tanggalMeninggal) {
           setValidationError(`Korban ${existingTarget.nama} (NIK: ${existingTarget.nik}) sudah tercatat berstatus Selesai MD (Meninggal Dunia).`);
@@ -583,35 +583,36 @@ export default function FormInputKorbanModal({ isOpen, onClose, onVictimCreated 
           return;
         }
 
-        const targetRs = formData.rumahSakit.trim();
-        const isSameHosp = targetRs.toLowerCase() === String(existingTarget.rumahSakit || '').trim().toLowerCase();
-        let updatedVictim = existingTarget;
+        if (!existingTarget.isRemoteLookupOnly) {
+          const targetRs = formData.rumahSakit.trim();
+          const isSameHosp = isSameHospital(targetRs, existingTarget.rumahSakit);
+          let updatedVictim = existingTarget;
 
-        // Jika berpindah RS tanpa proses rujukan atau kembali berobat setelah pulang, buat Episode Perawatan baru (BUKAN rujukan)
-        if (existingTarget.isDischarged || !isSameHosp) {
-          updatedVictim = storageService.confirmRawatLanjutan(existingTarget.id, {
-            rumahSakit: targetRs,
-            tanggalMasuk: formData.tanggalMasukRs,
-            catatan: formData.keteranganTambahan?.trim() || (isSameHosp
-              ? `Pasien kembali berobat di ${targetRs}.`
-              : `Pasien menjalani perawatan baru di ${targetRs} (sebelumnya dirawat di ${existingTarget.rumahSakit}).`),
-            isSameHospital: isSameHosp
-          }) || updatedVictim;
-        }
+          if (existingTarget.isDischarged || !isSameHosp) {
+            updatedVictim = await storageService.confirmRawatLanjutan(existingTarget.id, {
+              rumahSakit: targetRs,
+              tanggalMasuk: formData.tanggalMasukRs,
+              catatan: formData.keteranganTambahan?.trim() || (isSameHosp
+                ? `Pasien kembali berobat di ${targetRs}.`
+                : `Pasien menjalani perawatan baru di ${targetRs} (sebelumnya dirawat di ${existingTarget.rumahSakit}).`),
+              isSameHospital: isSameHosp
+            }) || updatedVictim;
+          }
 
-        if (initialVisitPayload) {
-          updatedVictim = await storageService.addMonitoring(existingTarget.id, initialVisitPayload) || updatedVictim;
-        }
+          if (initialVisitPayload) {
+            updatedVictim = await storageService.addMonitoring(updatedVictim?.id || existingTarget.id, initialVisitPayload) || updatedVictim;
+          }
 
-        setIsSubmitting(false);
-        setPhotoData(null);
-        setGpsData(null);
-        if (onVictimCreated) {
-          onVictimCreated(updatedVictim);
+          setIsSubmitting(false);
+          setPhotoData(null);
+          setGpsData(null);
+          if (onVictimCreated) {
+            onVictimCreated(updatedVictim);
+          }
+          onClose();
+          navigate(`/petugas/korban/${updatedVictim?.id || existingTarget.id}`);
+          return;
         }
-        onClose();
-        navigate(`/petugas/korban/${existingTarget.id}`);
-        return;
       }
 
       const parsedUsia =

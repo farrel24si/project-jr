@@ -122,8 +122,10 @@ export default function PetugasVictimList() {
       const activeVicId = sessionStorage.getItem('jr_active_monitoring_victim_id');
       if (activeVicId && victims.length > 0 && !selectedVictimForMonitoring) {
         const found = victims.find((v) => String(v.id) === String(activeVicId) || String(v.caseId) === String(activeVicId));
-        if (found) {
+        if (found && !isVictimFinished(found)) {
           setSelectedVictimForMonitoring(found);
+        } else {
+          sessionStorage.removeItem('jr_active_monitoring_victim_id');
         }
       }
     } catch (e) { }

@@ -92,8 +92,8 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   ```
 - **Catatan Frontend**:
   - Simpan `token` di Secure Storage / Cookie / Memory state.
-  - Field `username` menerima **tiga bentuk**: username (`andi`), email kedinasan (`andi@jasaraharja.co.id`, dicocokkan ke `officers.email`), atau prefix email (`andi`).
-  - Objek `user` pada response login juga memuat `email`, `telepon`, dan `nip` (bernilai `null` untuk akun tanpa data petugas, misalnya Kabag).
+  - Field `username` menerima **empat bentuk**: username (`andi`), email kedinasan petugas (`officers.email`), email akun (`users.email`), atau prefix email (`andi`).
+  - Objek `user` pada response login juga memuat `email`, `telepon`, `nip`, `jabatan`, `cabang`, `wilayah`, dan `avatar_url`.
   - **Rate limit:** lebih dari 15 login gagal dalam 15 menit dari IP yang sama dibalas `429` dengan pesan `Terlalu banyak percobaan login gagal. Silakan coba lagi beberapa saat.` Percobaan yang berhasil mereset hitungan.
   - `username` dan `password` wajib bertipe string; tipe lain dibalas `400`.
   - Role yang tersedia: `'kabag'` (monitoring global seluruh kasus, audit *read-only* master data, serta override petugas rujukan), `'admin_pelayanan'` (monitoring global seluruh kasus, edit biodata korban, override petugas rujukan, serta CRUD penuh master data RS/petugas/plotting/user), dan `'petugas'` (akses tugas lapangan sesuai plotting RS).
@@ -113,10 +113,12 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
       "officer_id": 1,
       "nama": "Andi Pratama",
       "jabatan": "Petugas",
+      "cabang": "Cabang Utama Riau",
       "wilayah": "Pekanbaru",
       "nip": "19930512 201902 1 004",
       "telepon": "081234567890",
-      "email": "andi@jasaraharja.co.id"
+      "email": "andi@jasaraharja.co.id",
+      "avatar_url": "/uploads/avatars/AVATAR_U2_17337100001234.webp"
     }
   }
   ```
@@ -125,9 +127,28 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 
 ### 2.3 Logout
 - **Method / Endpoint**: `POST /auth/logout`
-- **Auth**: Bearer Token
+- **Auth**: Publik / Stateless (tanpa wajib Bearer Token)
 - **Response 200 OK**: `{ "success": true, "message": "Logout berhasil." }`
 - **Catatan**: JWT bersifat stateless, jadi endpoint ini tidak mencabut token di server. Frontend tetap wajib menghapus token lokal. Endpoint ada agar pemanggilan logout dari frontend tidak berujung `404`.
+
+---
+
+### 2.4 Update Profil Akun Aktif (`PATCH /auth/profile`)
+- **Method / Endpoint**: `PATCH /auth/profile`
+- **Auth**: Bearer Token (`kabag`, `admin_pelayanan`, atau `petugas`)
+- **Aturan Role**:
+  - Role `kabag` & `admin_pelayanan`: dapat memperbarui `nama`, `jabatan`, `cabang`, `wilayah`, `email`, dan `telepon` (tersimpan ke kolom `users.*`, dan ikut menyinkronkan `officers` bila akun tertaut).
+  - Role `petugas`: **hanya** dapat memperbarui `telepon` (`403` jika mengirim field selain `telepon`).
+- **Response 200 OK**: `{ "success": true, "message": "Profil berhasil diperbarui.", "data": { ...profilTerbaru } }`
+
+---
+
+### 2.5 Unggah Foto Profil (`POST /auth/avatar`)
+- **Method / Endpoint**: `POST /auth/avatar`
+- **Auth**: Bearer Token
+- **Content-Type**: `multipart/form-data` (field `avatar`: JPG, PNG, atau WebP maksimal **2 MB**; *magic bytes* diverifikasi).
+- **Behavior**: Menyimpan file ke `uploads/avatars/AVATAR_U<userId>_<ts>.<ext>`, memperbarui `users.avatar_url` (dan `officers.avatar_url` bila tertaut), serta menghapus file avatar lama.
+- **Response 200 OK**: `{ "success": true, "message": "Foto profil berhasil diperbarui.", "data": { "avatar_url": "/uploads/avatars/..." } }`
 
 ---
 
@@ -320,21 +341,18 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
     "tgl_gl": "12/11/2026"
   }
   ```
-  Field baru (Fase 1 GL, semuanya opsional):
-  - `status_keterjaminan`: `'Belum Dikonfirmasi'` / `'Terjamin JR'`.
-    Bila dikosongkan, backend memetakan otomatis dari `jenis_laka`:
-    `Tidak Tunggal` → `Terjamin JR`; lainnya (termasuk `Tunggal`) → `Belum Dikonfirmasi` (Kabag yang mengonfirmasi). Sistem ini khusus Jasa Raharja — tidak ada status BPJS.
-  - `no_gl` (maks 50 karakter), `tgl_gl` (format `DD/MM/YYYY`, tersimpan kanonis).
+  Field opsional terkait GL:
+  - `status_keterjaminan`: default `'Belum Dikonfirmasi'` (tidak ada pemetaan otomatis menjadi `'Terjamin JR'` dari `jenis_laka`).
+  - `no_gl` (maks 50 karakter), `tgl_gl` (format `DD/MM/YYYY` atau `YYYY-MM-DD`, tersimpan kanonis `DD/MM/YYYY`).
 - **Aturan Bisnis & Validasi**:
-  1. `hospital_id` dan `nama_korban` wajib diisi (`400 Bad Request` bila kosong).
+  1. `hospital_id` dan `nama_korban` (maks 150 karakter) wajib diisi (`400` bila kosong, `422` bila melebihi panjang maksimum).
   2. `hospital_id` harus ada dan berstatus aktif (`404 Not Found` bila tidak aktif/tidak ada).
-  3. Field opsional divalidasi: `nik` 16 digit angka, `jenis_kelamin` (`'Laki-laki'` / `'Perempuan'`), `jenis_laka` (`'Tunggal'` / `'Tidak Tunggal'` / `'Belum Diketahui'`), `status_kondisi` sesuai daftar status valid (`422 Unprocessable Entity` bila tidak cocok).
-  4. Role `kabag`: Sistem otomatis memilih petugas yang di-plotting untuk RS tersebut (prioritas `is_primary`, lalu beban kasus aktif terkecil). Jika RS belum di-plotting, kasus tetap dibuat dengan `assigned_officer_id = null`.
-  5. **Khusus `jenis_laka: 'Tunggal'`:** laporan disimpan sebagai arsip dengan `status_pemantauan: 'Diarsipkan'`, `assigned_officer_id: null`, dan `visit: null`. Backend tidak menjadwalkan kunjungan, SLA, atau notifikasi tugas. Arsip hanya terlihat untuk Kabag, bukan daftar tugas petugas.
-  6. Role `petugas`: Petugas HANYA boleh menginput untuk RS yang aktif di-plotting ke dirinya (`403 Forbidden` jika RS di luar plotting tugasnya). Untuk selain laka tunggal, kasus otomatis di-assign ke petugas penginput.
-  7. Field `assigned_officer_id` atau `officer_id` pada request body diabaikan untuk mencegah eskalasi wewenang.
-  8. Untuk selain laka tunggal, backend otomatis membuat nomor tiket unik `JR-XXXXXX` dan menjadwalkan visit ke-1 dengan batas SLA 72 jam ke depan dalam 1 transaksi database.
-  9. `tgl_laka`, `tgl_masuk`, dan `tgl_gl` pada `POST /cases` menerima `DD/MM/YYYY` **atau** string ISO datetime (`YYYY-MM-DDTHH:mm...`, misalnya dari `<input type="datetime-local">`). Backend menyimpannya sebagai `DD/MM/YYYY`, bagian jam dibuang, dan tanggal dihitung dalam zona waktu server. `YYYY-MM-DD` tanpa jam tetap ditolak `422`. `PATCH /cases/:id/keterjaminan` tetap hanya menerima `DD/MM/YYYY`.
+  3. Field opsional divalidasi: `nik` 16 digit angka, `umur` 0–150, `jenis_kelamin` (`'Laki-laki'` / `'Perempuan'`), `jenis_laka` teks bebas maks 150 karakter (default `'Belum Diketahui'`), `ruangan_rs` maks 150, `nomor_laporan` maks 100, `telepon_korban` maks 30, dan `status_kondisi` sesuai daftar status valid (`422` bila tidak cocok).
+  4. Role `kabag` dan `admin_pelayanan`: Sistem otomatis memilih petugas yang di-plotting untuk RS tersebut (prioritas `is_primary`, lalu beban kasus aktif terkecil). Jika RS belum di-plotting, kasus tetap dibuat dengan `assigned_officer_id = null`.
+  5. Role `petugas`: Petugas HANYA boleh menginput untuk RS yang aktif di-plotting ke dirinya (`403 Forbidden` jika RS di luar plotting tugasnya), dan kasus otomatis di-assign ke petugas penginput.
+  6. Field `assigned_officer_id` atau `officer_id` pada request body diabaikan untuk mencegah eskalasi wewenang.
+  7. Seluruh laporan baru (termasuk `Tunggal`) masuk pemantauan aktif (`status_pemantauan = 'Belum Dikunjungi'`), dibuatkan nomor tiket unik `JR-XXXXXX`, dan dijadwalkan visit ke-1 dengan batas SLA 72 jam ke depan dalam 1 transaksi database.
+  8. `tgl_laka`, `tgl_masuk`, dan `tgl_gl` menerima `DD/MM/YYYY`, `YYYY-MM-DD`, atau ISO datetime (`YYYY-MM-DDTHH:mm...`), dan disimpan kanonis sebagai `DD/MM/YYYY`.
 - **Response 201 Created**:
   ```json
   {
@@ -384,7 +402,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 
 ### 3.4 Update Keterjaminan & GL Kasus
 - **Method / Endpoint**: `PATCH /cases/:id/keterjaminan`
-- **Auth**: Bearer Token (Role `kabag` atau `petugas`)
+- **Auth**: Bearer Token (Role `kabag`, `admin_pelayanan`, atau `petugas`)
 - **Request Body**:
   ```json
   {
@@ -397,7 +415,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   1. `status_keterjaminan` wajib dan harus salah satu: `'Belum Dikonfirmasi'`, `'Terjamin JR'` (`422` bila tidak; `'Dialihkan ke BPJS'` sudah tidak valid).
   2. `no_gl` opsional, maks 50 karakter; kirim `null` untuk mengosongkan. `tgl_gl` opsional format `DD/MM/YYYY` (tersimpan kanonis); format salah `422`.
   3. Field yang tidak dikirim tidak berubah (partial update).
-  4. Petugas hanya boleh update kasus miliknya (`403` bila bukan assignee); Kabag bebas. Kasus tidak ada `404`.
+  4. Petugas hanya boleh update kasus miliknya (`403` bila bukan assignee); `kabag` dan `admin_pelayanan` bebas. Kasus tidak ada `404`.
 - **Response 200 OK**:
   ```json
   {
@@ -437,6 +455,22 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   1. Hanya memperbarui kolom utama pada tabel `cases` (`lokasi_kejadian` di payload dipetakan ke kolom `kronologi`; `usia` dipetakan ke `umur`).
   2. `tgl_laka` dan `tgl_masuk` mendukung format `DD/MM/YYYY` maupun `YYYY-MM-DD` / ISO (disimpan kanonis `DD/MM/YYYY`).
   3. Petugas hanya boleh mengubah kasus yang ter-assign kepadanya (`403` jika bukan assignee); `kabag` bersifat *read-only* (`403`); `admin_pelayanan` boleh mengubah seluruh kasus.
+
+---
+
+### 3.6 Aktivasi Pemantauan Kembali — Rawat Lanjutan (`POST /cases/:id/reactivate`)
+- **Method / Endpoint**: `POST /cases/:id/reactivate`
+- **Auth**: Bearer Token (Role `petugas` atau `admin_pelayanan`)
+- **Request Body**: `{ "hospital_id": 1, "rumah_sakit": "RS Syafira Pekanbaru", "tanggal_masuk": "2026-12-09", "catatan": "Pasien kembali dirawat lanjutan" }`
+- **Behavior**: Mengaktifkan kembali kasus yang sudah pulang ke status `Rawat Inap` / `Belum Dikunjungi`, mencatat log `[AKTIVASI_ULANG]` pada `visits` (tanpa menghitung sebagai kunjungan fisik SLA), dan menjadwalkan kunjungan baru (+72 jam). Menolak kasus `Meninggal Dunia` (`422`).
+
+---
+
+### 3.7 Perbarui Tanggal & Jam Meninggal Dunia (`PATCH /cases/:id/md-time`)
+- **Method / Endpoint**: `PATCH /cases/:id/md-time`
+- **Auth**: Bearer Token (Role `admin_pelayanan`, atau `petugas` assignee)
+- **Request Body**: `{ "tanggal_meninggal": "2026-12-08", "jam_meninggal": "14:30", "dicatat_oleh": "Siti Petugas" }`
+- **Behavior**: Memvalidasi format `YYYY-MM-DD` dan `HH:mm` (tidak boleh di masa depan, `422`), memperbarui marker `[MD] Tanggal: ... | Jam: ... | Dicatat Oleh: ...` pada catatan kunjungan terakhir di MySQL, dan memastikan kasus berstatus `Meninggal Dunia` / `Selesai Dipantau`.
 
 ---
 
@@ -533,7 +567,7 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 - **Aturan**:
   1. Hanya mengubah `cases.assigned_officer_id` dan `case_referrals.new_officer_id`; field lain diabaikan.
   2. `officer_id` wajib berupa ID valid dan petugas harus punya plotting aktif (`officer_hospitals.is_active = 1`) di RS tujuan rujukan (`422` bila tidak).
-  3. `previous_officer_id` di riwayat tetap menyimpan petugas asal. Petugas baru yang dipilih akan menerima notifikasi DM WhatsApp otomatis untuk kunjungan aktif pada RS tujuan.
+  3. `previous_officer_id` di riwayat tetap menyimpan petugas asal. Hanya rujukan yang berstatus `'Aktif'` dan sesuai RS kasus saat ini (serta kasus belum selesai) yang dapat di-override (`422` bila rujukan lama/kasus sudah selesai). Petugas baru yang dipilih akan menerima notifikasi DM WhatsApp otomatis.
 - **Response 200 OK**:
   ```json
   {
@@ -546,13 +580,13 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
     }
   }
   ```
-- **Error**: `401` tanpa token, `403` bukan kabag, `404` kasus/rujukan tidak ada, `422` plotting tidak valid.
+- **Error**: `401` tanpa token, `403` bukan `kabag`/`admin_pelayanan`, `404` kasus/rujukan tidak ada, `422` plotting/rujukan tidak valid.
 
-### 4.3 Ambil Foto Bukti Kunjungan
-- **Method / Endpoint**: `GET /uploads/:filename` (nilai `foto_bukti_url` dari detail visit)
-- **Auth**: Bearer Token. `kabag` dan `admin_pelayanan` boleh membuka semua bukti; `petugas` hanya bukti pada kasus yang ter-assign kepadanya, kasus yang pernah dirujuk/dikunjunginya, atau episode NIK yang sama.
+### 4.3 Ambil Foto Bukti Kunjungan & Foto Profil
+- **Bukti Kunjungan**: `GET /uploads/:filename` (nilai `foto_bukti_url` dari detail visit). `kabag` dan `admin_pelayanan` boleh membuka semua bukti; `petugas` hanya bukti pada kasus yang ter-assign kepadanya, kasus yang pernah dirujuk/dikunjunginya, atau episode NIK yang sama.
+- **Foto Profil User/Petugas**: `GET /uploads/avatars/:filename` (nilai `avatar_url`). Dapat diakses oleh seluruh akun terautentikasi (dibutuhkan untuk menampilkan avatar petugas di direktori/detail serta foto profil akun sendiri).
 - **Frontend**: Fetch sebagai `blob` dengan header `Authorization`, lalu gunakan object URL untuk pratinjau. URL tidak dapat langsung dipakai pada atribut `<img>` karena browser tidak mengirim Bearer token secara otomatis.
-- **Error**: `401` tanpa token, `403` bukan pemilik tugas/kabag/admin_pelayanan, `404` data atau file bukti tidak ada.
+- **Error**: `401` tanpa token, `403` bukan pemilik tugas/kabag/admin_pelayanan, `404` data atau file tidak ada.
 
 ---
 
@@ -570,7 +604,7 @@ Semua endpoint berikut memerlukan Bearer Token. Endpoint `GET` rumah sakit/petug
 - `GET /officers` -> Default petugas aktif; `kabag` dan `admin_pelayanan` dapat memakai `?include_inactive=true`. Respons berisi data petugas ditambah `username`, `role`, `akun_aktif` bila akun tertaut.
 - `GET /officers/:id` -> Detail petugas (login; dapat membaca data petugas nonaktif), `404` bila tidak ada.
 - `POST /officers` -> `admin_pelayanan`. Body wajib `nama`; opsional `nip`, `jabatan`, `telepon`, `email`, `wilayah`. `201`; `409` NIP/email duplikat.
-- `PUT /officers/:id` -> `admin_pelayanan`. Partial update field petugas dan/atau boolean `is_active`. Menonaktifkan maupun mengaktifkan kembali petugas otomatis menyinkronkan status `users.is_active` pada akun tertaut. `200` atau `404`. **Petugas juga boleh memanggil endpoint ini untuk profil dirinya sendiri** (misalnya `telepon`), tetapi tidak boleh mengirim `is_active` dan tidak boleh mengubah petugas lain (`403`).
+- `PUT /officers/:id` -> `admin_pelayanan`. Partial update field petugas dan/atau boolean `is_active`, sekaligus menyinkronkan perubahan field profil & status aktif ke tabel `users` tertaut. `200` atau `404`. **Petugas hanya boleh memanggil endpoint ini untuk mengubah `telepon` dirinya sendiri** (`403` jika mengirim field selain `telepon` atau menyentuh petugas lain).
 - `DELETE /officers/:id` -> `admin_pelayanan`. Soft-delete petugas dan menonaktifkan akun tertaut. `200` atau `404`.
 
 ### 5.3 Plotting Penugasan Petugas ke RS (`/officers/:id/hospitals`)
@@ -588,7 +622,7 @@ Endpoint `GET` dapat diakses oleh `kabag` dan `admin_pelayanan`. Endpoint `POST`
 ---
 
 ## 6. Penanganan Notifikasi & SLA (Sisi Background)
-- Ketika laporan masuk dari WhatsApp grup RS, sistem backend otomatis menugaskan petugas sesuai plotting RS dan mengirim pesan notifikasi ke WhatsApp nomor petugas (`62...`) — **kecuali laka tunggal**. Laka tunggal disimpan sebagai `Diarsipkan`, tanpa penugasan, kunjungan, SLA, atau notifikasi tugas.
+- Ketika laporan masuk dari WhatsApp grup RS, sistem backend otomatis menugaskan petugas sesuai plotting RS dan mengirim pesan notifikasi ke WhatsApp nomor petugas (`62...`) untuk seluruh laporan baru.
 - Petugas akan menerima pesan pengingat otomatis di WhatsApp saat sisa waktu SLA kunjungan berada di batas:
   - 24 Jam sebelum batas waktu.
   - 12 Jam sebelum batas waktu.
@@ -601,22 +635,15 @@ Endpoint `GET` dapat diakses oleh `kabag` dan `admin_pelayanan`. Endpoint `POST`
 
 Bagian ini merangkum aturan bisnis & validasi wajib untuk komponen UI frontend agar tidak kena error backend.
 
-> **Penting:** Aplikasi ini TIDAK mengelola perhitungan biaya/plafon. Monitoring biaya ditangani aplikasi lain (JR-Care). Sistem ini hanya menyimpan status keterjaminan, nomor GL, dan tanggal GL — tanpa nominal rupiah. Jangan buat form input biaya/kuitansi di frontend.
+> **Penting:** Aplikasi ini TIDAK mengelola perhitungan biaya/plafon. Monitoring biaya ditangani aplikasi lain (JR-Care). Sistem ini hanya menyimpan nomor GL dan tanggal GL — tanpa nominal rupiah. Jangan buat form input biaya/kuitansi di frontend.
 
-### 7.1 Keterjaminan & Data GL (hanya teks, tanpa angka biaya)
-1. `cases.status_keterjaminan` bernilai salah satu dari: `'Belum Dikonfirmasi'`, `'Terjamin JR'`. Tidak ada status BPJS — sistem ini khusus Jasa Raharja.
-2. Ubah status + data GL lewat `PATCH /cases/:id/keterjaminan` (partial update, field yang tidak dikirim tidak berubah).
-3. Field yang boleh diisi di UI:
-   - `status_keterjaminan` (dropdown 2 nilai di atas)
-   - `no_gl` (input teks, maks 50 karakter; kirim `null` untuk mengosongkan)
-   - `tgl_gl` (input tanggal `DD/MM/YYYY`; format salah ditolak `422`)
-4. Tampilkan badge keterjaminan di list & detail kasus. Contoh warna yang disarankan:
-   - `Terjamin JR` — hijau
-   - `Belum Dikonfirmasi` — abu-abu/kuning
-5. Tombol/label "GL sudah terbit" cukup dicek dari `no_gl` tidak null. Tidak ada plafon, sisa saldo, atau status habis plafon di sistem ini.
-6. **Laka tunggal:** backend mengembalikan `status_pemantauan: 'Diarsipkan'`, `assigned_officer_id: null`, dan tidak ada visit/SLA. Tampilkan badge abu-abu `Diarsipkan — tidak ditindaklanjuti JR`; jangan tampilkan sebagai tugas aktif atau form kunjungan. Arsip hanya muncul pada daftar Kabag.
+### 7.1 Data GL & Status Kasus (hanya teks, tanpa angka biaya)
+1. Sistem tidak menampilkan label otomatis `"Terjamin JR"` / `"Tidak Terjamin JR"` pada UI maupun balasan Bot WA; seluruh kasus baru memiliki nilai default database `'Belum Dikonfirmasi'`.
+2. Nomor & tanggal GL dapat disimpan lewat `PATCH /cases/:id/keterjaminan` (`no_gl` maks 50 karakter, `tgl_gl` format `DD/MM/YYYY`).
+3. Tidak ada plafon, sisa saldo, atau status habis plafon di sistem ini.
+4. Seluruh laporan masuk (termasuk laka tunggal) masuk antrean kunjungan aktif; bila terdapat baris arsip historis lama (`status_pemantauan: 'Diarsipkan'`), jangan tampilkan sebagai tugas aktif.
 
-### 7.2 Tampilan Gambar Bukti Kunjungan (`/uploads/:filename`)
+### 7.2 Tampilan Gambar Bukti Kunjungan (`/uploads/:filename`) & Avatar (`/uploads/avatars/:filename`)
 - Jangan pakai `<img src="/uploads/..." />` langsung — endpoint butuh header `Authorization: Bearer <token>`.
 - Ambil sebagai blob:
 
@@ -630,5 +657,5 @@ const imageUrl = URL.createObjectURL(blob);
 ```
 
 ### 7.3 Format Tanggal & Angka
-- Semua tanggal dari API berupa string `DD/MM/YYYY` (bukan ISO). Kirim balik dengan format sama; `YYYY-MM-DD` dari datepicker browser wajib dikonversi dulu. Pengecualian: `POST /cases` juga menerima ISO datetime (lihat 3.3 aturan 9).
+- Tanggal pada database disimpan kanonis sebagai string `DD/MM/YYYY`. Endpoint `POST /cases`, `PATCH /cases/:id`, dan `POST /cases/:id/reactivate` menerima `DD/MM/YYYY`, `YYYY-MM-DD`, maupun ISO datetime.
 - Nominal uang tidak lagi ada di kontrak API. Kalau butuh menampilkan angka lain (misal statistik jumlah kasus), gunakan angka murni dari respons.

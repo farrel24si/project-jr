@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { storageService } from '../../services/storageService';
-import { fileToSafeDataUrl } from '../../services/photoUtils';
+import { loadAuthenticatedPhoto, getCachedPhoto, normalizePhotoKey } from '../../services/photoService';
 import ModalConfirmChangePhone from '../../components/common/ModalConfirmChangePhone';
 import {
   ShieldCheck,
@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export default function PetugasProfilePage() {
-  const { currentUser, updatePassword, updatePhoneNumber } = useAuth();
+  const { currentUser, updatePassword, updatePhoneNumber, updateProfilePhoto } = useAuth();
   const [, setLastSyncTime] = useState(Date.now());
 
   // Dengarkan perubahan data petugas (misal saat Kabag memperbarui email atau profil petugas)
@@ -41,60 +41,70 @@ export default function PetugasProfilePage() {
   const officerData = storageService.getOfficerById(officerId) ||
     storageService.getOfficers().find((o) => (o.nama && profile.nama && o.nama.trim().toLowerCase() === profile.nama.trim().toLowerCase())) || {};
   const officerName = profile.nama || officerData.nama || 'Petugas Lapangan';
-  const officerNip = officerData.nip && officerData.nip !== '—' ? officerData.nip : (profile.nip || '19930512 201902 1 004');
+  const officerNip = officerData.nip && officerData.nip !== '—' ? officerData.nip : (profile.nip || '—');
   const officerJabatan = profile.jabatan || officerData.jabatan || 'Mobile Service Officer';
   const officerWilayah = profile.wilayah || officerData.wilayah || 'Pekanbaru Kota';
   const officerEmail = (officerData.email && officerData.email !== '—') ? officerData.email : (profile.email || 'petugas@jasaraharja.co.id');
-  const officerTelepon = (officerData.telepon && officerData.telepon !== '—') ? officerData.telepon : (profile.telepon || '0812-3456-7890');
+  const officerTelepon = (officerData.telepon && officerData.telepon !== '—') ? officerData.telepon : (profile.telepon || '—');
   const officerPlottingRs = (Array.isArray(officerData.plottingRs) && officerData.plottingRs.length > 0)
     ? officerData.plottingRs
     : (Array.isArray(profile.plottingRs) ? profile.plottingRs : []);
 
-  // State untuk Foto Profil Petugas (disimpan per akun petugas)
-  const avatarStorageKey = `jr_officer_avatar_${officerId || officerEmail}`;
+  // State untuk Foto Profil Petugas (tersinkron ke server MySQL)
+  const rawAvatarUrl = profile.avatarUrl || profile.fotoProfil || officerData.avatarUrl || officerData.fotoProfil || '';
   const [profilePhoto, setProfilePhoto] = useState(() => {
-    try {
-      const saved = localStorage.getItem(`jr_officer_avatar_${officerId || officerEmail}`) || '';
-      if (!saved || saved === 'data:,' || (!saved.startsWith('data:image/') && !saved.startsWith('http') && !saved.startsWith('/'))) {
-        return '';
-      }
-      return saved;
-    } catch {
-      return '';
-    }
+    if (!rawAvatarUrl) return '';
+    if (rawAvatarUrl.startsWith('data:') || rawAvatarUrl.startsWith('blob:')) return rawAvatarUrl;
+    const cached = getCachedPhoto(rawAvatarUrl) || getCachedPhoto(normalizePhotoKey(rawAvatarUrl));
+    return cached && typeof cached === 'string' && cached.startsWith('blob:') ? cached : '';
   });
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const [photoSuccessToast, setPhotoSuccessToast] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!rawAvatarUrl) {
+      setProfilePhoto('');
+      return () => { active = false; };
+    }
+    if (rawAvatarUrl.startsWith('data:') || rawAvatarUrl.startsWith('blob:')) {
+      setProfilePhoto(rawAvatarUrl);
+      return () => { active = false; };
+    }
+    const cached = getCachedPhoto(rawAvatarUrl) || getCachedPhoto(normalizePhotoKey(rawAvatarUrl));
+    if (cached && typeof cached === 'string' && cached.startsWith('blob:')) {
+      setProfilePhoto(cached);
+      return () => { active = false; };
+    }
+    loadAuthenticatedPhoto(rawAvatarUrl)
+      .then((url) => {
+        if (active) setProfilePhoto(url || '');
+      })
+      .catch(() => {
+        if (active) setProfilePhoto('');
+      });
+    return () => { active = false; };
+  }, [rawAvatarUrl]);
 
   const handleProfilePhotoChange = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Ukuran foto maksimal 5 MB.');
-      return;
-    }
+    setIsUploadingPhoto(true);
     try {
-      const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
-      if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/')) {
-        alert('Format foto tidak didukung atau file rusak. Gunakan foto JPG, PNG, atau WebP.');
-        return;
-      }
-      setProfilePhoto(dataUrl);
-      try {
-        localStorage.setItem(avatarStorageKey, dataUrl);
-      } catch (_) {
-        alert('Penyimpanan browser penuh, foto hanya tampil sementara di sesi ini.');
-      }
+      await updateProfilePhoto(file);
+      setPhotoSuccessToast('Foto profil berhasil diperbarui.');
+      setTimeout(() => setPhotoSuccessToast(''), 4000);
     } catch (err) {
-      console.warn('Gagal memproses foto profil:', err);
-      alert('Gagal memproses foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
+      console.warn('Gagal mengunggah foto profil:', err);
+      alert(err?.message || 'Gagal mengunggah foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
+    } finally {
+      setIsUploadingPhoto(false);
     }
   };
 
   const handleProfilePhotoError = () => {
     setProfilePhoto('');
-    try {
-      localStorage.removeItem(avatarStorageKey);
-    } catch (_) {}
   };
 
   // State untuk Nomor HP & Modal Konfirmasi
@@ -259,11 +269,17 @@ export default function PetugasProfilePage() {
             </div>
           </div>
 
-          <label className="inline-flex items-center justify-center px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors self-start sm:self-center shrink-0">
-            <span>{profilePhoto ? 'Ganti Foto Profil' : 'Unggah Foto Profil'}</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
+          <label className={`inline-flex items-center justify-center px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors self-start sm:self-center shrink-0 ${isUploadingPhoto ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}>
+            <span>{isUploadingPhoto ? 'Mengunggah...' : (profilePhoto ? 'Ganti Foto Profil' : 'Unggah Foto Profil')}</span>
+            <input type="file" accept="image/jpeg,image/png,image/webp" disabled={isUploadingPhoto} onChange={handleProfilePhotoChange} className="hidden" />
           </label>
         </div>
+        {photoSuccessToast && (
+          <div className="mx-5 sm:mx-6 mb-4 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold flex items-center gap-2 animate-scale-up">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{photoSuccessToast}</span>
+          </div>
+        )}
       </div>
 
       {/* ── GRID 2 KOLOM: INFORMASI KEPEGAWAIAN & FORM UBAH KATA SANDI ── */}
@@ -359,7 +375,7 @@ export default function PetugasProfilePage() {
                           setPhoneInput(e.target.value);
                           if (phoneError) setPhoneError('');
                         }}
-                        placeholder="Contoh: 0812-3456-7890"
+                        placeholder="Contoh: 0812xxxxxxxx"
                         autoFocus
                         className="flex-1 px-3 py-2 text-xs rounded-xl border border-blue-300 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono font-semibold bg-white"
                       />
@@ -392,9 +408,11 @@ export default function PetugasProfilePage() {
                 ) : (
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-mono font-bold text-slate-800 flex items-center justify-between">
                     <span>{officerTelepon}</span>
-                    <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      Tujuan Notifikasi Aktif
-                    </span>
+                    {officerTelepon && officerTelepon !== '—' && (
+                      <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                        Tujuan Notifikasi Aktif
+                      </span>
+                    )}
                   </div>
                 )}
 

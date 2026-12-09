@@ -50,7 +50,7 @@ async function main() {
       } else {
         console.log('Tidak ada perubahan.');
       }
-      process.exit(0);
+      return;
     }
 
     await conn.execute(
@@ -60,7 +60,7 @@ async function main() {
     console.log(`Akun Kabag "${username}" berhasil dibuat.`);
   } catch (err) {
     console.error('Gagal seed Kabag:', err.message);
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     conn.release();
     await pool.end();

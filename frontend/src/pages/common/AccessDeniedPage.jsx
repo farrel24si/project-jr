@@ -10,7 +10,9 @@ export default function AccessDeniedPage({ requiredRole }) {
   const userRole = currentUser?.role || 'tidak terdefinisi';
   const roleNameMap = {
     kabag: 'Kepala Bagian Operasional (Kabag)',
+    super_admin: 'Super Admin',
     admin_pelayanan: 'Admin Bagian Pelayanan',
+    pelayanan: 'Admin Bagian Pelayanan',
     petugas: 'Petugas Lapangan',
     pic_rs: 'PIC Fasilitas Kesehatan / RS'
   };
@@ -19,9 +21,9 @@ export default function AccessDeniedPage({ requiredRole }) {
   const targetRoleName = roleNameMap[requiredRole] || requiredRole;
 
   const handleReturnToDashboard = () => {
-    if (userRole === 'kabag') {
+    if (userRole === 'kabag' || userRole === 'super_admin') {
       navigate('/kabag', { replace: true });
-    } else if (userRole === 'admin_pelayanan') {
+    } else if (userRole === 'admin_pelayanan' || userRole === 'pelayanan') {
       navigate('/pelayanan', { replace: true });
     } else if (userRole === 'petugas') {
       navigate('/petugas', { replace: true });

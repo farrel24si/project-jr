@@ -11,11 +11,61 @@
  *    - TEPAT_WAKTU: Masih memiliki sisa waktu > 24 jam.
  */
 
-import { isVictimFinished, isActualPhysicalVisit, hasPhysicalVisit } from '../utils/monitoringStatus';
+import { isVictimFinished, isArchivedVictim, isActualPhysicalVisit, hasPhysicalVisit } from '../utils/monitoringStatus.js';
+import { parseDateSafe } from '../utils/dateUtils.js';
+import { isSameHospital } from '../utils/referralUtils.js';
 
 export const SLA_FIRST_VISIT_HOURS = 72; // 3 hari
 export const SLA_MONITORING_INTERVAL_HOURS = 72; // 3 hari
 export const SLA_DEADLINE_WARNING_HOURS = 24; // 24 jam sisa waktu untuk warning
+
+function toSafeMs(val) {
+  const d = parseDateSafe(val);
+  return d ? d.getTime() : null;
+}
+
+function getActiveEpisodeBaseline(victim) {
+  if (!victim) return { startDate: null, boundaryTs: 0 };
+  const acts = Array.isArray(victim.riwayatAktivitas) ? victim.riwayatAktivitas : [];
+  const reactLogs = acts.filter(
+    (a) => a && (a.isReactivationLog === true || String(a.jenisAktivitas || '').toLowerCase().includes('aktivasi pemantauan kembali'))
+  );
+  let reactDate = null;
+  let reactTs = 0;
+  reactLogs.forEach((r) => {
+    const raw = r.waktuAktualKunjungan || r.tanggalKunjungan || r.tanggal;
+    const ts = toSafeMs(raw) || 0;
+    if (ts >= reactTs && ts > 0) {
+      reactTs = ts;
+      reactDate = raw;
+    }
+  });
+
+  const refs = Array.isArray(victim.riwayatRujukan) && victim.riwayatRujukan.length > 0
+    ? victim.riwayatRujukan
+    : (Array.isArray(victim.referrals) ? victim.referrals : []);
+  let refDate = null;
+  let refTs = 0;
+  refs.forEach((r) => {
+    const raw = r?.tanggal || r?.created_at;
+    const ts = toSafeMs(raw) || 0;
+    if (ts >= refTs && ts > 0) {
+      refTs = ts;
+      refDate = raw;
+    }
+  });
+
+  if (refTs > 0 && refTs >= reactTs) {
+    return { startDate: refDate, boundaryTs: refTs };
+  }
+  if (reactTs > 0) {
+    return { startDate: reactDate, boundaryTs: reactTs };
+  }
+  return {
+    startDate: victim.tanggalInformasiDiterima || victim.tanggalMasukRs || null,
+    boundaryTs: 0
+  };
+}
 
 /**
  * Format durasi jam ke string mudah dibaca dalam bahasa Indonesia
@@ -55,7 +105,8 @@ export function formatDuration(diffMs) {
  * @param {Date} [referenceDate] - waktu acuan (default: now)
  */
 export function calculateFirstVisitSla(tanggalInformasiDiterima, kunjunganPertama = null, referenceDate = new Date()) {
-  if (!tanggalInformasiDiterima) {
+  const receivedTime = toSafeMs(tanggalInformasiDiterima);
+  if (!tanggalInformasiDiterima || receivedTime === null) {
     return {
       status: 'TIDAK_DIKETAHUI',
       label: 'Tidak Diketahui',
@@ -67,7 +118,6 @@ export function calculateFirstVisitSla(tanggalInformasiDiterima, kunjunganPertam
     };
   }
 
-  const receivedTime = new Date(tanggalInformasiDiterima).getTime();
   const deadlineTime = receivedTime + SLA_FIRST_VISIT_HOURS * 60 * 60 * 1000;
   const deadlineDate = new Date(deadlineTime);
 
@@ -77,10 +127,10 @@ export function calculateFirstVisitSla(tanggalInformasiDiterima, kunjunganPertam
     kunjunganPertama.tanggal ||
     kunjunganPertama.waktuFoto
   );
+  const visitTime = visitDateStr ? toSafeMs(visitDateStr) : null;
 
   // Jika sudah dikunjungi
-  if (kunjunganPertama && visitDateStr) {
-    const visitTime = new Date(visitDateStr).getTime();
+  if (kunjunganPertama && visitTime !== null) {
     const wasOverdue = visitTime > deadlineTime;
     const diff = visitTime - deadlineTime;
     const duration = formatDuration(diff);
@@ -115,7 +165,7 @@ export function calculateFirstVisitSla(tanggalInformasiDiterima, kunjunganPertam
   }
 
   // Belum dikunjungi (aktif pending)
-  const now = referenceDate.getTime();
+  const now = toSafeMs(referenceDate) ?? Date.now();
   const diffFromDeadline = deadlineTime - now;
 
   if (diffFromDeadline < 0) {
@@ -172,11 +222,11 @@ export function calculateFirstVisitSla(tanggalInformasiDiterima, kunjunganPertam
  * Jika > 3 hari, kembalikan status peringatan.
  */
 export function checkVisitInterval(previousDate, currentDate = new Date()) {
-  if (!previousDate || !currentDate) {
+  const prevMs = toSafeMs(previousDate);
+  const currMs = toSafeMs(currentDate);
+  if (!previousDate || !currentDate || prevMs === null || currMs === null) {
     return { isOverdue: false, diffHours: 0, diffDays: 0, durationText: '', warningMessage: null };
   }
-  const prevMs = new Date(previousDate).getTime();
-  const currMs = new Date(currentDate).getTime();
   const diffMs = currMs - prevMs;
   const diffHours = diffMs / (1000 * 60 * 60);
   const isOverdue = diffHours > SLA_MONITORING_INTERVAL_HOURS; // Lewat 72 jam (3 hari)
@@ -237,25 +287,28 @@ export function calculateMonitoringSla(victim, referenceDate = new Date()) {
     .map((a) => a.tanggal || a.tanggalKunjungan || a.waktuAktualKunjungan || a.waktuFoto)
     .filter(Boolean);
 
+  const epBaseline = getActiveEpisodeBaseline(victim);
   const directDates = [
+    epBaseline.boundaryTs > 0 ? epBaseline.startDate : null,
     victim.tanggalKunjunganTerakhir,
     victim.waktuPemantauanTerakhir,
     victim.tanggalPemantauanTerakhir,
     victim.kunjunganPertama?.tanggalKunjungan
   ].filter(Boolean);
 
-  const allPossibleDates = [...completedActivityDates, ...directDates];
+  const allPossibleDates = [...completedActivityDates, ...directDates].filter((d) => toSafeMs(d) !== null);
 
   let latestActivityDate;
   if (allPossibleDates.length > 0) {
     // Ambil tanggal dengan timestamp paling baru / mutakhir
-    allPossibleDates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+    allPossibleDates.sort((a, b) => (toSafeMs(b) || 0) - (toSafeMs(a) || 0));
     latestActivityDate = allPossibleDates[0];
   } else {
-    latestActivityDate = victim.tanggalInformasiDiterima;
+    latestActivityDate = epBaseline.startDate || victim.tanggalInformasiDiterima;
   }
 
-  if (!latestActivityDate) {
+  const baseTime = toSafeMs(latestActivityDate);
+  if (!latestActivityDate || baseTime === null) {
     return {
       status: 'TIDAK_DIKETAHUI',
       label: 'Belum Terjadwal',
@@ -268,9 +321,8 @@ export function calculateMonitoringSla(victim, referenceDate = new Date()) {
     };
   }
 
-  const baseTime = new Date(latestActivityDate).getTime();
   const nextDueDate = new Date(baseTime + SLA_MONITORING_INTERVAL_HOURS * 60 * 60 * 1000);
-  const now = referenceDate.getTime();
+  const now = toSafeMs(referenceDate) ?? Date.now();
   const diffFromDue = nextDueDate.getTime() - now;
 
   if (diffFromDue < 0) {
@@ -329,9 +381,30 @@ export function calculateMonitoringSla(victim, referenceDate = new Date()) {
  * Evaluasi status komprehensif korban untuk filtering dan dashboard
  */
 export function getVictimOverallSla(victim, referenceDate = new Date()) {
+  if (!victim || isVictimFinished(victim)) {
+    const firstVisitSla = calculateFirstVisitSla(
+      victim?.tanggalInformasiDiterima,
+      victim?.kunjunganPertama,
+      referenceDate
+    );
+    const monitoringSla = calculateMonitoringSla(victim, referenceDate);
+    return {
+      overallStatus: 'SELESAI',
+      primaryLabel: 'Selesai Dipantau',
+      badgeColor: 'emerald',
+      firstVisitSla,
+      monitoringSla,
+      actionNeeded: 'Pemantauan telah berakhir'
+    };
+  }
+
+  const hasFirstInEpisode = hasPhysicalVisit(victim);
+  const epBaseline = getActiveEpisodeBaseline(victim);
   const firstVisitSla = calculateFirstVisitSla(
-    victim.tanggalInformasiDiterima,
-    victim.kunjunganPertama,
+    epBaseline.startDate || victim.tanggalInformasiDiterima,
+    hasFirstInEpisode
+      ? (epBaseline.boundaryTs > 0 ? { tanggalKunjungan: epBaseline.startDate } : victim.kunjunganPertama)
+      : null,
     referenceDate
   );
 
@@ -415,23 +488,14 @@ export function getVictimOverallSla(victim, referenceDate = new Date()) {
  * - Jika selesai / pulang / meninggal: null.
  */
 export function getVictimDeadline(victim, referenceDate = new Date()) {
-  if (!victim) return null;
-
-  const isDone =
-    victim.kondisiTerakhir === 'Sudah Pulang' ||
-    victim.kondisiTerakhir === 'Pulang' ||
-    victim.kondisiTerakhir === 'Selesai' ||
-    victim.kondisiTerakhir === 'Meninggal Dunia' ||
-    victim.statusPemantauan === 'Selesai Dipantau' ||
-    victim.statusTindakLanjut === 'Sudah Selesai';
-
-  if (isDone) {
+  if (!victim || isVictimFinished(victim)) {
     return null;
   }
 
-  const isFirstVisitPending = !victim.kunjunganPertama && (!victim.riwayatKunjungan || victim.riwayatKunjungan.length === 0);
+  const isFirstVisitPending = !hasPhysicalVisit(victim);
   if (isFirstVisitPending) {
-    const fSla = calculateFirstVisitSla(victim.tanggalInformasiDiterima, victim.kunjunganPertama, referenceDate);
+    const epBaseline = getActiveEpisodeBaseline(victim);
+    const fSla = calculateFirstVisitSla(epBaseline.startDate || victim.tanggalInformasiDiterima, null, referenceDate);
     if (fSla.deadline) return new Date(fSla.deadline);
   }
 
@@ -440,8 +504,8 @@ export function getVictimDeadline(victim, referenceDate = new Date()) {
     return new Date(mSla.deadline || mSla.dueDate);
   }
 
-  if (victim.batasWaktu) return new Date(victim.batasWaktu);
-  if (victim.tanggalTenggat) return new Date(victim.tanggalTenggat);
+  const fallbackBatas = parseDateSafe(victim.batasWaktu || victim.tanggalTenggat);
+  if (fallbackBatas) return fallbackBatas;
 
   return null;
 }
@@ -500,28 +564,26 @@ export function compareByDeadlinePriority(aDeadline, bDeadline, referenceDate = 
 export function getVictimSlaUrgencyTier(victim, referenceDate = new Date()) {
   if (!victim) return { tier: 5, remainingHours: Infinity, status: 'N/A', deadline: null, time: Infinity };
 
-  const isDone =
-    isVictimFinished(victim) ||
-    victim.kondisiTerakhir === 'Sudah Pulang' ||
-    victim.kondisiTerakhir === 'Pulang' ||
-    victim.kondisiTerakhir === 'Selesai' ||
-    victim.kondisiTerakhir === 'Meninggal Dunia' ||
-    victim.statusPemantauan === 'Selesai Dipantau';
-
-  if (isDone) {
-    const closedTime = new Date(
+  if (isVictimFinished(victim)) {
+    const closedTime = toSafeMs(
       victim.tanggalKeluarRs ||
       victim.tanggalMeninggal ||
       victim.tanggalKunjunganTerakhir ||
-      victim.tanggalInformasiDiterima ||
-      0
-    ).getTime();
+      victim.tanggalInformasiDiterima
+    ) || 0;
     return { tier: 5, remainingHours: Infinity, status: 'SELESAI', deadline: null, time: closedTime };
   }
 
   const hasFirstVisit = hasPhysicalVisit(victim);
+  const epBaseline = getActiveEpisodeBaseline(victim);
 
-  const fSla = calculateFirstVisitSla(victim.tanggalInformasiDiterima, victim.kunjunganPertama, referenceDate);
+  const fSla = calculateFirstVisitSla(
+    epBaseline.startDate || victim.tanggalInformasiDiterima,
+    hasFirstVisit
+      ? (epBaseline.boundaryTs > 0 ? { tanggalKunjungan: epBaseline.startDate } : victim.kunjunganPertama)
+      : null,
+    referenceDate
+  );
   const mSla = calculateMonitoringSla(victim, referenceDate);
 
   // ── PRIORITAS 1: TERLAMBAT (LEWAT TENGGAT WAKTU) -> PALING ATAS ──
@@ -690,23 +752,29 @@ export function evaluateOfficerKpi(victims = [], referenceDate = new Date(), tar
   let totalKunjungan = 0;
   let kunjunganTepat = 0;
   let kunjunganTerlambat = 0;
-  const totalPasien = victims.length;
+  const activeEvalVictims = (Array.isArray(victims) ? victims : []).filter((v) => v && !isArchivedVictim(v));
+  const totalPasien = activeEvalVictims.length;
   let pasienTanpaKeterlambatan = 0;
 
   const seenVisits = new Set();
 
   const officerIdStr = targetOfficer ? String(targetOfficer.id || targetOfficer.backendOfficerId || targetOfficer.backendId || '') : '';
+  const officerNumStr = targetOfficer ? String(targetOfficer.backendOfficerId || targetOfficer.backendId || String(targetOfficer.id || '').replace(/\D/g, '')) : '';
   const officerNameLow = targetOfficer ? (targetOfficer.nama || '').toLowerCase().trim() : '';
   const officerPlots = targetOfficer && Array.isArray(targetOfficer.plottingRs)
-    ? targetOfficer.plottingRs.map((r) => (r || '').toLowerCase().trim())
+    ? targetOfficer.plottingRs.filter(Boolean)
     : [];
 
   const isVisitByOfficer = (visit, defaultHospital) => {
     if (!targetOfficer) return true;
-    if (visit.petugasId && String(visit.petugasId) === officerIdStr) return true;
+    if (visit.petugasId) {
+      const vPid = String(visit.petugasId);
+      const vNum = vPid.replace(/\D/g, '');
+      if (vPid === officerIdStr || (officerNumStr && vNum === officerNumStr)) return true;
+    }
     if (visit.petugasNama && visit.petugasNama.toLowerCase().trim() === officerNameLow) return true;
-    const vHosp = (visit.rumahSakit || defaultHospital || '').toLowerCase().trim();
-    if (vHosp && officerPlots.some((p) => p === vHosp || (vHosp.length >= 4 && (p.includes(vHosp) || vHosp.includes(p))))) {
+    const vHosp = (visit.rumahSakit || defaultHospital || '').trim();
+    if (vHosp && officerPlots.some((p) => isSameHospital(p, vHosp))) {
       return true;
     }
     return false;
@@ -714,22 +782,9 @@ export function evaluateOfficerKpi(victims = [], referenceDate = new Date(), tar
 
   let kunjunganLengkap = 0;
 
-  victims.forEach((v) => {
-    if (!v) return;
-    if (v.statusPemantauan === 'Diarsipkan' || v.status_pemantauan === 'Diarsipkan') {
-      return;
-    }
-
+  activeEvalVictims.forEach((v) => {
     let patientHasLate = false;
-    const isDischarged = Boolean(
-      isVictimFinished(v) ||
-      v.kondisiTerakhir === 'Sudah Pulang' ||
-      v.kondisiTerakhir === 'Pulang' ||
-      v.kondisiTerakhir === 'Selesai' ||
-      v.statusPemantauan === 'Selesai Dipantau' ||
-      v.status_kondisi === 'Selesai' ||
-      v.kondisiTerakhir === 'Meninggal Dunia'
-    );
+    const isDischarged = isVictimFinished(v);
 
     const hasFirstDone = Boolean(v.kunjunganPertama && isActualPhysicalVisit(v.kunjunganPertama));
 
@@ -758,30 +813,45 @@ export function evaluateOfficerKpi(victims = [], referenceDate = new Date(), tar
       }
     }
 
-    // 2. Kunjungan Lanjutan Berkala (Aturan Maksimal 3 Hari / 72 Jam)
+    // 2. Kunjungan Lanjutan Berkala (Aturan Maksimal 3 Hari / 72 Jam, dengan reset batas waktu saat rujukan / aktivasi ulang)
     const acts = v.riwayatAktivitas || v.riwayatKunjungan || [];
-    const sortedActs = [...acts]
-      .filter((a) => isActualPhysicalVisit(a) && a.id !== v.kunjunganPertama?.id)
-      .sort((a, b) => new Date(a.tanggal || a.tanggalKunjungan).getTime() - new Date(b.tanggal || b.tanggalKunjungan).getTime());
+    const refMarkers = (Array.isArray(v.riwayatRujukan) && v.riwayatRujukan.length > 0 ? v.riwayatRujukan : (Array.isArray(v.referrals) ? v.referrals : []))
+      .map((r, idx) => ({
+        id: `REF-MARKER-${r?.id || idx}`,
+        _isBoundaryOnly: true,
+        tanggal: r?.tanggal || r?.created_at
+      }))
+      .filter((m) => toSafeMs(m.tanggal) !== null);
 
-    let prevVisitTime = v.kunjunganPertama?.tanggalKunjungan
-      ? new Date(v.kunjunganPertama.tanggalKunjungan).getTime()
-      : (v.tanggalInformasiDiterima ? new Date(v.tanggalInformasiDiterima).getTime() : null);
+    const timelineItems = [
+      ...acts.filter((a) => a && a.id !== v.kunjunganPertama?.id && (isActualPhysicalVisit(a) || a.isReactivationLog === true)),
+      ...refMarkers
+    ].sort((a, b) => (toSafeMs(a.waktuAktualKunjungan || a.tanggal || a.tanggalKunjungan) || 0) - (toSafeMs(b.waktuAktualKunjungan || b.tanggal || b.tanggalKunjungan) || 0));
 
-    sortedActs.forEach((act) => {
-      if (!isVisitByOfficer(act, v.rumahSakit)) return;
+    let prevVisitTime = toSafeMs(v.kunjunganPertama?.tanggalKunjungan) ?? toSafeMs(v.tanggalInformasiDiterima);
+
+    timelineItems.forEach((act) => {
+      const actTime = toSafeMs(act.waktuAktualKunjungan || act.tanggal || act.tanggalKunjungan);
+      if (act._isBoundaryOnly || act.isReactivationLog === true) {
+        if (actTime) prevVisitTime = actTime;
+        return;
+      }
+
+      if (!isVisitByOfficer(act, v.rumahSakit)) {
+        if (actTime) prevVisitTime = actTime;
+        return;
+      }
 
       const aId = act.id || `${v.id}-${act.nomorKunjungan || ''}-${act.tanggal || ''}`;
       if (!seenVisits.has(aId)) {
         seenVisits.add(aId);
         totalKunjungan++;
 
-        const actTime = new Date(act.waktuAktualKunjungan || act.tanggal || act.tanggalKunjungan).getTime();
         let isLate = act.wasLate || act.terlambat ||
           (typeof act.statusKunjungan === 'string' && act.statusKunjungan.toLowerCase().includes('terlambat')) ||
           (typeof act.status_kunjungan === 'string' && act.status_kunjungan.toLowerCase().includes('terlambat'));
 
-        // Periksa selisih interval dengan kunjungan sebelumnya (Maksimal 72 jam)
+        // Periksa selisih interval dengan kunjungan sebelumnya / batas episode (Maksimal 72 jam)
         if (!isLate && prevVisitTime && actTime) {
           const diffHours = (actTime - prevVisitTime) / (1000 * 60 * 60);
           if (diffHours > SLA_MONITORING_INTERVAL_HOURS) {
@@ -802,17 +872,21 @@ export function evaluateOfficerKpi(victims = [], referenceDate = new Date(), tar
         if (hasPhoto || hasNotes) {
           kunjunganLengkap++;
         }
-
-        if (actTime) prevVisitTime = actTime;
       }
+      if (actTime) prevVisitTime = actTime;
     });
 
-    // 3. Evaluasi tugas aktif yang sedang terlambat (belum dikunjungi awal / pemantauan lanjutan lewat 72 jam)
+    // 3. Evaluasi tugas aktif yang sedang terlambat (belum dikunjungi pada episode aktif / pemantauan lanjutan lewat 72 jam)
     if (!isDischarged) {
-      const mSla = hasFirstDone ? calculateMonitoringSla(v, referenceDate) : null;
+      const hasEpisodeVisit = hasPhysicalVisit(v);
+      const epBase = getActiveEpisodeBaseline(v);
+      const epFirstSla = !hasEpisodeVisit
+        ? calculateFirstVisitSla(epBase.startDate || v.tanggalInformasiDiterima, null, referenceDate)
+        : fSla;
+      const mSla = hasEpisodeVisit ? calculateMonitoringSla(v, referenceDate) : null;
       const isPendingOverdue =
-        (!hasFirstDone && fSla.isOverdue) ||
-        (hasFirstDone && mSla?.isOverdue) ||
+        (!hasEpisodeVisit && epFirstSla.isOverdue) ||
+        (hasEpisodeVisit && mSla?.isOverdue) ||
         Boolean(v.isOverdue) ||
         Boolean(v.activePendingVisit?.isOverdue3Days);
 

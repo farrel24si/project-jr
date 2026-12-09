@@ -126,7 +126,7 @@ export default function KabagMonitoringList() {
     const isDone = isVictimFinished(v);
 
     const deadline = getVictimDeadline(v, now);
-    const firstPending = !v.kunjunganPertama && (!v.riwayatKunjungan || v.riwayatKunjungan.length === 0);
+    const firstPending = !hasPhysicalVisit(v);
 
     let visitState = 'TEPAT_WAKTU';
     let statusLabel = 'Tepat Waktu';
@@ -377,7 +377,9 @@ export default function KabagMonitoringList() {
         <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => {
+              storageService.syncWithBackend(true).then(loadData).catch(loadData);
+            }}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
@@ -873,7 +875,7 @@ export default function KabagMonitoringList() {
           victim={selectedVictim}
           isOpen={Boolean(selectedVictim)}
           onClose={() => setSelectedVictim(null)}
-          onUpdate={loadData}
+          onRefresh={loadData}
         />
       )}
     </div>

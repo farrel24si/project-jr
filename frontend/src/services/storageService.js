@@ -74,6 +74,8 @@ const memoryStore = new Map();
 let isSyncing = false;
 let lastSyncTimestamp = 0;
 let activeSyncPromise = null;
+let syncEpoch = 0;
+let activeSyncEpoch = 0;
 
 /**
  * Clean up legacy keys or free up space if localStorage quota is exceeded
@@ -137,6 +139,10 @@ function safeSetItem(key, value) {
       localStorage.setItem(key, value);
       return true;
     } catch (retryErr) {
+      // Hapus nilai lama di localStorage agar pembacaan berikutnya mengambil data mutakhir dari memoryStore
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+      } catch (_) { }
       console.warn(`[storageService] Storage quota exceeded. Using in-memory store for "${key}":`, retryErr);
       return false;
     }
@@ -239,7 +245,9 @@ export function isHospitalNameMatch(hospA, hospB) {
     }
   }
 
-  if (aClean.length >= 6 && (bClean.includes(aClean) || aClean.includes(bClean))) {
+  const MULTI_BRANCH_CHAINS = ['awalbros', 'rsud', 'rsia'];
+  const isMultiBranchChain = MULTI_BRANCH_CHAINS.some((chain) => aClean.includes(chain) || bClean.includes(chain));
+  if (!isMultiBranchChain && aClean.length >= 6 && (bClean.includes(aClean) || aClean.includes(bClean))) {
     return true;
   }
 
@@ -255,26 +263,45 @@ function normalizeVictim(rawVictim, cachedOfficers = null) {
   const isArchived = v.status_pemantauan === 'Diarsipkan' || v.statusPemantauan === 'Diarsipkan';
   const allOfficersList = Array.isArray(cachedOfficers) ? cachedOfficers : storageService.getOfficers();
 
-  // Kasus Diarsipkan tidak ditugaskan ulang ke petugas berdasarkan nama RS
+  // Kasus Diarsipkan tidak ditugaskan ulang ke petugas berdasarkan nama RS.
+  // Untuk kasus dari backend yang sudah memiliki assigned_officer_id resmi (termasuk hasil override Kabag/Pelayanan), pertahankan penugasan server!
   const caseRs = v.rumahSakit || v.rumahSakitTujuan || '';
-  if (caseRs && !isArchived) {
+  const hasBackendAssignee = Boolean(
+    v.isFromBackend &&
+    (v.assigned_officer_id || v.assignedOfficerId) &&
+    v.petugasId &&
+    v.namaPetugas &&
+    v.namaPetugas !== 'Belum Ada Petugas Penanggung Jawab' &&
+    v.namaPetugas !== 'Belum Ditugaskan' &&
+    v.namaPetugas !== 'Belum ada Petugas'
+  );
+
+  if (hasBackendAssignee) {
+    const matchedById = allOfficersList.find(
+      (o) => String(o.backendOfficerId || o.backendId) === String(v.assigned_officer_id || v.assignedOfficerId) || String(o.id) === String(v.petugasId)
+    );
+    if (matchedById) {
+      v.petugasId = matchedById.id;
+      v.namaPetugas = matchedById.nama || v.namaPetugas;
+      v.backendOfficerId = matchedById.backendOfficerId || matchedById.backendId || v.assigned_officer_id || null;
+    }
+  } else if (caseRs && !isArchived && allOfficersList.length > 0) {
     const matched = allOfficersList.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs))
     );
 
     if (matched) {
-      // Periksa apakah petugas saat ini benar-benar memegang RS ini
       const currentOfficer = v.petugasId
         ? allOfficersList.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
         : null;
       const currentOfficerHoldsRs = currentOfficer && Array.isArray(currentOfficer.plottingRs) && currentOfficer.plottingRs.some((rs) => isHospitalNameMatch(rs, caseRs));
 
-      if (!v.petugasId || !currentOfficerHoldsRs || v.namaPetugas === 'Belum Ada Petugas Penanggung Jawab' || v.namaPetugas === 'Belum Ditugaskan') {
+      if (!v.petugasId || !currentOfficerHoldsRs || v.namaPetugas === 'Belum Ada Petugas Penanggung Jawab' || v.namaPetugas === 'Belum Ditugaskan' || v.namaPetugas === 'Belum ada Petugas') {
         v.petugasId = matched.id;
         v.namaPetugas = matched.nama;
         v.backendOfficerId = matched.backendOfficerId || matched.backendId || null;
       }
-    } else {
+    } else if (!v.isFromBackend) {
       const currentOfficer = v.petugasId
         ? allOfficersList.find((o) => o.id === v.petugasId || String(o.id) === String(v.petugasId))
         : null;
@@ -286,8 +313,8 @@ function normalizeVictim(rawVictim, cachedOfficers = null) {
     }
   }
 
-  // Sinkronkan penugasan petugas tujuan dan asal jika terdapat rujukan antar-rumah sakit
-  if (v.rumahSakitTujuan) {
+  // Sinkronkan penugasan petugas tujuan dan asal jika terdapat rujukan antar-rumah sakit (tanpa menimpa override resmi backend)
+  if (v.rumahSakitTujuan && (!v.isFromBackend || !v.petugasTujuanNama)) {
     const destMatched = allOfficersList.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, v.rumahSakitTujuan))
     );
@@ -296,7 +323,7 @@ function normalizeVictim(rawVictim, cachedOfficers = null) {
       v.petugasTujuanNama = destMatched.nama;
     }
   }
-  if (v.rumahSakitAsal) {
+  if (v.rumahSakitAsal && (!v.isFromBackend || !v.petugasAsalNama)) {
     const origMatched = allOfficersList.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, v.rumahSakitAsal))
     );
@@ -306,17 +333,29 @@ function normalizeVictim(rawVictim, cachedOfficers = null) {
     }
   }
 
-  // Sinkronkan data di dalam riwayatRujukan
+  // Sinkronkan data di dalam riwayatRujukan (pertahankan petugas historis / override dari tabel case_referrals backend)
   if (Array.isArray(v.riwayatRujukan) && v.riwayatRujukan.length > 0) {
     v.riwayatRujukan = v.riwayatRujukan.map((ref) => {
-      const destMatch = ref.keRs ? allOfficersList.find((o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, ref.keRs))) : null;
-      const origMatch = ref.dariRs ? allOfficersList.find((o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, ref.dariRs))) : null;
+      const hasBackendDest = Boolean(ref.referralId && (ref.newOfficerId || ref.petugasTujuanNama));
+      const hasBackendOrig = Boolean(ref.referralId && (ref.previousOfficerId || ref.petugasAsalNama));
+      const destById = ref.newOfficerId
+        ? allOfficersList.find((o) => String(o.backendOfficerId || o.backendId) === String(ref.newOfficerId) || String(o.id) === String(ref.newOfficerId))
+        : null;
+      const origById = ref.previousOfficerId
+        ? allOfficersList.find((o) => String(o.backendOfficerId || o.backendId) === String(ref.previousOfficerId) || String(o.id) === String(ref.previousOfficerId))
+        : null;
+      const destMatch = !hasBackendDest && ref.keRs
+        ? allOfficersList.find((o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, ref.keRs)))
+        : null;
+      const origMatch = !hasBackendOrig && ref.dariRs
+        ? allOfficersList.find((o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some((rs) => isHospitalNameMatch(rs, ref.dariRs)))
+        : null;
       return {
         ...ref,
-        petugasTujuanId: destMatch ? destMatch.id : (ref.petugasTujuanId || v.petugasTujuanId || null),
-        petugasTujuanNama: destMatch ? destMatch.nama : (ref.petugasTujuanNama || v.petugasTujuanNama || null),
-        petugasAsalId: origMatch ? origMatch.id : (ref.petugasAsalId || v.petugasAsalId || null),
-        petugasAsalNama: origMatch ? origMatch.nama : (ref.petugasAsalNama || v.petugasAsalNama || null)
+        petugasTujuanId: destById ? destById.id : (hasBackendDest ? (ref.petugasTujuanId || ref.newOfficerId) : (destMatch ? destMatch.id : (ref.petugasTujuanId || v.petugasTujuanId || null))),
+        petugasTujuanNama: destById ? destById.nama : (hasBackendDest ? ref.petugasTujuanNama : (destMatch ? destMatch.nama : (ref.petugasTujuanNama || v.petugasTujuanNama || null))),
+        petugasAsalId: origById ? origById.id : (hasBackendOrig ? (ref.petugasAsalId || ref.previousOfficerId) : (origMatch ? origMatch.id : (ref.petugasAsalId || v.petugasAsalId || null))),
+        petugasAsalNama: origById ? origById.nama : (hasBackendOrig ? ref.petugasAsalNama : (origMatch ? origMatch.nama : (ref.petugasAsalNama || v.petugasAsalNama || null)))
       };
     });
   }
@@ -751,6 +790,11 @@ export function linkAndDeduplicateVictims(victimList) {
       );
 
       const admissionDate = item.tanggalMasukRs || item.tanggalInformasiDiterima || new Date().toISOString();
+      const earlierOfficerId = target.petugasId;
+      const earlierOfficerNama = target.namaPetugas;
+      const priorCareEpisodes = Array.isArray(target.careEpisodes) && target.careEpisodes.length > 0
+        ? target.careEpisodes.map((ep) => ({ ...ep, isAktif: false, isReadOnly: true }))
+        : null;
 
       // Perbarui konteks aktif ke periode perawatan terbaru (item)
       target.id = String(item.id);
@@ -843,28 +887,27 @@ export function linkAndDeduplicateVictims(victimList) {
         target.tgl_gl = item.tgl_gl;
       }
 
-      // Kunjungan Episode 1 (RS Awal / RS Sebelumnya): selalu melekat pada RS Awal dan berstatus Pulang jika telah selesai
+      // Kunjungan Episode 1 (RS Awal / RS Sebelumnya): pertahankan kondisi asli tiap kunjungan historis
       const earlierVisits = (target.riwayatKunjungan || []).map((v) => ({
         ...v,
         rumahSakit: v.rumahSakit || hospitalEarlier,
         caseId: v.caseId || (target.secondaryIds?.[0] || 1),
-        kondisiKorban: isEarlierDischarged ? 'Pulang' : (v.kondisiKorban || 'Pulang'),
+        kondisiKorban: v.kondisiKorban || (isEarlierDischarged ? 'Pulang' : 'Masih Dirawat'),
         isReadOnly: true
       }));
 
-      // Kunjungan Episode 2 (RS Saat Ini / RS Baru): selalu melekat pada RS Baru
+      // Kunjungan Episode Berikutnya (RS Saat Ini / RS Baru): pertahankan kondisi asli tiap kunjungan
       const laterVisits = (item.riwayatKunjungan || []).map((v) => ({
         ...v,
         rumahSakit: v.rumahSakit || hospitalLater,
         caseId: v.caseId || item.caseId,
-        kondisiKorban: isItemDischarged ? 'Pulang' : (v.kondisiKorban || target.kondisiTerakhir)
+        kondisiKorban: v.kondisiKorban || (isItemDischarged ? 'Pulang' : target.kondisiTerakhir)
       }));
 
-      // Susun Care Episodes yang terisolasi dan terstruktur
+      // Susun Care Episodes yang terisolasi dan mendukung >2 episode perawatan
       const episode1Visits = earlierVisits;
       const episode2Visits = laterVisits;
-
-      target.careEpisodes = [
+      const baseEpisodes = priorCareEpisodes || [
         {
           id: `EPISODE-1-${target.secondaryIds?.[0] || 1}`,
           nomorPeriode: 1,
@@ -881,17 +924,22 @@ export function linkAndDeduplicateVictims(victimList) {
           isReadOnly: true,
           tanggalMulai: target.tanggalMasukAwal || target.tanggalMasukRs,
           tanggalSelesai: target.tanggalPulangSebelumnya || target.tanggalPulang || target.waktuPemantauanTerakhir,
-          petugasId: target.petugasId,
-          petugasNama: target.namaPetugas,
+          petugasId: earlierOfficerId,
+          petugasNama: earlierOfficerNama,
           kunjunganList: episode1Visits
-        },
+        }
+      ];
+      const nextPeriodNumber = baseEpisodes.length + 1;
+
+      target.careEpisodes = [
+        ...baseEpisodes,
         {
-          id: `EPISODE-2-${item.caseId || item.id}`,
-          nomorPeriode: 2,
+          id: `EPISODE-${nextPeriodNumber}-${item.caseId || item.id}`,
+          nomorPeriode: nextPeriodNumber,
           caseId: item.caseId || item.id,
           nomorTiket: item.nomorTiket,
           rumahSakit: hospitalLater,
-          labelPeriode: `Periode 2 (Rawat Lanjutan di ${hospitalLater})`,
+          labelPeriode: `Periode ${nextPeriodNumber} (Rawat Lanjutan di ${hospitalLater})`,
           tipePerawatan: 'Rawatan Lanjutan Antar RS',
           status: isItemDischarged ? 'Pulang' : 'Sedang Dipantau',
           kondisiTerakhir: isItemDischarged ? 'Pulang' : (item.kondisiTerakhir || item.status_kondisi || 'Sedang Dirawat'),
@@ -961,7 +1009,7 @@ export function linkAndDeduplicateVictims(victimList) {
         ...a,
         episodeNumber: nextEpNum,
         rumahSakit: a.rumahSakit || hospitalLater,
-        kondisiKorban: isItemDischarged ? 'Pulang' : (a.kondisiKorban || target.kondisiTerakhir)
+        kondisiKorban: a.kondisiKorban || (isItemDischarged ? 'Pulang' : target.kondisiTerakhir)
       }));
 
       const combinedActivities = [...laterActs, reactivateBoundaryLog, ...earlierActs];
@@ -980,7 +1028,7 @@ export function linkAndDeduplicateVictims(victimList) {
         target.kunjunganPertama = {
           ...target.kunjunganPertama,
           rumahSakit: target.kunjunganPertama.rumahSakit || hospitalEarlier,
-          kondisiKorban: isEarlierDischarged ? 'Pulang' : target.kunjunganPertama.kondisiKorban
+          kondisiKorban: target.kunjunganPertama.kondisiKorban || (isEarlierDischarged ? 'Pulang' : 'Masih Dirawat')
         };
       }
     }
@@ -1003,15 +1051,17 @@ export const storageService = {
    * Sinkronisasi data live dari Backend MySQL (tabel cases & visits)
    */
   async syncWithBackend(force = false) {
-    if (activeSyncPromise) return activeSyncPromise;
+    if (activeSyncPromise && activeSyncEpoch === syncEpoch) return activeSyncPromise;
     if (!force && Date.now() - lastSyncTimestamp < 5000) return this.getVictims();
+    const myEpoch = syncEpoch;
+    activeSyncEpoch = myEpoch;
     isSyncing = true;
     lastSyncTimestamp = Date.now();
 
     activeSyncPromise = (async () => {
     try {
       // Jika pengguna belum terautentikasi (tidak ada auth token), lewati sinkronisasi backend
-      if (!api.getAuthToken()) {
+      if (!api.getAuthToken() || myEpoch !== syncEpoch) {
         return this.getVictims();
       }
 
@@ -1070,6 +1120,8 @@ export const storageService = {
               email: effectiveEmail,
               previousEmails: effectivePrevEmails,
               avatar,
+              avatarUrl: bo.avatar_url || existingOfficer?.avatarUrl || null,
+              fotoProfil: bo.avatar_url || existingOfficer?.fotoProfil || null,
               status: bo.operational_status || (bo.is_active ? 'Aktif Lapangan' : 'Nonaktif'),
               kapasitas: '0/10 Kasus',
               plottingRs: Array.isArray(plotsList) ? plottingRs : (existingOfficer?.plottingRs || []),
@@ -1078,6 +1130,7 @@ export const storageService = {
             });
           }
 
+          if (myEpoch !== syncEpoch || !api.getAuthToken()) return [];
           this.saveOfficers(freshOfficers);
         }
       } catch (offSyncErr) {
@@ -1182,14 +1235,14 @@ export const storageService = {
               }
             }
 
-            // Selalu pertahankan aktivitas/kunjungan lokal yang belum ada di backend (MON-, ACT-, CONF-, aktivasi ulang)
-            const localOnlyActs = (existing.riwayatAktivitas || []).filter((a) =>
-              a?.isReactivationLog ||
-              a?.isNonVisitConfirmation ||
-              String(a?.id || '').startsWith('MON-') ||
-              String(a?.id || '').startsWith('ACT-') ||
-              String(a?.id || '').startsWith('CONF-')
-            );
+            // Pertahankan aktivitas konfirmasi lokal murni yang belum berupa baris visit backend
+            const hasBackendReactLog = (mapped.riwayatAktivitas || []).some((a) => a?.isReactivationLog && String(a?.id || '').startsWith('VISIT-'));
+            const localOnlyActs = (existing.riwayatAktivitas || []).filter((a) => {
+              const aid = String(a?.id || '');
+              if (aid.startsWith('VISIT-')) return false;
+              if (a?.isReactivationLog && hasBackendReactLog) return false;
+              return aid.startsWith('MON-') || aid.startsWith('CONF-') || aid.startsWith('ACT-');
+            });
             if (localOnlyActs.length > 0) {
               const existingIds = new Set((mapped.riwayatAktivitas || []).map((a) => a.id));
               mapped.riwayatAktivitas = [
@@ -1198,8 +1251,8 @@ export const storageService = {
               ];
             }
 
-            // Pertahankan konfirmasi kondisi non-kunjungan (Pulang / Tolak Jaminan JR) atau aktivasi ulang Rawat Lanjutan lokal
-            if (existing.isNonVisitConfirmation && !hasMdStatus) {
+            // Pertahankan konfirmasi kondisi non-kunjungan lokal jika belum tersimpan ke backend
+            if (existing.isNonVisitConfirmation && !hasMdStatus && !mapped.isReactivated) {
               mapped.isNonVisitConfirmation = true;
               mapped.kondisiTerakhir = existing.kondisiTerakhir;
               mapped.status_kondisi = existing.status_kondisi;
@@ -1213,14 +1266,6 @@ export const storageService = {
                 mapped.tanggalPenolakanJaminan = existing.tanggalPenolakanJaminan;
                 mapped.keteranganPenolakanJaminan = existing.keteranganPenolakanJaminan;
               }
-            } else if (existing.isReactivated && !hasMdStatus) {
-              mapped.isReactivated = true;
-              mapped.kondisiTerakhir = existing.kondisiTerakhir || 'Rawat Inap';
-              mapped.status_kondisi = existing.status_kondisi || 'Rawat Inap';
-              mapped.statusPerawatan = existing.statusPerawatan || 'Rawat Lanjutan';
-              mapped.statusPemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
-              mapped.status_pemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
-              if (existing.tanggalPulangSebelumnya) mapped.tanggalPulangSebelumnya = existing.tanggalPulangSebelumnya;
             } else if (existing.tanggalPulang && !mapped.tanggalPulang) {
               mapped.tanggalPulang = existing.tanggalPulang;
             }
@@ -1317,6 +1362,10 @@ export const storageService = {
           return true;
         });
 
+        if (myEpoch !== syncEpoch || !api.getAuthToken()) {
+          return [];
+        }
+
         lastSyncTimestamp = Date.now();
         const currentRaw = safeGetItem(STORAGE_KEY_VICTIMS);
         const newJson = JSON.stringify(cleanMergedVictims);
@@ -1333,11 +1382,13 @@ export const storageService = {
     } catch (err) {
       console.warn('[storageService] Backend sync (server offline / belum jalan):', err.message);
     } finally {
-      isSyncing = false;
-      activeSyncPromise = null;
+      if (activeSyncEpoch === myEpoch) {
+        isSyncing = false;
+        activeSyncPromise = null;
+      }
     }
 
-    return this.getVictims();
+    return myEpoch === syncEpoch && api.getAuthToken() ? this.getVictims() : [];
     })();
 
     return activeSyncPromise;
@@ -1348,8 +1399,8 @@ export const storageService = {
    */
   async fetchVictimDetail(id) {
     try {
-      // Selalu sinkronkan dengan backend agar seluruh riwayat kasus multi-episode dan visits korban lengkap
-      await this.syncWithBackend();
+      // Paksa sinkronisasi penuh dengan backend (force=true) agar mutasi terbaru segera tercermin tanpa terhadang throttle 5 detik
+      await this.syncWithBackend(true);
       return this.getVictimById(id);
     } catch (err) {
       console.warn('[storageService] Gagal fetch detail dari backend:', err.message);
@@ -1572,6 +1623,18 @@ export const storageService = {
     }
     if (updatedFields.jenisLaka !== undefined || updatedFields.jenis_laka !== undefined) {
       apiPayload.jenis_laka = updatedFields.jenis_laka ?? updatedFields.jenisLaka ?? null;
+    }
+    if (updatedFields.jenisKelamin !== undefined || updatedFields.jenis_kelamin !== undefined) {
+      const rawJk = updatedFields.jenis_kelamin ?? updatedFields.jenisKelamin;
+      apiPayload.jenis_kelamin = rawJk && rawJk !== '—' ? String(rawJk).trim() : null;
+    }
+    if (updatedFields.ruangan !== undefined || updatedFields.ruangan_rs !== undefined) {
+      const rawRoom = updatedFields.ruangan_rs ?? updatedFields.ruangan;
+      apiPayload.ruangan_rs = rawRoom && rawRoom !== '—' ? String(rawRoom).trim() : null;
+    }
+    if (updatedFields.nomorLaporan !== undefined || updatedFields.nomor_laporan !== undefined) {
+      const rawLp = updatedFields.nomor_laporan ?? updatedFields.nomorLaporan;
+      apiPayload.nomor_laporan = rawLp && rawLp !== '—' ? String(rawLp).trim() : null;
     }
 
     await api.updateCase(caseId, apiPayload);
@@ -2194,13 +2257,7 @@ export const storageService = {
     const victim = this.getVictimById(victimId);
     if (!victim) throw new Error('Data korban tidak ditemukan.');
 
-    const isVictimFinished =
-      victim.statusPemantauan === 'Selesai Dipantau' ||
-      victim.statusPemantauan === 'Selesai' ||
-      ['Sudah Pulang', 'Pulang', 'Selesai', 'Meninggal Dunia'].includes(victim.kondisiTerakhir) ||
-      ['Sudah Pulang', 'Pulang', 'Selesai', 'Meninggal Dunia'].includes(victim.status_kondisi) ||
-      Boolean(victim.tanggalMeninggal);
-    if (isVictimFinished) {
+    if (isVictimFinishedUtil(victim)) {
       throw new Error('Status pemantauan korban ini sudah Selesai. Pencatatan kunjungan baru tidak diperbolehkan.');
     }
 
@@ -2238,22 +2295,6 @@ export const storageService = {
 
       const normalizedStatus = normalizeStatusToBackend(visitData.kondisiKorban);
 
-      // Pastikan data status MD disimpan ke victim lokal sebelum memanggil backend
-      if (visitData.kondisiKorban === 'Meninggal Dunia' || visitData.tanggalMeninggal || normalizedStatus === 'Meninggal Dunia') {
-        victim.tanggalMeninggal = visitData.tanggalMeninggal || victim.tanggalMeninggal;
-        victim.jamMeninggal = visitData.jamMeninggal || victim.jamMeninggal;
-        victim.waktuMeninggal = visitData.waktuMeninggal || (victim.tanggalMeninggal && victim.jamMeninggal ? `${victim.tanggalMeninggal}T${victim.jamMeninggal}:00` : victim.waktuMeninggal);
-        victim.dicatatOleh = visitData.dicatatOleh || visitData.petugasNama || victim.namaPetugas;
-        victim.petugasPencatatId = visitData.petugasId || victim.petugasId;
-        victim.waktuPencatatanMD = visitData.waktuPencatatanMD || new Date().toISOString();
-        victim.kondisiTerakhir = 'Meninggal Dunia';
-        victim.status_kondisi = 'Meninggal Dunia';
-        victim.statusPemantauan = 'Selesai Dipantau';
-        victim.statusPerawatan = 'Meninggal Dunia';
-        victim.jadwalPemantauanBerikutnya = null;
-        this.saveVictim(victim);
-      }
-
       let catatanKondisi = visitData.hasilKunjungan || visitData.catatan || visitData.tindakLanjut || '';
       if ((normalizedStatus === 'Meninggal Dunia' || visitData.kondisiKorban === 'Meninggal Dunia') && (visitData.tanggalMeninggal || victim.tanggalMeninggal)) {
         const tglMD = visitData.tanggalMeninggal || victim.tanggalMeninggal;
@@ -2279,7 +2320,7 @@ export const storageService = {
       formData.append('lat_petugas', String(Number(latVisit)));
       formData.append('lng_petugas', String(Number(lngVisit)));
 
-      // Parameter rujukan jika korban dirujuk ke rumah sakit lain
+      // Parameter rujukan jika korban dirujuk ke rumah sakit lain (jangan mutasi cache lokal sebelum request backend berhasil)
       if (normalizedStatus === 'Dirujuk ke RS Lain') {
         const rujukanRsRaw = (visitData.rumahSakitRujukan || '').trim();
         const rujukanRsName = rujukanRsRaw.toLowerCase();
@@ -2288,60 +2329,15 @@ export const storageService = {
           hospitals.find((h) => (typeof h === 'string' ? h : h?.nama_rs || '').toLowerCase() === rujukanRsName) ||
           hospitals.find((h) => isHospitalNameMatch(typeof h === 'string' ? h : h?.nama_rs || '', rujukanRsRaw));
         const rujukanHospitalId = visitData.rujukan_hospital_id || visitData.targetHospitalId || (targetHospital ? targetHospital.id : null);
-        if (rujukanHospitalId) {
-          formData.append('rujukan_hospital_id', String(rujukanHospitalId));
+        if (!rujukanHospitalId) {
+          throw new Error(`Rumah sakit tujuan "${rujukanRsRaw}" tidak ditemukan di master rumah sakit backend.`);
         }
+        formData.append('rujukan_hospital_id', String(rujukanHospitalId));
         if (visitData.alasanRujukan || visitData.alasan_rujukan) {
           formData.append('alasan_rujukan', visitData.alasanRujukan || visitData.alasan_rujukan);
         }
         if (visitData.catatanRujukan || visitData.catatan_rujukan) {
           formData.append('catatan_rujukan', visitData.catatanRujukan || visitData.catatan_rujukan);
-        }
-
-        if (rujukanRsRaw) {
-          const originHospital = victim.rumahSakit;
-          const destHospital = targetHospital?.nama_rs || rujukanRsRaw;
-          const officers = this.getOfficers();
-          const matchedOfficer = officers.find(
-            (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
-              (rs) => isHospitalNameMatch(rs, destHospital)
-            )
-          );
-          const statusDirujukTeks = `Dirujuk ke ${destHospital}`;
-          victim.rumahSakitAsal = originHospital;
-          victim.rumahSakitTujuan = destHospital;
-          victim.rumahSakit = destHospital;
-          victim.tanggalRujukan = new Date().toISOString();
-          victim.petugasAsalId = victim.petugasId;
-          victim.petugasAsalNama = victim.namaPetugas;
-          if (matchedOfficer) {
-            victim.petugasTujuanId = matchedOfficer.id;
-            victim.petugasTujuanNama = matchedOfficer.nama;
-            victim.petugasId = matchedOfficer.id;
-            victim.namaPetugas = matchedOfficer.nama;
-          }
-          victim.kondisiTerakhir = statusDirujukTeks;
-          victim.statusPerawatan = 'Rujukan';
-          victim.statusRujukan = statusDirujukTeks;
-          victim.statusPemantauan = statusDirujukTeks;
-          victim.isRujukanMasuk = true;
-          victim.rujukanAccepted = false;
-          victim.riwayatRujukan = [
-            ...(victim.riwayatRujukan || []),
-            {
-              id: `REF-${Date.now()}`,
-              tanggal: victim.tanggalRujukan,
-              dariRs: originHospital,
-              keRs: destHospital,
-              petugasAsalId: victim.petugasAsalId,
-              petugasAsalNama: victim.petugasAsalNama,
-              petugasTujuanId: victim.petugasTujuanId,
-              petugasTujuanNama: victim.petugasTujuanNama,
-              alasan: visitData.alasanRujukan || visitData.catatanRujukan || statusDirujukTeks,
-              status: statusDirujukTeks
-            }
-          ];
-          this.saveVictim(victim);
         }
       }
 
@@ -2372,7 +2368,7 @@ export const storageService = {
           targetToReturn.waktuPencatatanMD = visitData.waktuPencatatanMD || targetToReturn.waktuPencatatanMD || new Date().toISOString();
           targetToReturn.kondisiTerakhir = 'Meninggal Dunia';
           targetToReturn.status_kondisi = 'Meninggal Dunia';
-          targetToReturn.statusPemantauan = 'Selesai Dipantau';
+          targetToReturn.statusPemantauan = MONITORING_STATUS.SELESAI_MD;
           targetToReturn.statusPerawatan = 'Meninggal Dunia';
           targetToReturn.jadwalPemantauanBerikutnya = null;
         }
@@ -2381,19 +2377,21 @@ export const storageService = {
           if (Array.isArray(targetToReturn.riwayatAktivitas)) {
             const targetAct = targetToReturn.riwayatAktivitas.find((a) => a.visitId === visitId || a.id === `VISIT-${visitId}`);
             if (targetAct) {
-              targetAct.fotoUrl = visitData.fotoUrl;
               if (targetAct.foto_bukti_url) {
-                cachePhoto(targetAct.foto_bukti_url, visitData.fotoUrl);
+                targetAct.fotoUrl = resolvePhotoUrl(targetAct.foto_bukti_url);
+              } else {
+                targetAct.fotoUrl = visitData.fotoUrl;
               }
               if (targetAct.visitId) {
-                cachePhoto(targetAct.visitId, visitData.fotoUrl);
+                cachePhoto(`VISIT-${targetAct.visitId}`, visitData.fotoUrl);
               }
             }
           }
           if (targetToReturn.kunjunganPertama && (targetToReturn.kunjunganPertama.visitId === visitId || targetToReturn.kunjunganPertama.id === `VISIT-${visitId}`)) {
-            targetToReturn.kunjunganPertama.fotoUrl = visitData.fotoUrl;
             if (targetToReturn.kunjunganPertama.foto_bukti_url) {
-              cachePhoto(targetToReturn.kunjunganPertama.foto_bukti_url, visitData.fotoUrl);
+              targetToReturn.kunjunganPertama.fotoUrl = resolvePhotoUrl(targetToReturn.kunjunganPertama.foto_bukti_url);
+            } else {
+              targetToReturn.kunjunganPertama.fotoUrl = visitData.fotoUrl;
             }
           }
         }
@@ -2523,71 +2521,6 @@ export const storageService = {
   },
 
   /**
-   * Pencatatan Khusus Korban MD (Meninggal Dunia)
-   * Menyimpan tanggal kematian, jam kematian, nama petugas pencatat, dan waktu pencatatan sistem secara permanen.
-   */
-  async recordMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', petugasId, petugasNama } = {}) {
-    return this.addMonitoring(victimId, {
-      kondisi: 'Meninggal Dunia',
-      kondisiKorban: 'Meninggal Dunia',
-      statusKonfirmasi: 'Terkonfirmasi',
-      tanggalMeninggal,
-      jamMeninggal,
-      waktuMeninggal: tanggalMeninggal && jamMeninggal ? new Date(`${tanggalMeninggal}T${jamMeninggal}`).toISOString() : new Date().toISOString(),
-      hasilPemantauan: catatan || `Korban dinyatakan Meninggal Dunia pada tanggal ${tanggalMeninggal} pukul ${jamMeninggal} WIB.`,
-      catatanTambahan: catatan,
-      petugasId,
-      petugasNama,
-      checklistTindakan: ['Verifikasi Berkas Medis Kematian', 'Koordinasi Ahli Waris Korban'],
-      statusTindakLanjut: 'Sudah Selesai'
-    });
-  },
-
-  /**
-   * Pembaruan Khusus Tanggal & Jam Meninggal Dunia (MD)
-   * Menyimpan tanggal kematian, jam kematian, nama petugas pencatat, dan waktu pencatatan sistem secara permanen.
-   */
-  updateMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', dicatatOleh, petugasId } = {}) {
-    if (!victimId) return null;
-    const victims = this.getVictims();
-    const index = victims.findIndex(
-      (v) => String(v.id) === String(victimId) || String(v.caseId) === String(victimId) || v.nomorTiket === victimId
-    );
-    if (index === -1) return null;
-
-    const vCopy = { ...victims[index] };
-    if (tanggalMeninggal) vCopy.tanggalMeninggal = tanggalMeninggal;
-    if (jamMeninggal) vCopy.jamMeninggal = jamMeninggal.replace(/\s*WIB/i, '').trim();
-    if (vCopy.tanggalMeninggal && vCopy.jamMeninggal) {
-      vCopy.waktuMeninggal = `${vCopy.tanggalMeninggal}T${vCopy.jamMeninggal}:00`;
-    }
-    if (dicatatOleh) vCopy.dicatatOleh = dicatatOleh;
-    if (petugasId) vCopy.petugasPencatatId = petugasId;
-    vCopy.waktuPencatatanMD = vCopy.waktuPencatatanMD || new Date().toISOString();
-    vCopy.kondisiTerakhir = 'Meninggal Dunia';
-    vCopy.status_kondisi = 'Meninggal Dunia';
-    vCopy.statusPemantauan = MONITORING_STATUS.SELESAI_MD;
-    vCopy.status_pemantauan = MONITORING_STATUS.SELESAI_MD;
-    vCopy.statusPerawatan = 'Meninggal Dunia';
-    vCopy.jadwalPemantauanBerikutnya = null;
-
-    if (Array.isArray(vCopy.riwayatPerawatan)) {
-      const mdItem = vCopy.riwayatPerawatan.find((r) => r.jenisPerawatan === 'Meninggal Dunia' || r.status === 'Meninggal Dunia');
-      if (mdItem) {
-        mdItem.tanggalMeninggal = vCopy.tanggalMeninggal;
-        mdItem.jamMeninggal = vCopy.jamMeninggal;
-        mdItem.dicatatOleh = vCopy.dicatatOleh;
-        if (vCopy.waktuMeninggal) mdItem.tanggal = vCopy.waktuMeninggal;
-      }
-    }
-
-    victims[index] = vCopy;
-    this.saveVictims(victims);
-    window.dispatchEvent(new CustomEvent('jr_victims_updated'));
-    return vCopy;
-  },
-
-  /**
    * Add a continuous monitoring activity to an existing victim
    */
   async addMonitoring(victimId, monitoringData) {
@@ -2607,6 +2540,10 @@ export const storageService = {
         const detail = await api.getCaseById(caseId);
         const pending = detail?.visits?.find((vis) => vis.status_kunjungan === 'Menunggu');
         if (pending) visitId = pending.id;
+      }
+
+      if (!visitId) {
+        throw new Error('Tidak ada jadwal kunjungan aktif (Menunggu) untuk kasus ini.');
       }
 
       if (visitId) {
@@ -2638,52 +2575,10 @@ export const storageService = {
             : checklist.some((c) => /laporan polisi|\blp\b/i.test(c));
 
         const normalizedStatus = normalizeStatusToBackend(monitoringData.kondisi || monitoringData.kondisiKorban);
-
-        // Pastikan data status MD disimpan ke victim lokal sebelum memanggil backend
-        if (monitoringData.kondisi === 'Meninggal Dunia' || monitoringData.kondisiKorban === 'Meninggal Dunia' || monitoringData.tanggalMeninggal || normalizedStatus === 'Meninggal Dunia') {
-          victim.tanggalMeninggal = monitoringData.tanggalMeninggal || victim.tanggalMeninggal;
-          victim.jamMeninggal = monitoringData.jamMeninggal || victim.jamMeninggal;
-          victim.waktuMeninggal = monitoringData.waktuMeninggal || (victim.tanggalMeninggal && victim.jamMeninggal ? `${victim.tanggalMeninggal}T${victim.jamMeninggal}:00` : victim.waktuMeninggal);
-          victim.dicatatOleh = monitoringData.dicatatOleh || monitoringData.petugasNama || victim.namaPetugas;
-          victim.petugasPencatatId = monitoringData.petugasId || victim.petugasId;
-          victim.waktuPencatatanMD = monitoringData.waktuPencatatanMD || new Date().toISOString();
-          victim.kondisiTerakhir = 'Meninggal Dunia';
-          victim.status_kondisi = 'Meninggal Dunia';
-          victim.statusPemantauan = 'Selesai Dipantau';
-          victim.statusPerawatan = 'Meninggal Dunia';
-          victim.jadwalPemantauanBerikutnya = null;
-          this.saveVictim(victim);
-        }
-
-        // Pastikan data status Pulang disimpan ke victim lokal sebelum memanggil backend (kecuali penolakan jaminan JR)
         const isPenolakanJR = Boolean(
           monitoringData.isPenolakanJaminanJR ||
           String(monitoringData.kondisi || monitoringData.kondisiKorban || '').toLowerCase().includes('tidak bersedia')
         );
-
-        if (isPenolakanJR) {
-          victim.isPenolakanJaminanJR = true;
-          victim.tanggalPenolakanJaminan = monitoringData.tanggalPenolakan || new Date().toISOString().split('T')[0];
-          victim.keteranganPenolakanJaminan = monitoringData.keteranganPenolakan || monitoringData.catatanTambahan || '';
-          victim.kondisiTerakhir = 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja';
-          victim.status_kondisi = 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja';
-          victim.statusPemantauan = MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
-          victim.status_pemantauan = MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
-          victim.statusPerawatan = 'Tidak Bersedia Jaminan JR';
-          victim.statusTindakLanjut = 'Sudah Selesai';
-          victim.jadwalPemantauanBerikutnya = null;
-          this.saveVictim(victim);
-        } else if (monitoringData.kondisi === 'Sudah Pulang' || monitoringData.kondisi === 'Pulang' || monitoringData.kondisiKorban === 'Sudah Pulang' || monitoringData.kondisiKorban === 'Pulang' || normalizedStatus === 'Selesai') {
-          victim.kondisiTerakhir = 'Sudah Pulang';
-          victim.status_kondisi = 'Sudah Pulang';
-          victim.statusPemantauan = MONITORING_STATUS.SELESAI_PULANG;
-          victim.status_pemantauan = MONITORING_STATUS.SELESAI_PULANG;
-          victim.statusPerawatan = 'Pulang';
-          victim.statusTindakLanjut = 'Sudah Selesai';
-          victim.tanggalPulang = monitoringData.tanggalPulang || (monitoringData.waktuAktualKunjungan || new Date().toISOString()).split('T')[0];
-          victim.jadwalPemantauanBerikutnya = null;
-          this.saveVictim(victim);
-        }
 
         let catatanKondisi = monitoringData.hasilPemantauan || monitoringData.catatan || '';
         const metodeLabel = monitoringData.metodePemantauan === 'Konfirmasi Telepon' ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
@@ -2851,29 +2746,28 @@ export const storageService = {
             if (Array.isArray(targetToReturn.riwayatAktivitas)) {
               const targetAct = targetToReturn.riwayatAktivitas.find((a) => a.visitId === visitId || a.id === `VISIT-${visitId}`);
               if (targetAct) {
-                targetAct.fotoUrl = monitoringData.fotoUrl;
                 if (targetAct.foto_bukti_url) {
-                  cachePhoto(targetAct.foto_bukti_url, monitoringData.fotoUrl);
+                  targetAct.fotoUrl = resolvePhotoUrl(targetAct.foto_bukti_url);
+                } else {
+                  targetAct.fotoUrl = monitoringData.fotoUrl;
                 }
                 if (targetAct.visitId) {
-                  cachePhoto(targetAct.visitId, monitoringData.fotoUrl);
+                  cachePhoto(`VISIT-${targetAct.visitId}`, monitoringData.fotoUrl);
                 }
               }
             }
             if (Array.isArray(targetToReturn.riwayatPemantauan)) {
               const targetMon = targetToReturn.riwayatPemantauan.find((a) => a.visitId === visitId || a.id === `VISIT-${visitId}`);
               if (targetMon) {
-                targetMon.fotoUrl = monitoringData.fotoUrl;
-                if (targetMon.foto_bukti_url) {
-                  cachePhoto(targetMon.foto_bukti_url, monitoringData.fotoUrl);
-                }
+                targetMon.fotoUrl = targetMon.foto_bukti_url
+                  ? resolvePhotoUrl(targetMon.foto_bukti_url)
+                  : monitoringData.fotoUrl;
               }
             }
             if (targetToReturn.kunjunganPertama && (targetToReturn.kunjunganPertama.visitId === visitId || targetToReturn.kunjunganPertama.id === `VISIT-${visitId}`)) {
-              targetToReturn.kunjunganPertama.fotoUrl = monitoringData.fotoUrl;
-              if (targetToReturn.kunjunganPertama.foto_bukti_url) {
-                cachePhoto(targetToReturn.kunjunganPertama.foto_bukti_url, monitoringData.fotoUrl);
-              }
+              targetToReturn.kunjunganPertama.fotoUrl = targetToReturn.kunjunganPertama.foto_bukti_url
+                ? resolvePhotoUrl(targetToReturn.kunjunganPertama.foto_bukti_url)
+                : monitoringData.fotoUrl;
             }
           }
 
@@ -3149,64 +3043,12 @@ export const storageService = {
       vCopy.statusPerawatan = 'Pulang';
       vCopy.statusTindakLanjut = 'Sudah Selesai';
       vCopy.jadwalPemantauanBerikutnya = null;
-    } else if (kondisi === 'Dirujuk' || monitoringData.rumahSakitRujukan) {
-      const destHospital = (monitoringData.rumahSakitRujukan || '').trim();
-      const originHospital = vCopy.rumahSakit;
+    } else if (kondisi === 'Dirujuk') {
+      const destHospital = (monitoringData.rumahSakitRujukan || vCopy.rumahSakitTujuan || '').trim();
       const statusDirujukTeks = destHospital ? `Dirujuk ke ${destHospital}` : 'Dirujuk ke RS Lain';
-
-      vCopy.rumahSakitAsal = vCopy.rumahSakitAsal || originHospital;
-      vCopy.rumahSakitTujuan = destHospital;
-      vCopy.tanggalRujukan = monDate;
-      vCopy.petugasAsalId = vCopy.petugasId;
-      vCopy.petugasAsalNama = vCopy.namaPetugas;
-
-      // Cari petugas tujuan
-      const officers = this.getOfficers();
-      const matchedOfficer = officers.find(
-        (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
-          (rs) => isHospitalNameMatch(rs, destHospital)
-        )
-      );
-      if (matchedOfficer) {
-        vCopy.petugasTujuanId = matchedOfficer.id;
-        vCopy.petugasTujuanNama = matchedOfficer.nama;
-      }
-
       vCopy.statusPemantauan = statusDirujukTeks;
       vCopy.kondisiTerakhir = statusDirujukTeks;
-      vCopy.statusPerawatan = 'Rujukan';
-      vCopy.isRujukanMasuk = true;
-      vCopy.rujukanAccepted = false;
       vCopy.jadwalPemantauanBerikutnya = null;
-
-      // Catat di riwayat rujukan
-      const refItem = {
-        id: `REF-${Date.now()}`,
-        tanggal: monDate,
-        dariRs: originHospital,
-        keRs: destHospital,
-        petugasAsalId: vCopy.petugasAsalId,
-        petugasAsalNama: vCopy.petugasAsalNama,
-        petugasTujuanId: vCopy.petugasTujuanId,
-        petugasTujuanNama: vCopy.petugasTujuanNama,
-        alasan: monitoringData.catatanTambahan || `Pasien dirujuk dari ${originHospital} ke ${destHospital}`,
-        status: statusDirujukTeks
-      };
-      vCopy.riwayatRujukan = [...(vCopy.riwayatRujukan || []), refItem];
-
-      // Catat di riwayat perawatan
-      const newCareItem = {
-        id: `CARE-REF-${Date.now()}`,
-        tanggal: monDate,
-        rumahSakit: destHospital,
-        rumahSakitAsal: originHospital,
-        jenisPerawatan: 'Rujukan',
-        status: statusDirujukTeks,
-        petugasId: vCopy.petugasTujuanId,
-        petugasNama: vCopy.petugasTujuanNama,
-        catatan: refItem.alasan
-      };
-      vCopy.riwayatPerawatan = [...(vCopy.riwayatPerawatan || []), newCareItem];
     } else {
       // Masih Dirawat / Rawat Inap / Luka Berat / Luka Ringan
       vCopy.statusPemantauan = 'Pemantauan Aktif';
@@ -3219,85 +3061,60 @@ export const storageService = {
   },
 
   /**
-   * Pencatatan Khusus Korban MD (Meninggal Dunia)
-   * Menyimpan tanggal kematian, jam kematian, nama petugas pencatat, dan waktu pencatatan sistem secara permanen.
+   * Konfirmasi Rawat Lanjutan:
+   * Menangani kondisi pasien yang sudah pulang, kemudian menjalani rawat lanjutan
+   * di RS yang sama atau di RS berbeda, tersimpan permanen ke MySQL (POST /api/cases/:id/reactivate).
    */
-  async recordMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', petugasId, petugasNama } = {}) {
-    return this.addMonitoring(victimId, {
-      kondisi: 'Meninggal Dunia',
-      kondisiKorban: 'Meninggal Dunia',
-      statusKonfirmasi: 'Terkonfirmasi',
-      tanggalMeninggal,
-      jamMeninggal,
-      waktuMeninggal: tanggalMeninggal && jamMeninggal ? new Date(`${tanggalMeninggal}T${jamMeninggal}`).toISOString() : new Date().toISOString(),
-      hasilPemantauan: catatan || `Korban dinyatakan Meninggal Dunia pada tanggal ${tanggalMeninggal} pukul ${jamMeninggal} WIB.`,
-      catatanTambahan: catatan,
-      petugasId,
-      petugasNama,
-      checklistTindakan: ['Verifikasi Berkas Medis Kematian', 'Koordinasi Ahli Waris Korban'],
-      statusTindakLanjut: 'Sudah Selesai'
-    });
-  },
-
-  /**
-   * Pembaruan Khusus Tanggal & Jam Meninggal Dunia (MD)
-   * Menyimpan tanggal kematian, jam kematian, nama petugas pencatat, dan waktu pencatatan sistem secara permanen.
-   */
-  updateMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', dicatatOleh, petugasId } = {}) {
+  async confirmRawatLanjutan(victimId, { rumahSakit, hospitalId, tanggalMasuk, catatan, isSameHospital = true } = {}) {
     if (!victimId) return null;
     const victims = this.getVictims();
+    const idStr = String(victimId).trim();
     const index = victims.findIndex(
-      (v) => String(v.id) === String(victimId) || String(v.caseId) === String(victimId) || v.nomorTiket === victimId
+      (v) =>
+        String(v.id) === idStr ||
+        String(v.caseId) === idStr ||
+        v.nomorTiket === idStr ||
+        (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(idStr))
     );
     if (index === -1) return null;
 
     const vCopy = { ...victims[index] };
-    if (tanggalMeninggal) vCopy.tanggalMeninggal = tanggalMeninggal;
-    if (jamMeninggal) vCopy.jamMeninggal = jamMeninggal.replace(/\s*WIB/i, '').trim();
-    if (vCopy.tanggalMeninggal && vCopy.jamMeninggal) {
-      vCopy.waktuMeninggal = `${vCopy.tanggalMeninggal}T${vCopy.jamMeninggal}:00`;
-    }
-    if (dicatatOleh) vCopy.dicatatOleh = dicatatOleh;
-    if (petugasId) vCopy.petugasPencatatId = petugasId;
-    vCopy.waktuPencatatanMD = vCopy.waktuPencatatanMD || new Date().toISOString();
-    vCopy.kondisiTerakhir = 'Meninggal Dunia';
-    vCopy.status_kondisi = 'Meninggal Dunia';
-    vCopy.statusPemantauan = MONITORING_STATUS.SELESAI_MD;
-    vCopy.status_pemantauan = MONITORING_STATUS.SELESAI_MD;
-    vCopy.statusPerawatan = 'Meninggal Dunia';
-    vCopy.jadwalPemantauanBerikutnya = null;
-
-    if (Array.isArray(vCopy.riwayatPerawatan)) {
-      const mdItem = vCopy.riwayatPerawatan.find((r) => r.jenisPerawatan === 'Meninggal Dunia' || r.status === 'Meninggal Dunia');
-      if (mdItem) {
-        mdItem.tanggalMeninggal = vCopy.tanggalMeninggal;
-        mdItem.jamMeninggal = vCopy.jamMeninggal;
-        mdItem.dicatatOleh = vCopy.dicatatOleh;
-        if (vCopy.waktuMeninggal) mdItem.tanggal = vCopy.waktuMeninggal;
-      }
-    }
-
-    victims[index] = vCopy;
-    this.saveVictims(victims);
-    window.dispatchEvent(new CustomEvent('jr_victims_updated'));
-    return vCopy;
-  },
-
-  /**
-   * Konfirmasi Rawat Lanjutan:
-   * Menangani kondisi pasien yang sudah pulang, kemudian menjalani rawat lanjutan
-   * di RS yang sama atau di RS berbeda, tanpa membuat duplikasi entri korban.
-   */
-  confirmRawatLanjutan(victimId, { rumahSakit, tanggalMasuk, catatan, isSameHospital = true } = {}) {
-    const victims = this.getVictims();
-    const index = victims.findIndex((v) => v.id === victimId);
-    if (index === -1) return null;
-
-    const vCopy = { ...victims[index] };
-    const nowIso = tanggalMasuk ? new Date(tanggalMasuk).toISOString() : new Date().toISOString();
     const originHospital = vCopy.rumahSakit;
-    const targetHospital = (rumahSakit || originHospital).trim();
-    const sameHospital = isSameHospital || (targetHospital.toLowerCase() === (originHospital || '').toLowerCase());
+    const targetHospital = (rumahSakit || originHospital || '').trim();
+    const sameHospital = isSameHospital && isHospitalNameMatch(targetHospital, originHospital);
+
+    const caseId = vCopy.caseId || (Number.isInteger(Number(vCopy.id)) && Number(vCopy.id) > 0 ? Number(vCopy.id) : null);
+    if (caseId && api.getAuthToken()) {
+      let resolvedHospitalId = hospitalId || null;
+      if (!resolvedHospitalId && targetHospital) {
+        const hospitals = await this.getOrFetchHospitals().catch(() => []);
+        const targetLower = targetHospital.toLowerCase();
+        const foundHosp =
+          hospitals.find((h) => (typeof h === 'object' && (h?.nama_rs || '').toLowerCase() === targetLower)) ||
+          hospitals.find((h) => typeof h === 'object' && isHospitalNameMatch(h?.nama_rs || '', targetHospital));
+        if (foundHosp?.id) {
+          resolvedHospitalId = foundHosp.id;
+        }
+      }
+      if (!resolvedHospitalId && sameHospital && (vCopy.hospital_id || vCopy.hospitalId)) {
+        resolvedHospitalId = vCopy.hospital_id || vCopy.hospitalId;
+      }
+
+      await api.reactivateCase(caseId, {
+        hospital_id: resolvedHospitalId ? Number(resolvedHospitalId) : undefined,
+        rumah_sakit: targetHospital || undefined,
+        tanggal_masuk: tanggalMasuk || undefined,
+        catatan: catatan || undefined
+      });
+
+      const fresh = await this.fetchVictimDetail(caseId);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new Event('jr_victims_updated'));
+      }
+      return fresh || this.getVictimById(caseId);
+    }
+
+    const nowIso = tanggalMasuk ? new Date(tanggalMasuk).toISOString() : new Date().toISOString();
 
     // Cari penugasan petugas untuk rumah sakit tujuan
     const officers = this.getOfficers();
@@ -3389,8 +3206,8 @@ export const storageService = {
     vCopy.status_kondisi = 'Rawat Inap';
     vCopy.statusKonfirmasiKondisi = 'Terkonfirmasi';
     vCopy.statusPerawatan = 'Rawat Lanjutan';
-    vCopy.statusPemantauan = MONITORING_STATUS.DALAM_PEMANTAUAN;
-    vCopy.status_pemantauan = MONITORING_STATUS.DALAM_PEMANTAUAN;
+    vCopy.statusPemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
+    vCopy.status_pemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
     vCopy.tanggalPemantauanTerakhir = nowIso;
     vCopy.jadwalPemantauanBerikutnya = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
 
@@ -3535,19 +3352,41 @@ export const storageService = {
 
   /**
    * Pembaruan Khusus Tanggal & Jam Meninggal Dunia (MD)
-   * Menyimpan tanggal kematian, jam kematian, nama petugas pencatat, dan waktu pencatatan sistem secara permanen.
+   * Menyimpan perubahan waktu kematian secara permanen ke MySQL (PATCH /api/cases/:id/md-time).
    */
-  updateMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', dicatatOleh, petugasId } = {}) {
+  async updateMeninggalDunia(victimId, { tanggalMeninggal, jamMeninggal, catatan = '', dicatatOleh, petugasId } = {}) {
     if (!victimId) return null;
     const victims = this.getVictims();
+    const idStr = String(victimId).trim();
     const index = victims.findIndex(
-      (v) => String(v.id) === String(victimId) || String(v.caseId) === String(victimId) || v.nomorTiket === victimId
+      (v) =>
+        String(v.id) === idStr ||
+        String(v.caseId) === idStr ||
+        v.nomorTiket === idStr ||
+        (Array.isArray(v.secondaryIds) && v.secondaryIds.map(String).includes(idStr))
     );
     if (index === -1) return null;
 
     const vCopy = { ...victims[index] };
-    if (tanggalMeninggal) vCopy.tanggalMeninggal = tanggalMeninggal;
-    if (jamMeninggal) vCopy.jamMeninggal = jamMeninggal.replace(/\s*WIB/i, '').trim();
+    const cleanJam = jamMeninggal ? String(jamMeninggal).replace(/\s*WIB/i, '').trim() : vCopy.jamMeninggal;
+    const cleanTgl = tanggalMeninggal || vCopy.tanggalMeninggal;
+    const caseId = vCopy.caseId || (Number.isInteger(Number(vCopy.id)) && Number(vCopy.id) > 0 ? Number(vCopy.id) : null);
+
+    if (caseId && api.getAuthToken()) {
+      await api.updateCaseMdTime(caseId, {
+        tanggal_meninggal: cleanTgl,
+        jam_meninggal: cleanJam,
+        dicatat_oleh: dicatatOleh || undefined
+      });
+      const fresh = await this.fetchVictimDetail(caseId);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('jr_victims_updated'));
+      }
+      return fresh || this.getVictimById(caseId);
+    }
+
+    if (cleanTgl) vCopy.tanggalMeninggal = cleanTgl;
+    if (cleanJam) vCopy.jamMeninggal = cleanJam;
     if (vCopy.tanggalMeninggal && vCopy.jamMeninggal) {
       vCopy.waktuMeninggal = `${vCopy.tanggalMeninggal}T${vCopy.jamMeninggal}:00`;
     }
@@ -3573,27 +3412,31 @@ export const storageService = {
 
     victims[index] = vCopy;
     this.saveVictims(victims);
-    window.dispatchEvent(new CustomEvent('jr_victims_updated'));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('jr_victims_updated'));
+    }
     return vCopy;
   },
 
   /**
    * Konfirmasi Rujukan:
    * Menangani kondisi pasien yang masih dirawat dan dipindahkan/dirujuk ke RS lain,
-   * sekaligus menyinkronkan ke backend POST /api/visits/:visitId/submit agar case_referrals & reminder bot aktif.
+   * sekaligus menyinkronkan ke backend POST /api/visits/:visitId/submit dengan validasi GPS nyata (tanpa koordinat palsu).
    */
-  async confirmRujukan(victimId, { rumahSakitTujuan, tanggalRujukan, catatan } = {}) {
+  async confirmRujukan(victimId, { rumahSakitTujuan, tanggalRujukan, catatan, latitude, longitude, lat_petugas, lng_petugas, fotoFile } = {}) {
     const victims = this.getVictims();
-    const index = victims.findIndex((v) => v.id === victimId);
+    const idStr = String(victimId || '').trim();
+    const index = victims.findIndex(
+      (v) => String(v.id) === idStr || String(v.caseId) === idStr || v.nomorTiket === idStr
+    );
     if (index === -1) return null;
 
-    const vCopy = { ...victims[index] };
+    const currentVictim = victims[index];
     const nowIso = tanggalRujukan ? new Date(tanggalRujukan).toISOString() : new Date().toISOString();
-    const originHospital = vCopy.rumahSakit;
-    const destHospital = (rumahSakitTujuan || originHospital).trim();
+    const originHospital = currentVictim.rumahSakit;
+    const destHospital = (rumahSakitTujuan || originHospital || '').trim();
     const noteText = catatan || `Pasien dirujuk dari ${originHospital} ke ${destHospital} untuk fasilitas medis lanjutan.`;
 
-    // Cari penugasan petugas untuk RS tujuan
     const officers = this.getOfficers();
     const matchedOfficer = officers.find(
       (o) => o.status !== 'Nonaktif' && Array.isArray(o.plottingRs) && o.plottingRs.some(
@@ -3601,97 +3444,15 @@ export const storageService = {
       )
     );
 
-    const newCareId = `CARE-REF-${Date.now()}`;
-    const newCareItem = {
-      id: newCareId,
-      tanggal: nowIso,
-      rumahSakit: destHospital,
-      rumahSakitAsal: originHospital,
-      jenisPerawatan: 'Rujukan',
-      status: 'Dirujuk',
-      petugasId: matchedOfficer ? matchedOfficer.id : null,
-      petugasNama: matchedOfficer ? matchedOfficer.nama : 'Belum Ada Petugas Penanggung Jawab',
-      catatan: noteText
-    };
-
-    vCopy.riwayatPerawatan = [...(vCopy.riwayatPerawatan || []), newCareItem];
-
-    // Buat entri aktivitas pemantauan rujukan
-    const actId = `ACT-${Date.now().toString().slice(-6)}`;
-    const newAct = {
-      id: actId,
-      victimId,
-      jenisAktivitas: 'Rujukan ke RS Lain',
-      tanggal: nowIso,
-      tanggalKunjungan: nowIso,
-      waktuAktualKunjungan: nowIso,
-      waktuPencatatanSistem: new Date().toISOString(),
-      statusKunjungan: 'Selesai Tepat Waktu',
-      status_kunjungan: 'Selesai Tepat Waktu',
-      kondisiKorban: 'Dirujuk',
-      statusKonfirmasi: 'Terkonfirmasi',
-      sumberInfo: 'Fasilitas Kesehatan / Bot WhatsApp',
-      hasilKomunikasi: newCareItem.catatan,
-      hasilPemantauan: newCareItem.catatan,
-      tindakLanjut: `Pemantauan dilanjutkan di ${destHospital}`,
-      catatanTindakLanjut: `Pemantauan dilanjutkan di ${destHospital}`,
-      rumahSakitRujukan: destHospital,
-      petugasId: newCareItem.petugasId,
-      petugasNama: newCareItem.petugasNama
-    };
-
-    vCopy.riwayatAktivitas = [newAct, ...(vCopy.riwayatAktivitas || [])];
-    vCopy.rumahSakitAsal = originHospital;
-    vCopy.rumahSakitTujuan = destHospital;
-    vCopy.rumahSakit = destHospital; // Pasien resmi berpindah faskes aktif ke RS Tujuan rujukan
-    vCopy.tanggalRujukan = nowIso;
-    vCopy.petugasAsalId = vCopy.petugasId;
-    vCopy.petugasAsalNama = vCopy.namaPetugas;
-
-    if (matchedOfficer) {
-      vCopy.petugasId = matchedOfficer.id;
-      vCopy.namaPetugas = matchedOfficer.nama;
-      vCopy.backendOfficerId = matchedOfficer.backendOfficerId || matchedOfficer.backendId || null;
-      vCopy.petugasTujuanId = matchedOfficer.id;
-      vCopy.petugasTujuanNama = matchedOfficer.nama;
-    } else {
-      vCopy.petugasId = null;
-      vCopy.namaPetugas = 'Belum Ada Petugas Penanggung Jawab';
-      vCopy.petugasTujuanId = null;
-      vCopy.petugasTujuanNama = 'Belum Ditugaskan';
-    }
-
-    const statusDirujukTeks = `Dirujuk ke ${destHospital}`;
-    vCopy.kondisiTerakhir = statusDirujukTeks;
-    vCopy.statusKonfirmasiKondisi = 'Terkonfirmasi';
-    vCopy.statusPerawatan = 'Rujukan';
-    vCopy.statusRujukan = statusDirujukTeks;
-    vCopy.statusPemantauan = statusDirujukTeks; // Keluar dari pemantauan aktif RS asal!
-    vCopy.isRujukanMasuk = true;
-    vCopy.rujukanAccepted = false;
-
-    // Catat di riwayat rujukan
-    const refItem = {
-      id: `REF-${Date.now()}`,
-      tanggal: nowIso,
-      dariRs: originHospital,
-      keRs: destHospital,
-      petugasAsalId: vCopy.petugasAsalId,
-      petugasAsalNama: vCopy.petugasAsalNama,
-      petugasTujuanId: vCopy.petugasTujuanId,
-      petugasTujuanNama: vCopy.petugasTujuanNama,
-      alasan: catatan || `Pasien dirujuk dari ${originHospital} ke ${destHospital}`,
-      status: statusDirujukTeks
-    };
-    vCopy.riwayatRujukan = [...(vCopy.riwayatRujukan || []), refItem];
-    vCopy.tanggalPemantauanTerakhir = nowIso;
-    vCopy.jadwalPemantauanBerikutnya = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
-
-    // Sinkronkan ke backend Express (POST /api/visits/:visitId/submit) sebelum commit lokal & notifikasi
-    const caseId = vCopy.caseId || vCopy.backendCaseId || (Number.isInteger(Number(vCopy.id)) && Number(vCopy.id) > 0 ? Number(vCopy.id) : null);
-    let syncedVictim = null;
+    const caseId = currentVictim.caseId || currentVictim.backendCaseId || (Number.isInteger(Number(currentVictim.id)) && Number(currentVictim.id) > 0 ? Number(currentVictim.id) : null);
     if (caseId && api.getAuthToken()) {
-      let visitId = vCopy.activeVisitId;
+      const effLat = lat_petugas ?? latitude;
+      const effLng = lng_petugas ?? longitude;
+      if (!isValidCoordPair(effLat, effLng)) {
+        throw new Error('Rujukan pasien ke rumah sakit lain wajib dicatat melalui formulir Catat Kunjungan disertai titik GPS dan foto bukti lapangan.');
+      }
+
+      let visitId = currentVictim.activeVisitId;
       if (!visitId) {
         const detailRes = await api.getCaseById(caseId).catch(() => null);
         const pendingVisit = (detailRes?.visits || []).find((vis) => vis.status_kunjungan === 'Menunggu');
@@ -3718,23 +3479,121 @@ export const storageService = {
       formData.append('cek_arahan_lp', 'true');
       formData.append('catatan_kondisi', noteText);
       formData.append('status_kondisi_terbaru', 'Dirujuk ke RS Lain');
-      formData.append('lat_petugas', String(vCopy.hospital_lat ?? '0.5071'));
-      formData.append('lng_petugas', String(vCopy.hospital_lng ?? '101.4478'));
+      formData.append('lat_petugas', String(Number(effLat)));
+      formData.append('lng_petugas', String(Number(effLng)));
       formData.append('rujukan_hospital_id', String(targetHospital.id));
       formData.append('alasan_rujukan', noteText);
       formData.append('catatan_rujukan', noteText);
+      if (fotoFile instanceof File) {
+        formData.append('foto_bukti', fotoFile);
+      }
 
       const submitRes = await api.submitVisit(visitId, formData);
       const backendAssignedOfficer = submitRes?.referral?.assigned_officer;
-      if (backendAssignedOfficer) {
-        vCopy.petugasTujuanNama = backendAssignedOfficer.nama;
-        vCopy.namaPetugas = backendAssignedOfficer.nama;
-        vCopy.backendOfficerId = backendAssignedOfficer.id;
-      }
-      syncedVictim = await this.fetchVictimDetail(caseId).catch(() => null);
+      const syncedVictim = await this.fetchVictimDetail(caseId).catch(() => null);
+
+      this.addNotification({
+        type: 'RUJUKAN_MASUK',
+        title: 'Rujukan Korban Masuk',
+        message: `Korban ${currentVictim.nama} telah dirujuk dari ${originHospital} ke ${destHospital}.`,
+        victimId: currentVictim.id,
+        victimName: currentVictim.nama,
+        victimNik: currentVictim.nik,
+        rumahSakitAsal: originHospital,
+        rumahSakitTujuan: destHospital,
+        officerId: matchedOfficer?.id || backendAssignedOfficer?.id || null,
+        officerName: backendAssignedOfficer?.nama || matchedOfficer?.nama || 'Petugas RS Tujuan',
+        senderOfficerName: currentVictim.namaPetugas || 'Petugas RS Asal'
+      });
+
+      if (syncedVictim) return syncedVictim;
     }
 
-    // Kirim notifikasi lokal ke petugas penanggung jawab RS Tujuan (RS B)
+    const vCopy = { ...currentVictim };
+    const newCareId = `CARE-REF-${Date.now()}`;
+    const newCareItem = {
+      id: newCareId,
+      tanggal: nowIso,
+      rumahSakit: destHospital,
+      rumahSakitAsal: originHospital,
+      jenisPerawatan: 'Rujukan',
+      status: 'Dirujuk',
+      petugasId: matchedOfficer ? matchedOfficer.id : null,
+      petugasNama: matchedOfficer ? matchedOfficer.nama : 'Belum Ada Petugas Penanggung Jawab',
+      catatan: noteText
+    };
+
+    vCopy.riwayatPerawatan = [...(vCopy.riwayatPerawatan || []), newCareItem];
+
+    const actId = `ACT-${Date.now().toString().slice(-6)}`;
+    const newAct = {
+      id: actId,
+      victimId,
+      jenisAktivitas: 'Rujukan ke RS Lain',
+      tanggal: nowIso,
+      tanggalKunjungan: nowIso,
+      waktuAktualKunjungan: nowIso,
+      waktuPencatatanSistem: new Date().toISOString(),
+      statusKunjungan: 'Selesai Tepat Waktu',
+      status_kunjungan: 'Selesai Tepat Waktu',
+      kondisiKorban: 'Dirujuk',
+      statusKonfirmasi: 'Terkonfirmasi',
+      sumberInfo: 'Fasilitas Kesehatan / Bot WhatsApp',
+      hasilKomunikasi: newCareItem.catatan,
+      hasilPemantauan: newCareItem.catatan,
+      tindakLanjut: `Pemantauan dilanjutkan di ${destHospital}`,
+      catatanTindakLanjut: `Pemantauan dilanjutkan di ${destHospital}`,
+      rumahSakitRujukan: destHospital,
+      petugasId: newCareItem.petugasId,
+      petugasNama: newCareItem.petugasNama
+    };
+
+    vCopy.riwayatAktivitas = [newAct, ...(vCopy.riwayatAktivitas || [])];
+    vCopy.rumahSakitAsal = originHospital;
+    vCopy.rumahSakitTujuan = destHospital;
+    vCopy.rumahSakit = destHospital;
+    vCopy.tanggalRujukan = nowIso;
+    vCopy.petugasAsalId = vCopy.petugasId;
+    vCopy.petugasAsalNama = vCopy.namaPetugas;
+
+    if (matchedOfficer) {
+      vCopy.petugasId = matchedOfficer.id;
+      vCopy.namaPetugas = matchedOfficer.nama;
+      vCopy.backendOfficerId = matchedOfficer.backendOfficerId || matchedOfficer.backendId || null;
+      vCopy.petugasTujuanId = matchedOfficer.id;
+      vCopy.petugasTujuanNama = matchedOfficer.nama;
+    } else {
+      vCopy.petugasId = null;
+      vCopy.namaPetugas = 'Belum Ada Petugas Penanggung Jawab';
+      vCopy.petugasTujuanId = null;
+      vCopy.petugasTujuanNama = 'Belum Ditugaskan';
+    }
+
+    const statusDirujukTeks = `Dirujuk ke ${destHospital}`;
+    vCopy.kondisiTerakhir = statusDirujukTeks;
+    vCopy.statusKonfirmasiKondisi = 'Terkonfirmasi';
+    vCopy.statusPerawatan = 'Rujukan';
+    vCopy.statusRujukan = statusDirujukTeks;
+    vCopy.statusPemantauan = MONITORING_STATUS.BELUM_DIPANTAU;
+    vCopy.isRujukanMasuk = true;
+    vCopy.rujukanAccepted = false;
+
+    const refItem = {
+      id: `REF-${Date.now()}`,
+      tanggal: nowIso,
+      dariRs: originHospital,
+      keRs: destHospital,
+      petugasAsalId: vCopy.petugasAsalId,
+      petugasAsalNama: vCopy.petugasAsalNama,
+      petugasTujuanId: vCopy.petugasTujuanId,
+      petugasTujuanNama: vCopy.petugasTujuanNama,
+      alasan: catatan || `Pasien dirujuk dari ${originHospital} ke ${destHospital}`,
+      status: statusDirujukTeks
+    };
+    vCopy.riwayatRujukan = [...(vCopy.riwayatRujukan || []), refItem];
+    vCopy.tanggalPemantauanTerakhir = nowIso;
+    vCopy.jadwalPemantauanBerikutnya = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+
     this.addNotification({
       type: 'RUJUKAN_MASUK',
       title: 'Rujukan Korban Masuk',
@@ -3748,8 +3607,6 @@ export const storageService = {
       officerName: vCopy.petugasTujuanNama,
       senderOfficerName: vCopy.petugasAsalNama || 'Petugas RS Asal'
     });
-
-    if (syncedVictim) return syncedVictim;
 
     victims[index] = vCopy;
     this.saveVictims(victims);
@@ -3868,6 +3725,10 @@ export const storageService = {
    * Clear all app storage
    */
   clearAll() {
+    syncEpoch += 1;
+    lastSyncTimestamp = 0;
+    isSyncing = false;
+    activeSyncPromise = null;
     safeRemoveItem(STORAGE_KEY_VICTIMS);
     safeRemoveItem(STORAGE_KEY_OFFICERS);
     safeRemoveItem(STORAGE_KEY_CURRENT_USER);
@@ -4295,6 +4156,9 @@ export const getVictimsByOfficer = (officerIdentifier) =>
 // Listener lintas-tab / window browser untuk menjamin data selalu sinkron antara Petugas dan Kabag
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
+    if (event.key) {
+      memoryStore.delete(event.key);
+    }
     if (event.key === STORAGE_KEY_VICTIMS) {
       window.dispatchEvent(new Event('jr_victims_updated'));
     } else if (event.key === STORAGE_KEY_OFFICERS) {

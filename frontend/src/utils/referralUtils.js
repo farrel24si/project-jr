@@ -52,7 +52,9 @@ export function isSameHospital(hospA, hospB) {
     }
   }
 
-  if (aClean.length >= 6 && (bClean.includes(aClean) || aClean.includes(bClean))) {
+  const MULTI_BRANCH_CHAINS = ['awalbros', 'rsud', 'rsia'];
+  const isMultiBranchChain = MULTI_BRANCH_CHAINS.some((chain) => aClean.includes(chain) || bClean.includes(chain));
+  if (!isMultiBranchChain && aClean.length >= 6 && (bClean.includes(aClean) || aClean.includes(bClean))) {
     return true;
   }
 

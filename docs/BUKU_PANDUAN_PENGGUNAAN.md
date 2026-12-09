@@ -28,17 +28,17 @@
   - [3.9 Melihat Riwayat Kunjungan dan Detail Riwayat Kunjungan Pasien](#39-melihat-riwayat-kunjungan-dan-detail-riwayat-kunjungan-pasien)
   - [3.10 Mengaktifkan Pemantauan Kembali untuk Pasien Berobat Ulang](#310-mengaktifkan-pemantauan-kembali-untuk-pasien-berobat-ulang)
   - [3.11 Mengunduh Laporan Excel Rumah Sakit Tanggung Jawab](#311-mengunduh-laporan-excel-rumah-sakit-tanggung-jawab)
-  - [3.12 Mengubah Nomor HP dan Kata Sandi (Akun Saya)](#312-mengubah-nomor-hp-dan-kata-sandi-akun-saya)
+  - [3.12 Mengubah Foto Profil, Nomor HP, dan Kata Sandi (Akun Saya)](#312-mengubah-foto-profil-nomor-hp-dan-kata-sandi-akun-saya)
 - [4. Panduan Penggunaan untuk Kabag](#4-panduan-penggunaan-untuk-kabag)
   - [4.1 Login dan Logout Akun Kabag](#41-login-dan-logout-akun-kabag)
   - [4.2 Memahami Dashboard Kabag, KPI, dan Indikator Tren SLA](#42-memahami-dashboard-kabag-kpi-dan-indikator-tren-sla)
   - [4.3 Melihat Data Korban Kecelakaan dan Mengunduh Excel](#43-melihat-data-korban-kecelakaan-dan-mengunduh-excel)
-  - [4.4 Melihat Detail Korban dan Audit Riwayat Kunjungan](#44-melihat-detail-korban-dan-audit-riwayat-kunjungan)
+  - [4.4 Melihat Detail Korban, Audit Riwayat Kunjungan, & Override Petugas Rujukan](#44-melihat-detail-korban-audit-riwayat-kunjungan--override-petugas-rujukan)
   - [4.5 Memantau Antrean pada Menu Monitoring Kunjungan](#45-memantau-antrean-pada-menu-monitoring-kunjungan)
   - [4.6 Melihat Data Petugas dan Data Rumah Sakit (Hanya Lihat / Read-Only)](#46-melihat-data-petugas-dan-data-rumah-sakit-hanya-lihat--read-only)
   - [4.7 Melihat Informasi Kinerja, Grafik, Peringkat, dan Detail Kinerja Petugas](#47-melihat-informasi-kinerja-grafik-peringkat-dan-detail-kinerja-petugas)
   - [4.8 Melihat dan Mencetak Laporan Kinerja Ukuran A4](#48-melihat-dan-mencetak-laporan-kinerja-ukuran-a4)
-  - [4.9 Mengubah Nomor HP dan Kata Sandi (Akun Saya)](#49-mengubah-nomor-hp-dan-kata-sandi-akun-saya)
+  - [4.9 Mengubah Profil Pejabat, Foto Profil, Nomor HP, dan Kata Sandi (Akun Saya)](#49-mengubah-profil-pejabat-foto-profil-nomor-hp-dan-kata-sandi-akun-saya)
 - [5. Panduan Penggunaan untuk Pelayanan](#5-panduan-penggunaan-untuk-pelayanan)
   - [5.1 Login dan Logout Akun Pelayanan](#51-login-dan-logout-akun-pelayanan)
   - [5.2 Memahami Dashboard Pelayanan dan Grafik Korban per Bulan](#52-memahami-dashboard-pelayanan-dan-grafik-korban-per-bulan)
@@ -80,9 +80,9 @@ Website ini dibuat untuk:
 
 | Jenis Pengguna | Hak Akses Utama | Aktivitas yang Dapat Dilakukan |
 | :--- | :--- | :--- |
-| **Petugas** (*Mobile Service Officer*) | Mengelola korban di **rumah sakit tanggung jawabnya** saja. | Melihat dashboard petugas & notifikasi, menambah korban manual, mencatat kunjungan langsung (GPS + 1 foto) atau konfirmasi telepon, memperbarui kondisi/rujukan korban, mengaktifkan pemantauan kembali jika pasien berobat ulang, mengunduh Excel RS tanggung jawabnya, serta mengubah No. HP & kata sandi. |
-| **Kabag** (*Kepala Bagian*) | Memantau dan mengevaluasi kinerja **seluruh petugas dan korban** lintas rumah sakit (bersifat audit / *read-only* pada Data Petugas). | Melihat dashboard Kabag, KPI, indikator tren SLA, grafik perbandingan & peringkat kinerja petugas, mengaudit daftar korban & riwayat kunjungan (*read-only*), memantau antrean kunjungan, mengunduh Excel per petugas, mencetak laporan kinerja A4, melihat Data Petugas & Data Rumah Sakit secara *read-only*, serta mengubah No. HP & kata sandi. |
-| **Pelayanan** (*Bagian Pelayanan*) | Mengelola data rekapitulasi korban, petugas, dan rumah sakit (**tanpa fitur KPI, SLA, evaluasi kinerja, ataupun notifikasi pemantauan**). | Melihat dashboard jumlah korban & grafik gelombang korban per bulan, memfilter daftar korban termasuk rentang tanggal (`hh/bb/tttt`), mengunduh Excel per rumah sakit sesuai filter, menambah/mengubah/menghapus data petugas, menambah rumah sakit baru, mengatur penugasan rumah sakit kepada petugas, serta mengubah No. HP & kata sandi. |
+| **Petugas** (*Mobile Service Officer*) | Mengelola korban di **rumah sakit tanggung jawabnya** saja. | Melihat dashboard petugas & notifikasi, menambah korban manual, memperbarui biodata/data kejadian korban (*Edit Korban*), mencatat kunjungan langsung maupun konfirmasi telepon (**wajib GPS + 1 foto**), memperbarui kondisi/rujukan korban, mengaktifkan pemantauan kembali jika pasien berobat ulang, mengunduh Excel RS tanggung jawabnya, serta mengubah foto profil, No. HP, & kata sandi. |
+| **Kabag** (*Kepala Bagian*) | Memantau dan mengevaluasi kinerja **seluruh petugas dan korban** lintas rumah sakit (bersifat audit / *read-only* pada Data Petugas). | Melihat dashboard Kabag, KPI, indikator tren SLA, grafik perbandingan & peringkat kinerja petugas, mengaudit daftar korban & riwayat kunjungan (*read-only*), melakukan *override* petugas rujukan bila diperlukan, memantau antrean kunjungan, mengunduh Excel per petugas, mencetak laporan kinerja A4, melihat Data Petugas & Data Rumah Sakit secara *read-only*, serta mengubah profil pejabat, foto profil, No. HP, & kata sandi. |
+| **Pelayanan** (*Bagian Pelayanan*) | Mengelola data rekapitulasi korban, petugas, dan rumah sakit (**tanpa fitur KPI, SLA, evaluasi kinerja, ataupun notifikasi pemantauan**). | Melihat dashboard jumlah korban & grafik gelombang korban per bulan, memfilter daftar korban termasuk rentang tanggal (`hh/bb/tttt`), mengedit biodata korban, melakukan *override* petugas rujukan, mengunduh Excel per rumah sakit sesuai filter, menambah/mengubah/menghapus data petugas, menambah rumah sakit baru beserta koordinat GPS, mengatur penugasan rumah sakit kepada petugas, serta mengubah No. HP & kata sandi. |
 
 ---
 
@@ -107,9 +107,9 @@ Website ini dibuat untuk:
 
 ### 2.4 Hal-Hal yang Perlu Diperhatikan
 1. **Keamanan Sesi Otomatis**: Jika website tidak digunakan (tidak ada aktivitas klik/ketik/gulir) selama **15 menit**, sistem akan otomatis mengeluarkan (*logout*) akun Anda demi keamanan data.
-2. **Izin Lokasi (GPS) & Kamera untuk Petugas**: Saat Petugas mencatat **Kunjungan Langsung**, izinkan browser mengakses **Lokasi (GPS)** dan **Kamera/Galeri** agar titik koordinat rumah sakit dan foto bukti kunjungan dapat terekam.
+2. **Izin Lokasi (GPS) & Kamera untuk Petugas**: Saat Petugas mencatat kunjungan (**Kunjungan Langsung** maupun **Konfirmasi Telepon**), izinkan browser mengakses **Lokasi (GPS)** dan **Kamera** agar titik koordinat serta **1 foto bukti** (pengambilan langsung melalui kamera) tetap terekam sesuai ketentuan verifikasi.
 3. **Sifat Data Kunjungan Permanen**: Setelah kunjungan disimpan oleh Petugas, data tersebut bersifat *read-only* (tidak dapat diubah atau dihapus) guna menjaga integritas arsip dan perhitungan SLA.
-4. **Sinkronisasi Backend MySQL untuk Akun Pelayanan**: Akun `admin_pelayanan`, data petugas baru, rumah sakit baru, plotting RS, dan perubahan biodata korban kini tersimpan permanen ke database MySQL melalui API JWT resmi (tidak lagi mengandalkan penyimpanan lokal browser saja). Kabag bersifat *read-only* pada Data Petugas/RS/Plotting dan tetap dapat mengawasi seluruh kasus serta melakukan *override* petugas rujukan.
+4. **Sinkronisasi Backend MySQL Lintas Perangkat**: Akun `admin_pelayanan`, data petugas baru, rumah sakit baru, plotting RS, perubahan biodata korban (**Edit Korban**), *override* petugas rujukan, serta pembaruan **Profil, Nomor HP, Kata Sandi, dan Foto Profil** kini tersimpan permanen ke database MySQL melalui API JWT resmi sehingga selalu sinkron di berbagai perangkat/browser. Kabag bersifat *read-only* pada Data Petugas/RS/Plotting dan tetap dapat mengawasi seluruh kasus serta melakukan *override* petugas rujukan.
 
 ---
 
@@ -140,7 +140,7 @@ Website ini dibuat untuk:
 2. Di pojok kanan atas (*Navbar*), perhatikan ikon **Lonceng Notifikasi**:
    - Jika terdapat angka berwarna merah pada lonceng, klik ikon lonceng tersebut untuk membuka daftar pemberitahuan (berisi korban baru berstatus *Belum Dipantau*, korban yang mendekati/melewati batas SLA 3 hari, dan rujukan masuk).
    - Klik salah satu baris notifikasi untuk langsung membuka halaman detail korban tersebut, atau klik **Tandai dibaca** untuk menandai semua notifikasi sudah dibaca.
-3. Pada area utama **Dashboard Petugas**, perhatikan 4 kartu ringkasan angka di bagian atas (jumlah kasus aktif, menunggu kunjungan, tepat waktu/terlambat, dan selesai).
+3. Pada area utama **Dashboard Petugas**, perhatikan **4 Kartu KPI Ringkasan** di bagian atas (**Beban Kasus Korban**, **Kunjungan Hari Ini**, **Kepatuhan SLA**, dan **Perlu Tindak Lanjut**).
 4. Di bawah kartu ringkasan terdapat grafik aktivitas kunjungan dan tabel ringkasan korban prioritas. Secara otomatis, korban dengan status **Terlambat** dan **Dalam Pemantauan** berada di baris paling atas, sedangkan korban yang sudah **Selesai** berada di paling bawah.
 5. Klik tombol **Catat Kunjungan** atau **Nama Korban** pada tabel dashboard jika ingin langsung menangani kasus tersebut.
 
@@ -179,25 +179,24 @@ Website ini dibuat untuk:
 **Langkah-langkah:**
 1. Buka menu **Daftar Korban** di sidebar kiri.
 2. Klik tombol biru **+ Tambah Korban** di pojok kanan atas halaman. Formulir modal **Tambah Korban** akan terbuka dalam 4 tahap.
-3. **Tahap 1 — Identitas & Cek NIK**:
-   - Masukkan **NIK (16 digit)** pada kolom NIK, lalu klik tombol **Cek NIK** (sistem juga memeriksa otomatis saat Anda mengetik).
+3. **Tahap 1 — Data Korban & RS (*Identitas & Kejadian*)**:
+   - Masukkan **NIK (16 digit)** pada kolom NIK lalu klik tombol **Cek NIK** (sistem juga memeriksa otomatis saat Anda mengetik).
    - **Kondisi A — Jika NIK sudah pernah terdaftar**: Sistem menampilkan pemberitahuan bahwa korban pernah tercatat dan otomatis mengisi (*auto-fill*) **Nama Korban**, **Usia**, **No. Telepon**, **Alamat**, **TKP**, dan **Tanggal Kecelakaan**. Anda tetap dapat melanjutkan pengisian tanpa membuat data ganda; saat disimpan nanti, sistem menggabungkannya sebagai **Episode Perawatan baru**.
    - **Kondisi B — Jika NIK belum terdaftar**: Isi lengkap **Nama Korban**, **Usia**, **No. Telepon**, dan **Alamat**.
+   - Pilih **Rumah Sakit** tempat korban dirawat, lalu isi **Tanggal Kecelakaan**, **Tanggal Masuk RS**, dan **Lokasi Kejadian (TKP)**.
    - Klik **Lanjut** ke Tahap 2.
-4. **Tahap 2 — Data Kecelakaan & Rumah Sakit**:
-   - Pilih **Rumah Sakit** tempat korban dirawat.
-   - Isi **Tanggal Kecelakaan**, **Tanggal Masuk RS**, **Lokasi Kejadian (TKP)**, dan pilih **Kondisi Awal** (misalnya *Rawat Inap*).
+4. **Tahap 2 — Kunjungan Awal (*Kondisi & Tindakan*)**:
+   - Pilih **Kondisi Awal** (misalnya *Rawat Inap*, *Luka Ringan*, *Luka Berat*, *Sudah Pulang*, atau *Meninggal Dunia*) serta kelengkapan tindakan/catatan apabila Anda juga langsung mencatat kunjungan awal di tempat (atau lewati isian kunjungan awal jika belum mengunjungi korban secara langsung).
    - Klik **Lanjut** ke Tahap 3.
-5. **Tahap 3 — Kunjungan Awal (Opsional)**:
-   - Jika Anda belum mengunjungi pasien, biarkan opsi catat kunjungan awal tidak aktif dan langsung lanjut ke Tahap 4.
-   - Jika Anda menginput data sekaligus mencatat kunjungan pertama di tempat, aktifkan opsi catat kunjungan sekaligus, lalu lengkapi bukti kunjungan.
-6. **Tahap 4 — Review & Simpan**:
+5. **Tahap 3 — Dokumentasi & GPS (*Foto & Titik GPS*)**:
+   - Jika Anda mencatat kunjungan awal sekaligus, ambil **1 foto bukti** melalui kamera dan rekam koordinat **GPS** perangkat; jika belum melakukan kunjungan, lanjutkan ke Tahap 4.
+6. **Tahap 4 — Review & Simpan (*Verifikasi Akhir*)**:
    - Periksa seluruh ringkasan data yang telah diisi.
-   - Klik tombol **Simpan Data Korban**. Data korban baru langsung muncul pada tabel **Daftar Korban** dengan status **Belum Dipantau** dan penghitung SLA 3 hari mulai berjalan.
+   - Klik tombol **Simpan Data Korban**. Data korban baru langsung muncul pada tabel **Daftar Korban** dan penghitung SLA 3 hari mulai berjalan.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Modal + Tambah Korban (4 Tahap)]**
-> - Tandai tombol **+ Tambah Korban** di kanan atas Daftar Korban, kolom **NIK** beserta tombol **Cek NIK**, indikator 4 tahap di bagian atas modal, dan tombol **Simpan Data Korban** pada Tahap 4.
+> - Tandai tombol **+ Tambah Korban** di kanan atas Daftar Korban, kolom **NIK** beserta tombol **Cek NIK**, indikator 4 tahap (**Data Korban & RS**, **Kunjungan Awal**, **Dokumentasi & GPS**, **Review & Simpan**) di bagian atas modal, dan tombol **Simpan Data Korban** pada Tahap 4.
 
 ---
 
@@ -209,8 +208,9 @@ Website ini dibuat untuk:
 1. Pada halaman **Daftar Korban** atau **Dashboard Petugas**, klik **Nama Korban** atau ikon **Mata (Lihat Detail)** pada baris korban yang diinginkan.
 2. Halaman **Detail Korban** akan terbuka, menampilkan:
    - Kartu informasi biodata korban (Nama, NIK, Usia, No. HP, Alamat, TKP, Tanggal Kecelakaan, Tanggal Masuk RS, serta badge Status Pemantauan).
+   - Tombol **Edit Korban** untuk memperbarui 8 field biodata & data kejadian korban (**Nama**, **NIK**, **No. Telepon**, **Usia**, **Tanggal Kecelakaan**, **Tanggal Masuk RS**, **Lokasi Kejadian / TKP**, dan **Alamat**) yang langsung tersimpan permanen ke database MySQL.
    - Bagian **Riwayat Perawatan & Kunjungan**, yang dapat dilihat dalam tampilan **Timeline** maupun **Tabel Kunjungan**.
-3. Episode terbaru otomatis berada di paling atas dan terbuka, sedangkan episode lama berada di bawahnya dan dapat dibuka/tutup dengan mengklik bagian header episode (atau panah lipat pada kolom **NO.**).
+3. Episode terbaru otomatis berada di paling atas dan terbuka (*collapsible* untuk episode lama), dan bila pasien dirujuk antar-RS, episode RS asal ditutup sebagai **`Selesai (Dirujuk)`** sedangkan RS tujuan memulai Episode baru dari kunjungan ke-1.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Halaman Detail Korban]**
@@ -225,25 +225,25 @@ Website ini dibuat untuk:
 **Langkah-langkah:**
 1. Buka menu **Daftar Korban** atau **Pemantauan Berkala** (atau dari halaman **Detail Korban**).
 2. Pada baris korban yang statusnya masih aktif (*Belum Dipantau* atau *Dalam Pemantauan*), klik tombol **Catat Kunjungan**. Formulir modal akan terbuka dalam 4 tahap.
-3. **Tahap 1 — Metode Pemantauan, Lokasi GPS & Foto Dokumentasi**:
+3. **Tahap 1 — Informasi Kunjungan (*Waktu & Faskes*)**:
    - Pilih salah satu metode pemantauan:
-     - **Kondisi A — Jika datang ke rumah sakit**, pilih **Kunjungan Langsung**. Sistem akan mengambil koordinat **GPS** perangkat secara otomatis dan menampilkan kolom unggah **Foto Dokumentasi Kunjungan**. Unggah **1 foto** bukti kunjungan (foto akan otomatis dikompresi agar ringan).
-     - **Kondisi B — Jika menghubungi lewat telepon**, pilih **Konfirmasi Telepon**.
-   - Klik tombol **Lanjut** ke Tahap 2.
-4. **Tahap 2 — Pilih Kondisi Terbaru Korban**:
-   - Pilih kondisi pasien sesuai hasil kunjungan atau konfirmasi Anda (lihat rincian masing-masing kondisi pada subbab **3.7** di bawah ini).
+     - **Kunjungan Langsung**: Dilakukan saat petugas hadir langsung di rumah sakit.
+     - **Konfirmasi Telepon**: Dilakukan saat konfirmasi melalui sambungan telepon/koordinasi jarak jauh.
+   - Periksa waktu kunjungan dan rumah sakit tujuan, lalu klik tombol **Lanjut** ke Tahap 2.
+4. **Tahap 2 — Hasil Kunjungan (*Kondisi & Tindakan*)**:
+   - Pilih salah satu dari **6 kondisi terbaru pasien** sesuai hasil kunjungan atau konfirmasi Anda (lihat rincian masing-masing kondisi pada subbab **3.7** di bawah ini).
+   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan (misalnya *Memastikan kondisi terbaru korban*, *Berkomunikasi dengan korban atau keluarga*, *Memastikan tindak lanjut atau kelengkapan berkas*, atau *Melakukan koordinasi dengan pihak rumah sakit*), dan ketik **Catatan Kunjungan** bila ada informasi tambahan.
    - Klik **Lanjut** ke Tahap 3.
-5. **Tahap 3 — Tindakan Petugas & Catatan Kunjungan**:
-   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan (misalnya *Memastikan kondisi terbaru korban*, *Berkomunikasi dengan korban atau keluarga*, *Memastikan tindak lanjut atau kelengkapan berkas*, atau *Melakukan koordinasi dengan pihak rumah sakit*).
-   - Jika ada informasi tambahan yang perlu dicatat, ketik pada kolom **Catatan Kunjungan**.
-   - Klik tombol **Lanjut ke Review & Simpan**.
-6. **Tahap 4 — Review & Simpan**:
-   - Periksa seluruh ringkasan isian pada layar **Pemeriksaan Akhir Sebelum Simpan**.
+5. **Tahap 3 — Dokumentasi & GPS (*Foto & Titik GPS*)**:
+   - Pada **kedua metode** (`Kunjungan Langsung` maupun `Konfirmasi Telepon`), pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan) **tetap wajib** diisi sebelum dapat melanjutkan ke tahap verifikasi akhir.
+   - Klik tombol **Lanjut** ke Tahap 4.
+6. **Tahap 4 — Review & Simpan (*Verifikasi Akhir*)**:
+   - Periksa seluruh ringkasan isian pada layar **Verifikasi Akhir**.
    - Klik tombol **Simpan Pemantauan**. Kunjungan langsung tercatat secara permanen (*read-only*) di riwayat korban, dan status pemantauan otomatis diperbarui.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Formulir Modal Catat Kunjungan (4 Tahap)]**
-> - Tandai tombol **Catat Kunjungan** pada baris korban, pilihan **Kunjungan Langsung** vs **Konfirmasi Telepon**, kolom **1 Foto Dokumentasi** dan status **GPS** pada Tahap 1, pilihan kondisi pada Tahap 2, checklist tindakan pada Tahap 3, dan tombol **Simpan Pemantauan** pada Tahap 4.
+> - Tandai tombol **Catat Kunjungan** pada baris korban, pilihan **Kunjungan Langsung** vs **Konfirmasi Telepon** pada Tahap 1 (**Informasi Kunjungan**), 6 pilihan kondisi serta checklist tindakan pada Tahap 2 (**Hasil Kunjungan**), pengambilan **1 Foto Kamera** dan status **GPS** pada Tahap 3 (**Dokumentasi & GPS**), serta tombol **Simpan Pemantauan** pada Tahap 4 (**Review & Simpan**).
 
 ---
 
@@ -260,7 +260,7 @@ Website ini dibuat untuk:
    - Silakan klik pilihan **"Rujukan (Dirujuk ke RS Lain)"**.
    - Pilih **Rumah Sakit Tujuan Rujukan** pada kolom pencarian/daftar rumah sakit yang muncul, serta isi alasan rujukan bila ada.
    - Lanjutkan ke Tahap 3 dan Tahap 4 lalu klik **Simpan Pemantauan**.
-   - **Hasil**: Penugasan aktif korban otomatis berpindah ke petugas rumah sakit tujuan dalam **Episode Perawatan yang sama**. Di daftar korban Anda, statusnya berubah menjadi **`Selesai (Dirujuk)`** dan hanya bisa dilihat riwayatnya (*read-only*).
+   - **Hasil**: Penugasan aktif korban otomatis berpindah ke petugas rumah sakit tujuan. Episode perawatan di RS asal ditutup sebagai **`Selesai (Dirujuk)`** (*read-only*), sedangkan RS tujuan membuka **Episode Perawatan baru** dengan nomor kunjungan dimulai kembali dari **Kunjungan ke-1** sambil tetap menjaga seluruh riwayat RS asal. Di daftar korban petugas RS asal, statusnya tampil sebagai **`Selesai (Dirujuk)`** (*read-only*).
 3. **Kondisi 3 — Korban Sudah Pulang**:
    - Silakan klik pilihan **"Sudah Pulang"**.
    - Lengkapi tanggal pulang apabila diminta, lalu lanjutkan hingga klik **Simpan Pemantauan**.
@@ -275,10 +275,14 @@ Website ini dibuat untuk:
    - Isi **Tanggal Penolakan** dan **Keterangan Penolakan**.
    - Lanjutkan hingga klik **Simpan Pemantauan**.
    - **Hasil**: Status pemantauan berubah permanen menjadi **`Selesai Tidak Bersedia`** dan korban dikeluarkan dari pemantauan aktif.
+6. **Kondisi 6 — Kondisi Belum Dapat Dikonfirmasi**:
+   - Silakan klik pilihan **"Belum Dapat Dikonfirmasi"**.
+   - Isi kolom wajib **Alasan Belum Dikonfirmasi** untuk menjelaskan kendala (misalnya keluarga/dokter belum dapat dihubungi atau masih menunggu hasil pemeriksaan).
+   - Lanjutkan hingga klik **Simpan Pemantauan**; pasien tetap berada pada daftar pemantauan aktif untuk ditindaklanjuti pada jadwal berikutnya.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Tahap 2 Pilihan Kondisi Korban]**
-> - Tandai 5 kartu pilihan kondisi (**Masih Dirawat**, **Rujukan (Dirujuk ke RS Lain)**, **Sudah Pulang**, **Meninggal Dunia**, **Tidak Bersedia Jaminan JR**) serta kolom tambahan yang muncul sesuai kondisi yang diklik.
+> - Tandai **6 kartu pilihan kondisi** (**Masih Dirawat**, **Sudah Pulang**, **Rujukan (Dirujuk ke RS Lain)**, **Meninggal Dunia**, **Tidak Bersedia Jaminan JR**, dan **Belum Dapat Dikonfirmasi**) serta kolom tambahan yang muncul sesuai kondisi yang diklik.
 
 ---
 
@@ -354,14 +358,15 @@ Website ini dibuat untuk:
 
 ---
 
-### 3.12 Mengubah Nomor HP dan Kata Sandi (Akun Saya)
+### 3.12 Mengubah Foto Profil, Nomor HP, dan Kata Sandi (Akun Saya)
 
-**Tujuan:** Memperbarui nomor telepon aktif untuk koordinasi dan mengganti kata sandi akun Petugas.
+**Tujuan:** Memperbarui foto profil petugas, nomor telepon aktif untuk koordinasi, dan mengganti kata sandi akun Petugas (tersimpan permanen ke server MySQL).
 
 **Langkah-langkah:**
 1. Klik menu **Akun Saya** di sidebar kiri (atau klik nama Anda di pojok kanan atas).
-2. **Untuk mengubah Nomor HP**: Klik tombol ubah/edit pada bagian Nomor HP, ketik nomor baru yang diawali `08` atau `628` (10–15 digit), lalu simpan/konfirmasi.
-3. **Untuk mengubah Kata Sandi**: Isi kolom kata sandi baru (minimal 6 karakter) dan konfirmasi kata sandi baru, lalu klik tombol **Simpan Kata Sandi**.
+2. **Untuk mengunggah atau mengganti Foto Profil**: Klik tombol **Unggah Foto Profil** / **Ganti Foto Profil** pada kartu identitas atas dan pilih gambar **JPG, PNG, atau WebP** (maksimal 5 MB sebelum kompresi). Foto otomatis diunggah ke server sehingga ikut tampil saat login dari perangkat lain maupun pada daftar petugas.
+3. **Untuk mengubah Nomor HP**: Klik tombol ubah/edit pada bagian Nomor HP, ketik nomor baru yang diawali `08` atau `628` (10–15 digit), lalu simpan/konfirmasi.
+4. **Untuk mengubah Kata Sandi**: Isi kolom kata sandi baru (minimal 6 karakter) dan konfirmasi kata sandi baru, lalu klik tombol **Simpan Kata Sandi**.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Halaman Akun Saya Petugas]**
@@ -431,16 +436,17 @@ Website ini dibuat untuk:
 
 ---
 
-### 4.4 Melihat Detail Korban dan Audit Riwayat Kunjungan
+### 4.4 Melihat Detail Korban, Audit Riwayat Kunjungan, & Override Petugas Rujukan
 
-**Tujuan:** Mengaudit riwayat penanganan korban, Episode Perawatan, serta detail setiap kunjungan (foto, GPS, metode, dan ketepatan SLA) secara *read-only*.
+**Tujuan:** Mengaudit riwayat penanganan korban, Episode Perawatan, serta detail setiap kunjungan (foto, GPS, metode, dan ketepatan SLA) secara *read-only*, sekaligus mengalihkan petugas penanggung jawab rujukan jika diperlukan.
 
 **Langkah-langkah:**
 1. Pada menu **Daftar Korban** atau tabel tindak lanjut di Dashboard, klik **Nama Korban** atau tombol **Detail** pada kolom Aksi.
 2. Panel samping (*Drawer*) **Detail Korban** akan terbuka dari sisi kanan layar.
 3. Di dalam panel tersebut, Anda dapat memeriksa biodata korban, status pemantauan saat ini, dan seluruh daftar **Episode Perawatan** beserta riwayat kunjungan.
-4. Klik tombol **Lihat Detail** pada salah satu kunjungan untuk membuka modal **Detail Riwayat Kunjungan Pasien** (*read-only*). Periksa metode kunjungan (**Kunjungan Langsung** / **Konfirmasi Telepon**), waktu kunjungan, ketepatan SLA, tindakan, catatan, foto bukti (klik untuk perbesar), dan lokasi GPS (**Buka Maps**).
-5. Klik **Tutup Pratinjau** lalu tutup panel samping jika audit selesai.
+4. **Untuk meng-override petugas rujukan** (khusus pasien yang memiliki riwayat rujukan antar-RS): Pada kartu **Status Pemantauan & Penugasan**, gunakan panel **Override Petugas Rujukan**, pilih nama petugas yang memiliki plotting aktif di RS tujuan pada dropdown, lalu klik **Simpan Override**. Server langsung memindahkan penugasan aktif dan mengirim notifikasi WhatsApp ke petugas tujuan yang baru.
+5. Klik tombol **Lihat Detail** pada salah satu kunjungan untuk membuka modal **Detail Riwayat Kunjungan Pasien** (*read-only*). Periksa metode kunjungan (**Kunjungan Langsung** / **Konfirmasi Telepon**), waktu kunjungan, ketepatan SLA, tindakan, catatan, foto bukti (klik untuk perbesar), dan lokasi GPS (**Buka Maps**).
+6. Klik **Tutup Pratinjau** lalu tutup panel samping jika audit selesai.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Panel Audit Detail Korban & Detail Kunjungan Kabag]**
@@ -519,14 +525,15 @@ Website ini dibuat untuk:
 
 ---
 
-### 4.9 Mengubah Nomor HP dan Kata Sandi (Akun Saya)
+### 4.9 Mengubah Profil Pejabat, Foto Profil, Nomor HP, dan Kata Sandi (Akun Saya)
 
-**Tujuan:** Memperbarui nomor HP kontak Kabag dan mengganti kata sandi akun Kabag.
+**Tujuan:** Memperbarui biodata pejabat Kabag, foto profil, nomor HP kontak, dan mengganti kata sandi akun Kabag (tersimpan permanen ke server MySQL dan sinkron lintas perangkat).
 
 **Langkah-langkah:**
 1. Klik menu **Akun Saya** di sidebar kiri (atau klik nama Anda di pojok kanan atas).
-2. Untuk mengubah nomor HP, klik tombol ubah pada bagian Nomor HP, masukkan nomor valid (`08` / `628`), lalu simpan.
-3. Untuk mengubah kata sandi, masukkan kata sandi baru (minimal 6 karakter) beserta konfirmasinya, lalu klik **Simpan Kata Sandi**.
+2. **Untuk mengunggah atau mengganti Foto Profil**: Klik foto atau tombol **Unggah Foto / Ganti Foto** di kartu identitas atas dan pilih gambar **JPG, PNG, atau WebP**.
+3. **Untuk mengubah Biodata Pejabat** (*Nama*, *Jabatan*, *Unit Kerja Cabang*, *Wilayah Kerja*, *Email*, *No. HP / WhatsApp*): Klik tombol **Ubah Profil** di bagian **Informasi Pejabat**, ubah data yang diperlukan, lalu klik **Simpan Perubahan**.
+4. **Untuk mengubah Kata Sandi**: Masukkan kata sandi baru (minimal 6 karakter) beserta konfirmasinya, lalu klik **Simpan Kata Sandi**.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Halaman Akun Saya Kabag]**
@@ -588,10 +595,11 @@ Website ini dibuat untuk:
    - **Kondisi Terakhir**: Pilih *Masih Dirawat*, *Sudah Pulang*, *Dirujuk*, atau *Meninggal Dunia*.
    - **Dari Tanggal (Masuk RS)** dan **Sampai Tanggal (Masuk RS)**: Masukkan rentang tanggal dengan format **tanggal/bulan/tahun (`hh/bb/tttt`)**, atau klik ikon kalender di dalam kotak tanggal untuk memilih tanggal secara langsung.
 4. Pada tabel daftar korban, Anda dapat melihat kolom *NO.*, *KORBAN & IDENTITAS*, *RUMAH SAKIT*, *PETUGAS PENANGGUNG JAWAB*, *TANGGAL MASUK RS*, dan *KONDISI TERAKHIR* (tanpa kolom Status Pemantauan dan tanpa kolom Aksi). Klik panah **↑↓** pada judul kolom untuk mengurutkan data.
+5. **Untuk melihat Detail Korban, mengedit biodata korban, atau melakukan Override Rujukan**: Klik langsung **Nama Korban** pada tabel untuk membuka panel **Detail Korban**, gunakan tombol untuk membuka halaman detail/**Edit Korban** (8 field biodata & kejadian), atau pilih petugas baru di panel **Override Petugas Rujukan** bila korban memiliki rujukan aktif antar rumah sakit.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Daftar Korban Pelayanan]**
-> - Tandai kotak pencarian & tombol **Reset Filter** di baris teratas, 5 kolom filter di bawahnya (termasuk **Dari Tanggal** dan **Sampai Tanggal** berformat `hh/bb/tttt`), dan tabel tanpa kolom Status Pemantauan/Aksi.
+> - Tandai kotak pencarian & tombol **Reset Filter** di baris teratas, 5 kolom filter di bawahnya (termasuk **Dari Tanggal** dan **Sampai Tanggal** berformat `hh/bb/tttt`), dan klik **Nama Korban** pada tabel untuk membuka panel Detail Korban/Override.
 
 ---
 
@@ -620,7 +628,7 @@ Website ini dibuat untuk:
 
 **Langkah-langkah:**
 1. Klik menu **Data Petugas** di sidebar kiri.
-2. Di bagian atas tampil 4 kartu ringkasan: **Total Petugas**, **Wilayah Penugasan**, **Fasilitas Kesehatan** (total 70 RS/klinik), dan **Total Korban**.
+2. Di bagian atas tampil 4 kartu ringkasan: **Total Petugas**, **Wilayah Penugasan**, **Fasilitas Kesehatan** (total RS aktif terdaftar dari database, misalnya 69 RS/klinik Provinsi Riau), dan **Total Korban**.
 3. Pada **Tabel Matriks**, kolom tersusun berurutan: **NO | NAMA PETUGAS | WILAYAH TUGAS | RUMAH SAKIT DITANGANI | TOTAL KORBAN | AKSI**.
 4. Gunakan kotak pencarian atau filter **Wilayah**, **Rumah Sakit**, dan **Status** di atas tabel untuk menyaring petugas, lalu klik **Reset** jika ingin mengembalikan filter.
 5. Untuk melihat daftar korban milik seorang petugas, klik langsung **Nama Petugas** atau klik tombol biru **Daftar Korban** di kolom Aksi. Sistem akan langsung membawa Anda ke halaman **Daftar Korban** yang sudah terfilter untuk petugas tersebut.
@@ -676,7 +684,7 @@ Website ini dibuat untuk:
 
 ### 5.8 Melihat Daftar Rumah Sakit dan Menambahkan Rumah Sakit Baru
 
-**Tujuan:** Melihat seluruh daftar 70 fasilitas kesehatan/rumah sakit terdaftar serta menambahkan rumah sakit baru ke dalam direktori sistem.
+**Tujuan:** Melihat seluruh daftar fasilitas kesehatan/rumah sakit terdaftar di database (69 RS/klinik aktif Provinsi Riau beserta penambahan RS baru) serta menambahkan rumah sakit baru ke dalam direktori sistem.
 
 **Langkah-langkah:**
 1. Buka menu **Data Petugas** di sidebar kiri.
@@ -684,9 +692,9 @@ Website ini dibuat untuk:
 3. Tabel akan menampilkan seluruh daftar rumah sakit beserta kode RS, nama RS, alamat/wilayah, petugas penanggung jawab, dan jumlah pasien aktif. Gunakan kotak pencarian atau dropdown filter **Semua RS / Sudah Ada Petugas / Belum Ada Petugas** untuk menyaring daftar.
 4. **Untuk menambahkan rumah sakit baru**:
    - Klik tombol hijau **+ Tambah RS** di bagian header atas atau tombol **+ Tambah Rumah Sakit** di header tabel Data Rumah Sakit.
-   - Pada modal **Tambah Rumah Sakit Baru**, isi **Nama Rumah Sakit** (wajib), **Alamat / Kota**, serta koordinat **Latitude**, **Longitude**, dan **Radius (m)** (default `200` meter).
+   - Pada modal **Tambah Rumah Sakit Baru**, isi **Nama Rumah Sakit** (wajib, tidak duplikat), **Alamat / Kota**, serta koordinat **Latitude**, **Longitude**, dan **Radius (m)** (**wajib diisi dengan angka koordinat GPS valid dan radius > 0 meter**, default `200` meter).
    - Klik tombol **Simpan Rumah Sakit**.
-   - **Hasil**: Rumah sakit baru langsung ditambahkan ke direktori dan siap ditugaskan kepada petugas.
+   - **Hasil**: Rumah sakit baru langsung disimpan ke database MySQL dan siap ditugaskan kepada petugas.
 
 > **Catatan:** Pada website saat ini, fitur pengubahan/edit profil data master rumah sakit yang sudah ada belum tersedia di antarmuka web Pelayanan; yang tersedia adalah menambahkan rumah sakit baru dan mengatur penugasan petugasnya.
 
@@ -722,8 +730,8 @@ Website ini dibuat untuk:
 
 **Langkah-langkah:**
 1. Klik menu **Akun Saya** pada sidebar kiri (atau klik nama **Bagian Pelayanan** di pojok kanan atas).
-2. Untuk mengubah nomor telepon, edit kolom **Nomor HP** dan simpan.
-3. Untuk mengubah kata sandi, masukkan kata sandi baru (minimal 6 karakter) serta konfirmasi kata sandi, lalu klik **Simpan Kata Sandi**. Kata sandi baru akan langsung berlaku pada login berikutnya di browser tersebut.
+2. Untuk mengubah nomor telepon, klik tombol ubah pada bagian **Nomor HP**, ketik nomor aktif (`08` / `628`), lalu simpan ke database MySQL.
+3. Untuk mengubah kata sandi, masukkan kata sandi baru (minimal 6 karakter) serta konfirmasi kata sandi, lalu klik **Simpan Kata Sandi**. Kata sandi baru tersimpan permanen di server MySQL dan berlaku langsung di seluruh perangkat pada login berikutnya.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Halaman Akun Saya Pelayanan]**
@@ -758,4 +766,4 @@ Website ini dibuat untuk:
 ### 6.4 Konsep Episode Perawatan dan Anti-Duplikasi NIK
 1. Satu korban (berdasarkan **NIK 16 digit**) hanya memiliki satu profil data utama di sistem.
 2. Jika korban yang berstatus **Selesai Pulang** kembali dirawat di rumah sakit (baik RS sama maupun berbeda tanpa rujukan), sistem membuat **Episode Perawatan baru** (*Episode 2*, dst.) pada profil yang sama.
-3. Jika korban **dirujuk** ke rumah sakit lain saat masih dirawat, perawatan tetap berada pada **Episode yang sama** sehingga riwayat kunjungan RS asal tetap terbaca oleh petugas RS tujuan dan Kabag.
+3. Jika korban **dirujuk** ke rumah sakit lain saat masih dirawat, episode di RS asal berakhir sebagai **`Selesai (Dirujuk)`** (*read-only*) dan RS tujuan memulai **Episode Perawatan baru** dari kunjungan ke-1, sementara seluruh riwayat RS asal tetap terbaca oleh petugas RS tujuan dan Kabag.

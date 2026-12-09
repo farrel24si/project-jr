@@ -1,7 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { storageService } from './services/storageService';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import MainLayout from './components/layout/MainLayout';
 import LoginPage from './pages/LoginPage';
@@ -63,25 +62,6 @@ function RoleRootRedirect() {
 }
 
 export default function App() {
-  useEffect(() => {
-    // Sinkronisasi awal saat web dibuka (polling berkala dikelola tunggal oleh AuthContext)
-    storageService.syncWithBackend(true).catch(() => {});
-
-    const handleVisibleSync = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      storageService.syncWithBackend(true).catch(() => {});
-    };
-
-    // Sinkronisasi instan saat tab browser kembali aktif
-    window.addEventListener('focus', handleVisibleSync);
-    document.addEventListener('visibilitychange', handleVisibleSync);
-
-    return () => {
-      window.removeEventListener('focus', handleVisibleSync);
-      document.removeEventListener('visibilitychange', handleVisibleSync);
-    };
-  }, []);
-
   return (
     <ErrorBoundary>
       <AuthProvider>

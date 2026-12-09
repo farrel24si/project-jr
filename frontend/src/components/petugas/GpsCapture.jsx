@@ -422,11 +422,11 @@ export default function GpsCapture({
             {/* Coordinate Cards */}
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
-                <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Latitude (lat_petugas)</span>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Latitude</span>
                 <span className="font-mono font-bold text-slate-900 text-xs">{currentLat}</span>
               </div>
               <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
-                <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Longitude (lng_petugas)</span>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold tracking-wider">Longitude</span>
                 <span className="font-mono font-bold text-slate-900 text-xs">{currentLng}</span>
               </div>
             </div>
