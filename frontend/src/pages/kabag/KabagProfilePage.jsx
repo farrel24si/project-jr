@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { fileToSafeDataUrl } from '../../services/photoUtils';
 import ModalConfirmChangePhone from '../../components/common/ModalConfirmChangePhone';
 import {
   ShieldCheck,
@@ -17,11 +18,14 @@ import {
   Check,
   Award,
   Edit2,
-  ArrowLeft
+  ArrowLeft,
+  Camera,
+  User
 } from 'lucide-react';
 
 export default function KabagProfilePage() {
-  const { currentUser, isPelayanan, updatePassword, updatePhoneNumber } = useAuth();
+  const { currentUser, isPelayanan, updatePassword, updatePhoneNumber, updateKabagProfile } = useAuth();
+  const canEditKabagProfile = !isPelayanan && currentUser?.role === 'kabag';
 
   const profile = currentUser?.profile || {};
   const kabagName = profile.nama || (isPelayanan ? 'Bagian Pelayanan' : 'Kepala Bagian Operasional');
@@ -30,6 +34,102 @@ export default function KabagProfilePage() {
   const kabagWilayah = profile.wilayah || 'Provinsi Riau';
   const kabagEmail = profile.email || (isPelayanan ? 'pelayanan@jasaraharja.co.id' : 'kabag@jasaraharja.co.id');
   const kabagPhone = profile.telepon || '0812-7001-9988';
+
+  // Foto Profil khusus Kabag
+  const avatarStorageKey = `jr_kabag_avatar_${profile.backendUserId || profile.id || profile.username || 'KABAG-01'}`;
+  const [profilePhoto, setProfilePhoto] = useState(() => {
+    if (isPelayanan) return '';
+    try {
+      const saved = localStorage.getItem(avatarStorageKey) || '';
+      if (!saved || saved === 'data:,' || (!saved.startsWith('data:image/') && !saved.startsWith('http') && !saved.startsWith('/'))) {
+        return '';
+      }
+      return saved;
+    } catch {
+      return '';
+    }
+  });
+
+  const handleProfilePhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canEditKabagProfile) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Ukuran foto maksimal 5 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
+      if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/')) {
+        alert('Format foto tidak didukung atau file rusak. Gunakan foto JPG, PNG, atau WebP.');
+        return;
+      }
+      setProfilePhoto(dataUrl);
+      try {
+        localStorage.setItem(avatarStorageKey, dataUrl);
+      } catch (_) {
+        alert('Penyimpanan browser penuh, foto hanya tampil sementara di sesi ini.');
+      }
+    } catch (err) {
+      console.warn('Gagal memproses foto profil:', err);
+      alert('Gagal memproses foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
+    }
+  };
+
+  const handleProfilePhotoError = () => {
+    setProfilePhoto('');
+    try {
+      localStorage.removeItem(avatarStorageKey);
+    } catch (_) {}
+  };
+
+  // State Edit Profil Pejabat (khusus Kabag)
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    nama: kabagName,
+    jabatan: kabagJabatan,
+    cabang: kabagCabang,
+    wilayah: kabagWilayah,
+    email: kabagEmail,
+    telepon: kabagPhone
+  });
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccessToast, setProfileSuccessToast] = useState('');
+
+  const handleStartEditProfile = () => {
+    setProfileForm({
+      nama: kabagName,
+      jabatan: kabagJabatan,
+      cabang: kabagCabang,
+      wilayah: kabagWilayah,
+      email: kabagEmail,
+      telepon: kabagPhone
+    });
+    setProfileError('');
+    setIsEditingProfile(true);
+  };
+
+  const handleCancelEditProfile = () => {
+    setIsEditingProfile(false);
+    setProfileError('');
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setProfileError('');
+    setIsSavingProfile(true);
+    try {
+      await updateKabagProfile(profileForm);
+      setIsEditingProfile(false);
+      setProfileSuccessToast('Profil pejabat berhasil diperbarui.');
+      setTimeout(() => setProfileSuccessToast(''), 4000);
+    } catch (err) {
+      setProfileError(err.message || 'Gagal memperbarui profil.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   // State untuk Nomor HP & Modal Konfirmasi
   const [isEditingPhone, setIsEditingPhone] = useState(false);
@@ -159,27 +259,54 @@ export default function KabagProfilePage() {
         </Link>
       </div>
 
-      {/* ── KARTU IDENTITAS PROFIL (BERSIH TANPA IKON/INISIAL) ── */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-              {kabagName}
-            </h2>
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#0A3981] border border-blue-200">
-              Otoritas Pimpinan Wilayah
-            </span>
+      {/* ── KARTU IDENTITAS PROFIL ── */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+        <div className="h-2 bg-gradient-to-r from-[#0A3981] via-[#145DA0] to-[#2e7ec7]" />
+        <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+          {canEditKabagProfile && (
+            <label className="relative group w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-blue-50 border border-blue-200 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer">
+              {profilePhoto ? (
+                <img src={profilePhoto} alt={kabagName} onError={handleProfilePhotoError} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-xl sm:text-2xl font-black text-[#0A3981]">
+                  {kabagName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'KB'}
+                </span>
+              )}
+              <span className="absolute inset-0 bg-slate-900/45 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <Camera className="w-5 h-5" />
+              </span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
+            </label>
+          )}
+
+          <div className="flex-1 space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                {kabagName}
+              </h2>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-[#0A3981] border border-blue-200">
+                Otoritas Pimpinan Wilayah
+              </span>
+            </div>
+
+            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 pt-0.5">
+              <span className="font-semibold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
+                {kabagJabatan}
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="font-medium text-slate-600">{kabagCabang}</span>
+              <span className="text-slate-300">•</span>
+              <span className="font-medium text-slate-600">{kabagWilayah}</span>
+            </div>
           </div>
 
-          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 pt-0.5">
-            <span className="font-semibold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded border border-slate-200">
-              {kabagJabatan}
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="font-medium text-slate-600">{kabagCabang}</span>
-            <span className="text-slate-300">•</span>
-            <span className="font-medium text-slate-600">{kabagWilayah}</span>
-          </div>
+          {canEditKabagProfile && (
+            <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors self-start sm:self-center shrink-0">
+              <Camera className="w-3.5 h-3.5 text-slate-500" />
+              <span>{profilePhoto ? 'Ganti Foto' : 'Unggah Foto'}</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
+            </label>
+          )}
         </div>
       </div>
 
@@ -189,73 +316,203 @@ export default function KabagProfilePage() {
         {/* ── KOLOM 1: INFORMASI KEPEGAWAIAN & AKSES SISTEM (2 KOLOM LEBAR) ── */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 gap-2 flex-wrap">
               <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">
                 Informasi Pejabat
               </h3>
-              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
-                Terverifikasi
-              </span>
+              <div className="flex items-center gap-2">
+                {canEditKabagProfile && !isEditingProfile && (
+                  <button
+                    type="button"
+                    onClick={handleStartEditProfile}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#0A3981] bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Ubah Profil</span>
+                  </button>
+                )}
+                <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
+                  Terverifikasi
+                </span>
+              </div>
             </div>
 
+            {profileSuccessToast && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold flex items-center gap-2 animate-scale-up">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{profileSuccessToast}</span>
+              </div>
+            )}
+
+            {isEditingProfile && canEditKabagProfile ? (
+              <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <User className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Nama</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.nama}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, nama: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <Award className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Jabatan</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.jabatan}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, jabatan: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Unit Kerja Cabang</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.cabang}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, cabang: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Wilayah Kerja</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.wilayah}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, wilayah: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <Mail className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Email</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={profileForm.email}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-medium text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="flex items-center gap-1.5 text-slate-500 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      <span>No. HP / WhatsApp</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileForm.telepon}
+                      onChange={(e) => setProfileForm((p) => ({ ...p, telepon: e.target.value }))}
+                      placeholder="Contoh: 0812-7001-9988"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white font-mono font-semibold text-slate-800 focus:outline-none focus:border-[#0A3981] focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    />
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p className="text-[11px] text-rose-600 font-semibold flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-3 py-2 rounded-xl">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{profileError}</span>
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleCancelEditProfile}
+                    disabled={isSavingProfile}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProfile}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#0A3981] hover:bg-blue-900 rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingProfile ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               {/* Nama Pejabat */}
               <div>
-                <label className="block text-slate-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                  Nama
+                <label className="flex items-center gap-1.5 text-slate-400 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                  <User className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Nama</span>
                 </label>
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 font-bold text-slate-900">
+                <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 font-bold text-slate-900">
                   {kabagName}
                 </div>
               </div>
 
               {/* Jabatan */}
               <div>
-                <label className="block text-slate-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                  Jabatan
+                <label className="flex items-center gap-1.5 text-slate-400 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                  <Award className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Jabatan</span>
                 </label>
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 font-semibold text-slate-800">
+                <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 font-semibold text-slate-800">
                   {kabagJabatan}
                 </div>
               </div>
 
               {/* Unit Kerja */}
               <div>
-                <label className="block text-slate-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                  Unit Kerja Cabang
+                <label className="flex items-center gap-1.5 text-slate-400 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                  <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Unit Kerja Cabang</span>
                 </label>
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 font-semibold text-slate-800">
+                <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 font-semibold text-slate-800">
                   {kabagCabang}
                 </div>
               </div>
 
               {/* Wilayah Kerja */}
               <div>
-                <label className="block text-slate-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                  Wilayah Kerja
+                <label className="flex items-center gap-1.5 text-slate-400 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Wilayah Kerja</span>
                 </label>
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 font-semibold text-slate-800">
+                <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 font-semibold text-slate-800">
                   {kabagWilayah}
                 </div>
               </div>
 
               {/* Email */}
               <div>
-                <label className="block text-slate-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                  Email
+                <label className="flex items-center gap-1.5 text-slate-400 font-semibold mb-1.5 text-[11px] uppercase tracking-wider">
+                  <Mail className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Email</span>
                 </label>
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 font-medium text-slate-800 truncate" title={kabagEmail}>
+                <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 font-medium text-slate-800 truncate" title={kabagEmail}>
                   {kabagEmail}
                 </div>
               </div>
 
-              {/* Nomor HP / WhatsApp (Sejajar dengan Email) */}
+              {/* Nomor HP / WhatsApp (Sama tampilannya dengan field lain) */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
-                    No. HP / WhatsApp
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="flex items-center gap-1.5 text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
+                    <Phone className="w-3.5 h-3.5 text-slate-400" />
+                    <span>No. HP / WhatsApp</span>
                   </label>
-                  {!isEditingPhone && (
+                  {!canEditKabagProfile && !isEditingPhone && (
                     <button
                       type="button"
                       onClick={handleStartEditPhone}
@@ -266,7 +523,7 @@ export default function KabagProfilePage() {
                   )}
                 </div>
 
-                {isEditingPhone ? (
+                {!canEditKabagProfile && isEditingPhone ? (
                   <form onSubmit={handleSubmitPhone} className="space-y-2 mt-1">
                     <div className="flex items-center gap-2">
                       <input
@@ -307,9 +564,9 @@ export default function KabagProfilePage() {
                     </p>
                   </form>
                 ) : (
-                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-xs font-mono font-bold text-slate-800 flex items-center justify-between">
-                    <span>{kabagPhone}</span>
-                    <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  <div className="px-3 py-2.5 bg-slate-50/80 rounded-xl border border-slate-200/90 text-xs font-mono font-bold text-slate-800 flex items-center justify-between gap-2">
+                    <span className="truncate">{kabagPhone}</span>
+                    <span className="text-[10px] text-emerald-700 font-sans font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 shrink-0">
                       Tujuan Notifikasi Aktif
                     </span>
                   </div>
@@ -323,6 +580,7 @@ export default function KabagProfilePage() {
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
 

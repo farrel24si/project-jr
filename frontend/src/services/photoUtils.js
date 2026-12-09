@@ -11,15 +11,26 @@ import { isValidCoordPair } from '../utils/geoUtils';
  * apabila browser tidak mendukung encoding WebP.
  */
 export function canvasToWebpDataUrl(canvas, quality = 0.8) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) {
+    return null;
+  }
   try {
     const webpUrl = canvas.toDataURL('image/webp', quality);
-    if (webpUrl && webpUrl.startsWith('data:image/webp')) {
+    if (webpUrl && webpUrl !== 'data:,' && webpUrl.startsWith('data:image/webp')) {
       return webpUrl;
     }
   } catch {
     // Fallback ke JPEG di bawah
   }
-  return canvas.toDataURL('image/jpeg', quality);
+  try {
+    const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+    if (jpegUrl && jpegUrl !== 'data:,' && jpegUrl.startsWith('data:image/')) {
+      return jpegUrl;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 /**
@@ -37,15 +48,19 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
         resizeWidth: maxWidth,
         resizeQuality: 'medium'
       });
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(bitmap, 0, 0);
-        if (typeof bitmap.close === 'function') bitmap.close();
-        return canvasToWebpDataUrl(canvas, quality);
+      if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+        const canvas = document.createElement('canvas');
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0);
+          if (typeof bitmap.close === 'function') bitmap.close();
+          const result = canvasToWebpDataUrl(canvas, quality);
+          if (result) return result;
+        }
       }
+      if (bitmap && typeof bitmap.close === 'function') bitmap.close();
     } catch (e) {
       // Fallback if browser doesn't support options or throws
     }
@@ -60,8 +75,11 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
         img.onload = () => {
           try {
             URL.revokeObjectURL(objectUrl);
-            let width = img.width;
-            let height = img.height;
+            let width = img.naturalWidth || img.width;
+            let height = img.naturalHeight || img.height;
+            if (!width || !height) {
+              return resolve(null);
+            }
             if (width > height) {
               if (width > maxWidth) {
                 height = Math.round((height * maxWidth) / width);
@@ -98,18 +116,27 @@ export async function fileToSafeDataUrl(file, maxWidth = 1024, maxHeight = 768, 
     }
   }
 
-  // 3. Fallback: FileReader
-  return new Promise((resolve, reject) => {
+  // 3. Fallback: FileReader (hanya kembalikan jika gambar valid & bisa di-decode browser)
+  return new Promise((resolve) => {
     const reader = new FileReader();
-    reader.onload = async (e) => {
-      try {
-        const compressed = await compressImage(e.target.result, maxWidth, maxHeight, quality);
-        resolve(compressed);
-      } catch (err) {
-        resolve(e.target.result);
+    reader.onload = (e) => {
+      const raw = e.target?.result;
+      if (!raw || typeof raw !== 'string' || !raw.startsWith('data:image/')) {
+        return resolve(null);
       }
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const compressed = await compressImage(raw, maxWidth, maxHeight, quality);
+          resolve(compressed && compressed !== 'data:,' ? compressed : null);
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = raw;
     };
-    reader.onerror = reject;
+    reader.onerror = () => resolve(null);
     reader.readAsDataURL(file);
   });
 }

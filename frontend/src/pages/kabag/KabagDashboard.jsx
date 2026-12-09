@@ -1579,7 +1579,7 @@ export default function KabagDashboard() {
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-slate-500 font-medium">Total Dievaluasi</span>
+                  <span className="text-slate-500 font-medium">Total Kunjungan</span>
                   <span className="font-bold font-mono text-slate-900">
                     {slaDonutSummary.total}
                   </span>

@@ -1417,13 +1417,15 @@ export default function RiwayatPerawatanTimeline({
                       </div>
                     )}
 
-                    {/* Ringkasan Penutupan Episode (Pulang / MD / Tolak JR) */}
+                    {/* Ringkasan Penutupan Episode (Pulang / MD / Tolak JR / Dirujuk) */}
                     {!ep.isAktif && (
                       <div className={`rounded-xl border p-3.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${ep.statusEpisode === 'Selesai MD'
                         ? 'bg-rose-50/60 border-rose-200 text-rose-900'
                         : ep.statusEpisode === 'Selesai Tidak Bersedia'
                           ? 'bg-stone-100 border-stone-300 text-stone-800'
-                          : 'bg-emerald-50/50 border-emerald-200 text-emerald-900'
+                          : ep.statusEpisode === 'Selesai (Dirujuk)'
+                            ? 'bg-purple-50/60 border-purple-200 text-purple-900'
+                            : 'bg-emerald-50/50 border-emerald-200 text-emerald-900'
                         }`}>
                         <div>
                           <span className="font-bold block">
@@ -1431,7 +1433,9 @@ export default function RiwayatPerawatanTimeline({
                               ? `Episode Berakhir: Meninggal Dunia (${formatDate(ep.tanggalSelesai)}${ep.jamMeninggal ? `, ${ep.jamMeninggal} WIB` : ''})`
                               : ep.statusEpisode === 'Selesai Tidak Bersedia'
                                 ? `Episode Berakhir: Tidak Bersedia Jaminan JR (${formatDate(ep.tanggalSelesai)})`
-                                : `Episode Berakhir: Selesai Pulang (${formatDate(ep.tanggalSelesai)})`}
+                                : ep.statusEpisode === 'Selesai (Dirujuk)'
+                                  ? `Episode Berakhir: Selesai (Dirujuk ke RS Tujuan) (${formatDate(ep.tanggalSelesai)})`
+                                  : `Episode Berakhir: Selesai Pulang (${formatDate(ep.tanggalSelesai)})`}
                           </span>
                           {ep.keteranganSelesai && <p className="text-[11px] mt-0.5 opacity-90">{ep.keteranganSelesai}</p>}
                         </div>

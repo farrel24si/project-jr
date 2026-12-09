@@ -79,6 +79,9 @@ function resolveStatusKey(statusInput, victimObj, isOriginView = false) {
   if (s === 'Diarsipkan') {
     return 'Diarsipkan';
   }
+  if (s === 'Selesai (Dirujuk)' || sLower === 'selesai (dirujuk)' || sLower === 'selesai dirujuk') {
+    return 'Selesai (Dirujuk)';
+  }
   if (sLower.includes('tidak bersedia') || sLower.includes('tolak')) {
     return MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
   }

@@ -3,7 +3,8 @@
  *
  * Mengelola pengelompokan riwayat perawatan korban berdasarkan Episode Perawatan:
  * 1. Satu identitas korban dapat memiliki beberapa Episode Perawatan.
- * 2. Rujukan antar-RS berada dalam episode yang sama dan nomor kunjungan terus berlanjut.
+ * 2. Rujukan antar-RS mengakhiri episode di RS asal (Selesai (Dirujuk), read-only)
+ *    dan membuat Episode Perawatan baru di RS rujukan dengan nomor kunjungan dimulai kembali dari ke-1.
  * 3. Jika korban pulang (Selesai Pulang) lalu kembali berobat (di RS sama atau berbeda),
  *    sistem membuat Episode Perawatan baru dengan nomor kunjungan dimulai kembali dari ke-1.
  * 4. Seluruh riwayat episode dan kunjungan sebelumnya tetap tersimpan (read-only).
@@ -12,6 +13,7 @@
 import { parseCatatanKondisi, parseDateToTimestamp } from './backendMapper.js';
 import { getCachedPhoto } from './photoService.js';
 import { formatDateTimeIndo } from '../utils/dateUtils.js';
+import { isSameHospital } from '../utils/referralUtils.js';
 import {
   MONITORING_STATUS,
   isActualPhysicalVisit,
@@ -164,32 +166,76 @@ export function groupCareEpisodes(victim) {
     victim.petugasAsalId || victim.petugasId
   );
 
-  // Sisipkan metadata rujukan yang ada pada episode berjalan
-  if (rawReferrals.length > 0) {
-    rawReferrals.forEach((ref) => {
-      const dari = ref.dariRs || ref.rumahSakitAsal || ref.source_hospital_nama || originHospital;
-      const ke = ref.keRs || ref.rumahSakitTujuan || ref.target_hospital_nama || victim.rumahSakit;
-      if (ke && !currentEp.rumahSakitList.some((h) => h.toLowerCase() === ke.toLowerCase())) {
-        currentEp.rumahSakitList.push(ke);
-      }
-      currentEp.rujukanList.push({
-        dariRs: dari,
-        keRs: ke,
-        tanggal: ref.tanggal || ref.created_at || victim.tanggalRujukan || initialDate,
-        petugasAsalNama: ref.petugasAsalNama || victim.petugasAsalNama,
-        petugasTujuanNama: ref.petugasTujuanNama || victim.petugasTujuanNama || victim.namaPetugas,
-        catatan: ref.alasan || ref.catatan || `Dirujuk dari ${dari} ke ${ke}`
-      });
-      if (ke) {
-        currentEp.rumahSakit = ke;
-      }
-      if (ref.petugasTujuanNama || victim.petugasTujuanNama) {
-        currentEp.petugasNama = ref.petugasTujuanNama || victim.petugasTujuanNama || currentEp.petugasNama;
-      }
-    });
-  }
-
   let episodeVisitCounter = 0;
+
+  const findMatchingReferral = (fromHosp, toHosp) => {
+    return rawReferrals.find((ref) => {
+      const refFrom = ref.dariRs || ref.rumahSakitAsal || ref.source_hospital_nama;
+      const refTo = ref.keRs || ref.rumahSakitTujuan || ref.target_hospital_nama;
+      const fromMatches = !fromHosp || !refFrom || isSameHospital(refFrom, fromHosp);
+      const toMatches = !toHosp || !refTo || isSameHospital(refTo, toHosp);
+      return fromMatches && toMatches;
+    });
+  };
+
+  const closeEpisodeForReferral = ({
+    targetHospital,
+    refDate,
+    fromOfficerName,
+    toOfficerName,
+    toOfficerId,
+    reason,
+    refRecord
+  }) => {
+    const prevHosp = currentEp.rumahSakit;
+    const matchedRef = refRecord || findMatchingReferral(prevHosp, targetHospital);
+    const resolvedTarget =
+      (targetHospital && targetHospital !== 'RS Lain' ? targetHospital : null) ||
+      matchedRef?.keRs ||
+      matchedRef?.rumahSakitTujuan ||
+      matchedRef?.target_hospital_nama ||
+      (victim.rumahSakitTujuan && !isSameHospital(victim.rumahSakitTujuan, prevHosp) ? victim.rumahSakitTujuan : null) ||
+      (victim.rumahSakit && !isSameHospital(victim.rumahSakit, prevHosp) ? victim.rumahSakit : null) ||
+      'RS Rujukan';
+
+    if (isSameHospital(resolvedTarget, prevHosp)) return false;
+
+    const effectiveDate = refDate || matchedRef?.tanggal || matchedRef?.created_at || victim.tanggalRujukan || initialDate;
+    const effectiveFromOfficer = fromOfficerName || matchedRef?.petugasAsalNama || currentEp.petugasNama;
+    const effectiveToOfficer = toOfficerName || matchedRef?.petugasTujuanNama || victim.petugasTujuanNama || victim.namaPetugas;
+    const effectiveToOfficerId = toOfficerId || matchedRef?.petugasTujuanId || victim.petugasTujuanId || victim.petugasId;
+    const effectiveReason = reason || matchedRef?.alasan || matchedRef?.catatan || `Dirujuk dari ${prevHosp} ke ${resolvedTarget}`;
+
+    if (!currentEp.rujukanList.some((r) => isSameHospital(r.keRs, resolvedTarget))) {
+      currentEp.rujukanList.push({
+        dariRs: prevHosp,
+        keRs: resolvedTarget,
+        tanggal: effectiveDate,
+        petugasAsalNama: effectiveFromOfficer,
+        petugasTujuanNama: effectiveToOfficer,
+        catatan: effectiveReason
+      });
+    }
+
+    currentEp.statusEpisode = 'Selesai (Dirujuk)';
+    currentEp.isAktif = false;
+    currentEp.isReadOnly = true;
+    currentEp.tanggalSelesai = currentEp.tanggalSelesai || effectiveDate;
+    currentEp.keteranganSelesai = currentEp.keteranganSelesai || effectiveReason;
+    episodes.push(currentEp);
+
+    const nextNum = episodes.length + 1;
+    episodeVisitCounter = 0;
+    currentEp = createEpisode(
+      nextNum,
+      effectiveDate || new Date().toISOString(),
+      resolvedTarget,
+      effectiveToOfficer,
+      effectiveToOfficerId
+    );
+    currentEp.statusEpisode = MONITORING_STATUS.BELUM_DIPANTAU;
+    return true;
+  };
 
   uniqueEvents.forEach((ev) => {
     // Jika ini adalah log aktivasi ulang / rawat lanjutan setelah episode sebelumnya selesai, buat Episode baru!
@@ -221,6 +267,7 @@ export function groupCareEpisodes(victim) {
 
     const evCond = ev.kondisiKorban || ev.kondisi || '';
     const isPhysical = isActualPhysicalVisit(ev);
+    const evDate = ev.waktuAktualKunjungan || ev.tanggalKunjungan || ev.tanggal;
 
     // Jika episode saat ini sudah Selesai Pulang dan ada kunjungan fisik baru setelahnya,
     // otomatis mulai Episode Perawatan baru (nomor kunjungan reset ke 1)
@@ -233,12 +280,21 @@ export function groupCareEpisodes(victim) {
       episodeVisitCounter = 0;
       currentEp = createEpisode(
         nextNum,
-        ev.waktuAktualKunjungan || ev.tanggalKunjungan || ev.tanggal || new Date().toISOString(),
+        evDate || new Date().toISOString(),
         ev.rumahSakit || victim.rumahSakit || currentEp.rumahSakit,
         ev.petugasNama || victim.namaPetugas,
         ev.petugasId || victim.petugasId
       );
       currentEp.statusEpisode = MONITORING_STATUS.DALAM_PEMANTAUAN;
+    } else if (ev.rumahSakit && !isSameHospital(ev.rumahSakit, currentEp.rumahSakit)) {
+      // Jika event sudah tercatat di RS yang berbeda dari episode berjalan (rujukan antar-RS),
+      // tutup episode RS asal sebagai Selesai (Dirujuk) dan mulai episode baru di RS tujuan
+      closeEpisodeForReferral({
+        targetHospital: ev.rumahSakit,
+        refDate: evDate,
+        toOfficerName: ev.petugasNama,
+        toOfficerId: ev.petugasId
+      });
     }
 
     if (isPhysical) {
@@ -257,37 +313,26 @@ export function groupCareEpisodes(victim) {
       currentEp.nonVisitLogs.push(ev);
     }
 
-    // Jika terjadi rujukan pada event ini (tetap dalam episode yang sama)
-    const refTarget = ev.rumahSakitRujukan || (String(evCond).startsWith('Dirujuk ke ') ? String(evCond).replace(/^Dirujuk ke\s+/i, '').trim() : null);
-    if (refTarget && refTarget !== 'RS Lain') {
-      const prevHosp = currentEp.rumahSakit;
-      if (!currentEp.rumahSakitList.some((h) => h.toLowerCase() === refTarget.toLowerCase())) {
-        currentEp.rumahSakitList.push(refTarget);
-      }
-      if (!currentEp.rujukanList.some((r) => r.keRs?.toLowerCase() === refTarget.toLowerCase())) {
-        currentEp.rujukanList.push({
-          dariRs: prevHosp,
-          keRs: refTarget,
-          tanggal: ev.waktuAktualKunjungan || ev.tanggalKunjungan || ev.tanggal,
-          petugasAsalNama: ev.petugasNama || currentEp.petugasNama,
-          petugasTujuanNama: victim.petugasTujuanNama || victim.namaPetugas,
-          catatan: ev.alasanRujukan || ev.cleanCatatan || `Dirujuk dari ${prevHosp} ke ${refTarget}`
-        });
-      }
-      currentEp.rumahSakit = refTarget;
-    }
-
-    // Update rumah sakit & petugas jika ada info lebih baru pada kunjungan ini
-    if (ev.rumahSakit && !currentEp.rumahSakitList.some((h) => h.toLowerCase() === ev.rumahSakit.toLowerCase())) {
-      currentEp.rumahSakitList.push(ev.rumahSakit);
-      currentEp.rumahSakit = ev.rumahSakit;
-    }
     if (ev.petugasNama) {
       currentEp.petugasNama = ev.petugasNama;
     }
 
+    // Cek apakah event ini memicu rujukan keluar ke RS lain:
+    // RS asal selesai (Selesai (Dirujuk)) dan RS tujuan menjadi episode berikutnya
+    const refTargetRaw = ev.rumahSakitRujukan || (String(evCond).startsWith('Dirujuk ke ') ? String(evCond).replace(/^Dirujuk ke\s+/i, '').trim() : null);
+    const isReferralEvent = Boolean(refTargetRaw) || String(evCond).trim().toLowerCase() === 'dirujuk';
+    if (isReferralEvent) {
+      const refTarget = (refTargetRaw && refTargetRaw !== 'RS Lain') ? refTargetRaw : null;
+      const closed = closeEpisodeForReferral({
+        targetHospital: refTarget,
+        refDate: evDate,
+        fromOfficerName: ev.petugasNama,
+        reason: ev.alasanRujukan || ev.cleanCatatan
+      });
+      if (closed) return;
+    }
+
     // Cek apakah event ini mengakhiri episode
-    const evDate = ev.waktuAktualKunjungan || ev.tanggalKunjungan || ev.tanggal;
     if (isRejectCondition(evCond) || ev.isPenolakanJaminanJR) {
       currentEp.statusEpisode = MONITORING_STATUS.SELESAI_TIDAK_BERSEDIA;
       currentEp.isAktif = false;
@@ -309,6 +354,28 @@ export function groupCareEpisodes(victim) {
       currentEp.keteranganSelesai = ev.cleanCatatan;
     }
   });
+
+  // Pastikan rujukan resmi dari riwayatRujukan yang belum memicu perpindahan episode tetap memisahkan episode
+  if (rawReferrals.length > 0) {
+    rawReferrals.forEach((ref) => {
+      const ke = ref.keRs || ref.rumahSakitTujuan || ref.target_hospital_nama || victim.rumahSakit;
+      if (!ke) return;
+      const alreadyHasTargetEp =
+        isSameHospital(currentEp.rumahSakit, ke) ||
+        episodes.some((ep) => isSameHospital(ep.rumahSakit, ke));
+      if (!alreadyHasTargetEp) {
+        closeEpisodeForReferral({
+          targetHospital: ke,
+          refDate: ref.tanggal || ref.created_at || victim.tanggalRujukan || initialDate,
+          fromOfficerName: ref.petugasAsalNama,
+          toOfficerName: ref.petugasTujuanNama,
+          toOfficerId: ref.petugasTujuanId,
+          reason: ref.alasan || ref.catatan,
+          refRecord: ref
+        });
+      }
+    });
+  }
 
   // Sinkronkan status akhir episode terakhir dengan status aktual victim saat ini
   if (victim.isReactivated && !isDeceasedVictim(victim) && !isPenolakanJaminanVictim(victim)) {

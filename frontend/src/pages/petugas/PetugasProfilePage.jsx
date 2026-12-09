@@ -54,7 +54,11 @@ export default function PetugasProfilePage() {
   const avatarStorageKey = `jr_officer_avatar_${officerId || officerEmail}`;
   const [profilePhoto, setProfilePhoto] = useState(() => {
     try {
-      return localStorage.getItem(`jr_officer_avatar_${officerId || officerEmail}`) || '';
+      const saved = localStorage.getItem(`jr_officer_avatar_${officerId || officerEmail}`) || '';
+      if (!saved || saved === 'data:,' || (!saved.startsWith('data:image/') && !saved.startsWith('http') && !saved.startsWith('/'))) {
+        return '';
+      }
+      return saved;
     } catch {
       return '';
     }
@@ -62,6 +66,7 @@ export default function PetugasProfilePage() {
 
   const handleProfilePhotoChange = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       alert('Ukuran foto maksimal 5 MB.');
@@ -69,14 +74,27 @@ export default function PetugasProfilePage() {
     }
     try {
       const dataUrl = await fileToSafeDataUrl(file, 400, 400, 0.82);
-      if (!dataUrl) return;
+      if (!dataUrl || dataUrl === 'data:,' || !dataUrl.startsWith('data:image/')) {
+        alert('Format foto tidak didukung atau file rusak. Gunakan foto JPG, PNG, atau WebP.');
+        return;
+      }
       setProfilePhoto(dataUrl);
       try {
         localStorage.setItem(avatarStorageKey, dataUrl);
-      } catch (_) {}
+      } catch (_) {
+        alert('Penyimpanan browser penuh, foto hanya tampil sementara di sesi ini.');
+      }
     } catch (err) {
       console.warn('Gagal memproses foto profil:', err);
+      alert('Gagal memproses foto profil. Silakan coba foto lain (JPG/PNG/WebP).');
     }
+  };
+
+  const handleProfilePhotoError = () => {
+    setProfilePhoto('');
+    try {
+      localStorage.removeItem(avatarStorageKey);
+    } catch (_) {}
   };
 
   // State untuk Nomor HP & Modal Konfirmasi
@@ -212,7 +230,7 @@ export default function PetugasProfilePage() {
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-blue-50 border border-blue-200 overflow-hidden flex items-center justify-center shrink-0">
             {profilePhoto ? (
-              <img src={profilePhoto} alt={officerName} className="w-full h-full object-cover" />
+              <img src={profilePhoto} alt={officerName} onError={handleProfilePhotoError} className="w-full h-full object-cover" />
             ) : (
               <span className="text-xl sm:text-2xl font-black text-[#145DA0]">
                 {officerName.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}
@@ -243,7 +261,7 @@ export default function PetugasProfilePage() {
 
           <label className="inline-flex items-center justify-center px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors self-start sm:self-center shrink-0">
             <span>{profilePhoto ? 'Ganti Foto Profil' : 'Unggah Foto Profil'}</span>
-            <input type="file" accept="image/*" onChange={handleProfilePhotoChange} className="hidden" />
+            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleProfilePhotoChange} className="hidden" />
           </label>
         </div>
       </div>
