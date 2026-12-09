@@ -38,7 +38,7 @@ function formatRelativeTime(dateStr) {
   }
 }
 
-export default function Navbar({ onToggleSidebar }) {
+export default function Navbar({ onToggleSidebar, onRequestLogout }) {
   const { currentUser, isKabag: isKabagRole, isPelayanan, logout } = useAuth();
   const isKabag = isKabagRole || isPelayanan;
   const navigate = useNavigate();
@@ -314,6 +314,10 @@ export default function Navbar({ onToggleSidebar }) {
   };
 
   const handleLogout = async () => {
+    if (typeof onRequestLogout === 'function') {
+      onRequestLogout();
+      return;
+    }
     await logout();
     navigate('/login', { replace: true });
   };

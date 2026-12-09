@@ -14,7 +14,7 @@ import {
   Activity
 } from 'lucide-react';
 
-export default function Sidebar({ isOpen, onClose }) {
+export default function Sidebar({ isOpen, onClose, onRequestLogout }) {
   const { isPetugas, isKabag, isPelayanan, currentUser, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -110,6 +110,10 @@ export default function Sidebar({ isOpen, onClose }) {
   const links = isPelayananRole ? pelayananLinks : isManagementRole ? kabagLinks : petugasLinks;
 
   const handleLogout = async () => {
+    if (typeof onRequestLogout === 'function') {
+      onRequestLogout();
+      return;
+    }
     await logout();
     navigate('/login', { replace: true });
   };
