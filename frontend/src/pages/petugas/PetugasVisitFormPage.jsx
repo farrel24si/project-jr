@@ -8,8 +8,11 @@ import { getTodayWibDateString } from '../../utils/dateUtils';
 import { isVictimFinished, hasPhysicalVisit } from '../../utils/monitoringStatus';
 import CameraCapture from '../../components/petugas/CameraCapture';
 import GpsCapture from '../../components/petugas/GpsCapture';
+import DocumentPhotoUpload from '../../components/petugas/DocumentPhotoUpload';
+import HospitalSingleSearchSelect from '../../components/common/HospitalSingleSearchSelect';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Building2,
   User,
   Clock,
@@ -40,8 +43,12 @@ export default function PetugasVisitFormPage() {
   });
 
   const [kondisiKorban, setKondisiKorban] = useState('Rawat Inap');
+  const [rumahSakitRujukan, setRumahSakitRujukan] = useState('');
+  const [fotoSuratRujukan, setFotoSuratRujukan] = useState(null);
   const [tanggalMeninggal, setTanggalMeninggal] = useState('');
   const [jamMeninggal, setJamMeninggal] = useState('');
+  const [fotoSuratKematian, setFotoSuratKematian] = useState(null);
+  const [hospitalsList, setHospitalsList] = useState([]);
   const [cekKomunikasiKeluarga, setCekKomunikasiKeluarga] = useState(true);
   const [cekEdukasiSantunan, setCekEdukasiSantunan] = useState(true);
   const [cekArahanLp, setCekArahanLp] = useState(true);
@@ -55,6 +62,14 @@ export default function PetugasVisitFormPage() {
   const [validationError, setValidationError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    storageService.getOrFetchHospitals().then((res) => {
+      if (Array.isArray(res)) {
+        setHospitalsList(res.map((h) => (typeof h === 'string' ? h : h.nama_rs)).filter(Boolean));
+      }
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const load = async () => {
@@ -188,6 +203,21 @@ export default function PetugasVisitFormPage() {
         setValidationError('Tanggal dan jam meninggal dunia tidak boleh berada di masa depan.');
         return;
       }
+      if (!fotoSuratKematian) {
+        setValidationError('Foto surat keterangan kematian wajib diunggah.');
+        return;
+      }
+    }
+
+    if (kondisiKorban === 'Dirujuk') {
+      if (!rumahSakitRujukan.trim()) {
+        setValidationError('Pilih rumah sakit tujuan rujukan.');
+        return;
+      }
+      if (!fotoSuratRujukan) {
+        setValidationError('Foto surat rujukan wajib diunggah.');
+        return;
+      }
     }
 
     const hasValidGps = gpsData &&
@@ -214,9 +244,13 @@ export default function PetugasVisitFormPage() {
         petugasId: currentUser?.profile?.id || victim.petugasId,
         petugasNama: currentUser?.profile?.nama || victim.namaPetugas,
         kondisiKorban,
+        rumahSakitRujukan: kondisiKorban === 'Dirujuk' ? rumahSakitRujukan.trim() : null,
+        fotoSuratRujukan: kondisiKorban === 'Dirujuk' ? fotoSuratRujukan : null,
+        alasanRujukan: kondisiKorban === 'Dirujuk' ? (perkembanganKondisi.trim() || 'Rujukan perawatan ke rumah sakit lain') : null,
         tanggalMeninggal: kondisiKorban === 'Meninggal Dunia' ? tanggalMeninggal : null,
         jamMeninggal: kondisiKorban === 'Meninggal Dunia' ? jamMeninggal : null,
         waktuMeninggal: kondisiKorban === 'Meninggal Dunia' ? new Date(`${tanggalMeninggal}T${jamMeninggal}`).toISOString() : null,
+        fotoSuratKematian: kondisiKorban === 'Meninggal Dunia' ? fotoSuratKematian : null,
         dicatatOleh: currentUser?.profile?.nama || victim.namaPetugas || 'Petugas Jasa Raharja',
         waktuPencatatanMD: kondisiKorban === 'Meninggal Dunia' ? new Date().toISOString() : null,
         cek_komunikasi_keluarga: cekKomunikasiKeluarga,
@@ -249,6 +283,16 @@ export default function PetugasVisitFormPage() {
       if (victim.activeVisitId) {
         cachePhoto(victim.activeVisitId, photoData);
         cachePhoto(`VISIT-${victim.activeVisitId}`, photoData);
+      }
+      if (kondisiKorban === 'Dirujuk' && fotoSuratRujukan) {
+        cachePhoto(`surat_rujukan_${victim.id}`, fotoSuratRujukan);
+        if (victim.caseId) cachePhoto(`surat_rujukan_case_${victim.caseId}`, fotoSuratRujukan);
+        if (victim.activeVisitId) cachePhoto(`surat_rujukan_VISIT-${victim.activeVisitId}`, fotoSuratRujukan);
+      }
+      if (kondisiKorban === 'Meninggal Dunia' && fotoSuratKematian) {
+        cachePhoto(`surat_kematian_${victim.id}`, fotoSuratKematian);
+        if (victim.caseId) cachePhoto(`surat_kematian_case_${victim.caseId}`, fotoSuratKematian);
+        if (victim.activeVisitId) cachePhoto(`surat_kematian_VISIT-${victim.activeVisitId}`, fotoSuratKematian);
       }
 
       const updated = await storageService.addVisit(victim.id, visitPayload);
@@ -418,6 +462,7 @@ export default function PetugasVisitFormPage() {
               { id: 'Rawat Inap', label: 'Rawat Inap', desc: 'Korban masih menjalani rawat inap di rumah sakit.' },
               { id: 'Luka Ringan', label: 'Luka Ringan', desc: 'Korban mengalami luka ringan / observasi rawat jalan.' },
               { id: 'Luka Berat', label: 'Luka Berat', desc: 'Korban mengalami luka berat dalam perawatan intensif.' },
+              { id: 'Dirujuk', label: 'Dirujuk ke RS Lain', desc: 'Korban dirujuk ke rumah sakit lain untuk penanganan lanjutan.' },
               { id: 'Meninggal Dunia', label: 'Meninggal Dunia', desc: 'Korban dinyatakan meninggal dunia oleh tim medis RS.' },
               { id: 'Selesai', label: 'Selesai / Pulang', desc: 'Perawatan selesai, korban telah sembuh atau diizinkan pulang.' }
             ].map((opt) => (
@@ -444,6 +489,41 @@ export default function PetugasVisitFormPage() {
               </label>
             ))}
           </div>
+
+          {/* Kolom Khusus jika Kondisi Dirujuk ke RS Lain */}
+          {kondisiKorban === 'Dirujuk' && (
+            <div className="p-4 rounded-xl bg-violet-50 border border-violet-200 space-y-3 mt-3">
+              <div className="flex items-center gap-2 font-bold text-violet-900 text-xs">
+                <ArrowUpRight className="w-4 h-4 text-violet-700 shrink-0" />
+                <span>Pengalihan Rumah Sakit Rujukan</span>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-800 mb-1 text-xs">
+                  Rumah Sakit Tujuan Rujukan <span className="text-red-500">*</span>
+                </label>
+                <HospitalSingleSearchSelect
+                  value={rumahSakitRujukan}
+                  onChange={(val) => {
+                    setRumahSakitRujukan(val);
+                    setValidationError('');
+                  }}
+                  hospitals={hospitalsList}
+                  excludeHospital={victim?.rumahSakit}
+                  placeholder="Ketik kata kunci nama rumah sakit rujukan..."
+                />
+              </div>
+              <DocumentPhotoUpload
+                label="Foto Surat Rujukan"
+                accent="violet"
+                value={fotoSuratRujukan}
+                onChange={(val) => {
+                  setFotoSuratRujukan(val);
+                  setValidationError('');
+                }}
+                helperText="Unggah foto/scan surat rujukan dari rumah sakit asal (JPG/PNG/WebP, maks. 5 MB)."
+              />
+            </div>
+          )}
 
           {/* Kolom Khusus jika Kondisi Meninggal Dunia (MD) */}
           {kondisiKorban === 'Meninggal Dunia' && (
@@ -490,6 +570,16 @@ export default function PetugasVisitFormPage() {
                   <span className="text-[10px] text-slate-400 mt-0.5 block">Format waktu WIB</span>
                 </div>
               </div>
+              <DocumentPhotoUpload
+                label="Foto Surat Keterangan Kematian"
+                accent="red"
+                value={fotoSuratKematian}
+                onChange={(val) => {
+                  setFotoSuratKematian(val);
+                  setValidationError('');
+                }}
+                helperText="Unggah foto/scan surat keterangan kematian dari rumah sakit (JPG/PNG/WebP, maks. 5 MB)."
+              />
               <div className="text-[11px] text-slate-600">
                 Dicatat oleh: <strong>{currentUser?.profile?.nama || victim?.namaPetugas || 'Petugas Jasa Raharja'}</strong>
               </div>

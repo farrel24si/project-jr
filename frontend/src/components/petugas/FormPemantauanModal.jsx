@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { checkVisitInterval } from '../../services/slaService';
 import CameraCapture from './CameraCapture';
 import GpsCapture from './GpsCapture';
+import DocumentPhotoUpload from './DocumentPhotoUpload';
 import ConditionBadge from '../common/ConditionBadge';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
 import HospitalSingleSearchSelect from '../common/HospitalSingleSearchSelect';
@@ -154,10 +155,12 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     waktuPemantauan: nowString(),
     kondisi: '',
     rumahSakitRujukan: '',
+    fotoSuratRujukan: null,
     statusKonfirmasi: 'Terkonfirmasi',
     keteranganKonfirmasi: '',
     tanggalMeninggal: '',
     jamMeninggal: '',
+    fotoSuratKematian: null,
     // Kontak Keluarga / Pendamping (Opsional)
     namaKeluarga: '',
     hubunganKeluarga: 'Istri / Suami',
@@ -296,10 +299,12 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           waktuPemantauan: nowString(),
           kondisi: '',
           rumahSakitRujukan: '',
+          fotoSuratRujukan: null,
           statusKonfirmasi: 'Terkonfirmasi',
           keteranganKonfirmasi: '',
           tanggalMeninggal: victim.tanggalMeninggal || '',
           jamMeninggal: victim.jamMeninggal || '',
+          fotoSuratKematian: null,
           namaKeluarga: defaults.namaKeluarga,
           hubunganKeluarga: defaults.hubunganKeluarga,
           kontakKeluarga: defaults.kontakKeluarga,
@@ -475,16 +480,18 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         if (deathDateTime.getTime() > maxTime) {
           return { isValid: false, field: 'tanggalMeninggal', error: 'Tanggal dan jam meninggal dunia tidak boleh berada di masa depan.' };
         }
-        if (!formData.statusKonfirmasi) {
-          return { isValid: false, field: 'statusKonfirmasi', error: 'Status keabsahan konfirmasi meninggal dunia wajib dipilih (*).' };
-        }
-        if (!formData.keteranganKonfirmasi?.trim()) {
-          return { isValid: false, field: 'keteranganKonfirmasi', error: 'Keterangan sumber konfirmasi medis meninggal dunia wajib diisi (*).' };
+        if (!formData.fotoSuratKematian) {
+          return { isValid: false, field: 'fotoSuratKematian', error: 'Foto surat keterangan kematian wajib diunggah (*).' };
         }
       }
 
-      if (formData.kondisi === 'Dirujuk' && !formData.rumahSakitRujukan?.trim()) {
-        return { isValid: false, field: 'rumahSakitRujukan', error: 'Pilih fasilitas kesehatan atau rumah sakit tujuan rujukan (*).' };
+      if (formData.kondisi === 'Dirujuk') {
+        if (!formData.rumahSakitRujukan?.trim()) {
+          return { isValid: false, field: 'rumahSakitRujukan', error: 'Pilih fasilitas kesehatan atau rumah sakit tujuan rujukan (*).' };
+        }
+        if (!formData.fotoSuratRujukan) {
+          return { isValid: false, field: 'fotoSuratRujukan', error: 'Foto surat rujukan wajib diunggah (*).' };
+        }
       }
 
       if (formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja') {
@@ -661,8 +668,10 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         dicatatOleh: currentUser?.profile?.nama || victim.namaPetugas || 'Petugas Jasa Raharja',
         waktuPencatatanMD: formData.kondisi === 'Meninggal Dunia' ? new Date().toISOString() : null,
         rumahSakitRujukan: formData.kondisi === 'Dirujuk' ? formData.rumahSakitRujukan.trim() : null,
+        fotoSuratRujukan: formData.kondisi === 'Dirujuk' ? formData.fotoSuratRujukan : null,
         alasanRujukan: formData.kondisi === 'Dirujuk' ? (formData.catatanTambahan.trim() || 'Rujukan perawatan ke rumah sakit lain') : null,
         catatanRujukan: formData.kondisi === 'Dirujuk' ? autoSummary : null,
+        fotoSuratKematian: formData.kondisi === 'Meninggal Dunia' ? formData.fotoSuratKematian : null,
         isPenolakanJaminanJR: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja',
         tanggalPenolakan: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja' ? formData.tanggalPenolakan : null,
         keteranganPenolakan: formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja' ? formData.keteranganPenolakan.trim() : null,
@@ -711,6 +720,17 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           cachePhoto(victim.activeVisitId, primaryPhoto);
           cachePhoto(`VISIT-${victim.activeVisitId}`, primaryPhoto);
         }
+      }
+
+      if (formData.kondisi === 'Dirujuk' && formData.fotoSuratRujukan) {
+        cachePhoto(`surat_rujukan_${victim.id}`, formData.fotoSuratRujukan);
+        if (victim.caseId) cachePhoto(`surat_rujukan_case_${victim.caseId}`, formData.fotoSuratRujukan);
+        if (victim.activeVisitId) cachePhoto(`surat_rujukan_VISIT-${victim.activeVisitId}`, formData.fotoSuratRujukan);
+      }
+      if (formData.kondisi === 'Meninggal Dunia' && formData.fotoSuratKematian) {
+        cachePhoto(`surat_kematian_${victim.id}`, formData.fotoSuratKematian);
+        if (victim.caseId) cachePhoto(`surat_kematian_case_${victim.caseId}`, formData.fotoSuratKematian);
+        if (victim.activeVisitId) cachePhoto(`surat_kematian_VISIT-${victim.activeVisitId}`, formData.fotoSuratKematian);
       }
 
       const updated = await storageService.addMonitoring(victim.id, monPayload);
@@ -1158,6 +1178,14 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                         )}
                       </div>
                     )}
+
+                    <DocumentPhotoUpload
+                      label="Foto Surat Rujukan"
+                      accent="violet"
+                      value={formData.fotoSuratRujukan}
+                      onChange={(val) => updateFormField('fotoSuratRujukan', val)}
+                      helperText="Unggah foto/scan surat rujukan dari rumah sakit asal (JPG/PNG/WebP, maks. 5 MB)."
+                    />
                   </div>
                 )}
 
@@ -1265,35 +1293,13 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          Status Keabsahan Konfirmasi <span className="text-red-500">*</span>
-                        </label>
-                        <select
-                          value={formData.statusKonfirmasi}
-                          onChange={(e) => updateFormField('statusKonfirmasi', e.target.value)}
-                          className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 font-medium"
-                        >
-                          <option value="Terkonfirmasi">Terkonfirmasi Medis / Surat Kematian RS</option>
-                          <option value="Belum Dikonfirmasi">Belum Dikonfirmasi Resmi (Perlu Verifikasi Lanjutan)</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">
-                          Keterangan Sumber Informasi / Bukti <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={formData.keteranganKonfirmasi}
-                          onChange={(e) => updateFormField('keteranganKonfirmasi', e.target.value)}
-                          placeholder="Contoh: Dokter Jaga ICU, Surat Keterangan Kematian RS..."
-                          className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800"
-                        />
-                      </div>
-                    </div>
+                    <DocumentPhotoUpload
+                      label="Foto Surat Keterangan Kematian"
+                      accent="red"
+                      value={formData.fotoSuratKematian}
+                      onChange={(val) => updateFormField('fotoSuratKematian', val)}
+                      helperText="Unggah foto/scan surat keterangan kematian dari rumah sakit (JPG/PNG/WebP, maks. 5 MB)."
+                    />
                   </div>
                 )}
               </div>

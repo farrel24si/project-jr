@@ -203,6 +203,18 @@ export default function ModalDetailKunjunganReadOnly({
 
   const photoToDisplay = nonDataPhoto || fallbackPhoto;
 
+  const suratRujukanPhoto =
+    activity.fotoSuratRujukan ||
+    (activity.visitId ? getCachedPhoto(`surat_rujukan_VISIT-${activity.visitId}`) : null) ||
+    (activity.caseId ? getCachedPhoto(`surat_rujukan_case_${activity.caseId}`) : null) ||
+    null;
+
+  const suratKematianPhoto =
+    activity.fotoSuratKematian ||
+    (activity.visitId ? getCachedPhoto(`surat_kematian_VISIT-${activity.visitId}`) : null) ||
+    (activity.caseId ? getCachedPhoto(`surat_kematian_case_${activity.caseId}`) : null) ||
+    null;
+
   return (
     <Modal
       isOpen={isOpen}
@@ -353,6 +365,62 @@ export default function ModalDetailKunjunganReadOnly({
                   </div>
                 )}
               </div>
+
+              {/* Foto Surat Rujukan (jika ada) */}
+              {suratRujukanPhoto && (
+                <div className="bg-white border border-violet-200 rounded-2xl p-4 space-y-2.5">
+                  <span className="text-[11px] font-bold text-violet-800 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-violet-600" />
+                    <span>Foto Surat Rujukan</span>
+                  </span>
+                  <div
+                    onClick={() => {
+                      setZoomedPhotoUrl(suratRujukanPhoto);
+                      setPhotoZoom(true);
+                    }}
+                    className="cursor-pointer rounded-xl border border-violet-200 overflow-hidden group relative shadow-2xs hover:shadow-md transition-shadow"
+                  >
+                    <AuthenticatedImage
+                      src={suratRujukanPhoto}
+                      alt="Foto Surat Rujukan"
+                      className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
+                      <span className="bg-black/75 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
+                        Klik untuk Perbesar
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Foto Surat Keterangan Kematian (jika ada) */}
+              {suratKematianPhoto && (
+                <div className="bg-white border border-red-200 rounded-2xl p-4 space-y-2.5">
+                  <span className="text-[11px] font-bold text-red-800 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-red-600" />
+                    <span>Foto Surat Keterangan Kematian</span>
+                  </span>
+                  <div
+                    onClick={() => {
+                      setZoomedPhotoUrl(suratKematianPhoto);
+                      setPhotoZoom(true);
+                    }}
+                    className="cursor-pointer rounded-xl border border-red-200 overflow-hidden group relative shadow-2xs hover:shadow-md transition-shadow"
+                  >
+                    <AuthenticatedImage
+                      src={suratKematianPhoto}
+                      alt="Foto Surat Keterangan Kematian"
+                      className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-200"
+                    />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
+                      <span className="bg-black/75 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity">
+                        Klik untuk Perbesar
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Koordinat GPS */}
               {isValidCoordPair(activity.latitude ?? activity.lat_petugas, activity.longitude ?? activity.lng_petugas) && (
