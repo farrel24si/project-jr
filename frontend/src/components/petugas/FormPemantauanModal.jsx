@@ -47,6 +47,18 @@ const HUBUNGAN_KELUARGA_OPTIONS = [
   'Pendamping / Kuasa Pasien'
 ];
 
+const PIHAK_DIHUBUNGI_OPTIONS = [
+  'Korban',
+  'Keluarga Korban',
+  'Pihak Rumah Sakit'
+];
+
+const HUBUNGAN_BY_PIHAK = {
+  'Korban': ['Korban'],
+  'Keluarga Korban': ['Ibu Korban', 'Ayah Korban', 'Istri / Suami', 'Anak Kandung', 'Anggota Keluarga'],
+  'Pihak Rumah Sakit': ['Perawat', 'Petugas Rumah Sakit', 'Dokter Jaga', 'Admin Rumah Sakit']
+};
+
 const OPSI_CHECKLIST_TINDAKAN = [
   'Memastikan kondisi terbaru korban',
   'Berkomunikasi dengan korban atau keluarga',
@@ -179,6 +191,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     catatanTambahan: '',
     // Metode Pemantauan (Kunjungan Langsung vs Konfirmasi Telepon) & Alasan Belum Dikonfirmasi
     metodePemantauan: '',
+    pihakDihubungi: '',
+    namaPihakDihubungi: '',
+    hubunganPihakDihubungi: '',
     alasanBelumKonfirmasi: ''
   });
 
@@ -311,6 +326,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           checklistTindakan: [],
           catatanTambahan: '',
           metodePemantauan: '',
+          pihakDihubungi: '',
+          namaPihakDihubungi: '',
+          hubunganPihakDihubungi: '',
           alasanBelumKonfirmasi: '',
           statusTindakLanjut: '',
           checklistKebutuhanLanjutan: [],
@@ -451,6 +469,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
       .sort((a, b) => new Date(b.tanggal || b.created_at || 0) - new Date(a.tanggal || a.created_at || 0));
   }, [victim]);
 
+  const isPhoneMethod = formData.metodePemantauan === 'Konfirmasi Telepon';
+
   // ── VALIDASI PER TAHAPAN STEPPER ──
   const getStepValidation = (stepId) => {
     if (stepId === 1) {
@@ -464,6 +484,18 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     }
 
     if (stepId === 2) {
+      if (isPhoneMethod) {
+        if (!formData.pihakDihubungi) {
+          return { isValid: false, field: 'pihakDihubungi', error: 'Pilih pihak yang dihubungi melalui telepon (*).' };
+        }
+        if (!formData.namaPihakDihubungi?.trim()) {
+          return { isValid: false, field: 'namaPihakDihubungi', error: 'Nama pihak yang dihubungi wajib diisi (*).' };
+        }
+        if (!formData.hubunganPihakDihubungi?.trim()) {
+          return { isValid: false, field: 'hubunganPihakDihubungi', error: 'Hubungan atau posisi pihak yang dihubungi wajib dipilih (*).' };
+        }
+      }
+
       if (!formData.kondisi) {
         return { isValid: false, field: 'kondisi', error: 'Pilih kondisi terbaru korban saat ini pada Tahap 2 (*).' };
       }
@@ -494,6 +526,10 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         }
       }
 
+      if (isPhoneMethod && !formData.catatanTambahan?.trim()) {
+        return { isValid: false, field: 'catatanTambahan', error: 'Keterangan hasil komunikasi melalui telepon wajib diisi (*).' };
+      }
+
       if (formData.kondisi === 'Tidak Bersedia Menggunakan Jaminan Jasa Raharja') {
         if (!formData.tanggalPenolakan) {
           return { isValid: false, field: 'tanggalPenolakan', error: 'Tanggal penolakan jaminan Jasa Raharja wajib diisi (*).' };
@@ -518,6 +554,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     }
 
     if (stepId === 3) {
+      if (isPhoneMethod) {
+        return { isValid: true, error: null };
+      }
       const hasValidGps =
         gpsData &&
         isValidCoordPair(gpsData.latitude ?? gpsData.lat_petugas, gpsData.longitude ?? gpsData.lng_petugas);
@@ -557,14 +596,14 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
       return;
     }
     setValidationError('');
-    const next = Math.min(4, currentStep + 1);
+    const next = (currentStep === 2 && isPhoneMethod) ? 4 : Math.min(4, currentStep + 1);
     setCurrentStep(next);
     persistFormState(formData, photos, gpsData, next);
   };
 
   const handlePrevStep = () => {
     setValidationError('');
-    const prev = Math.max(1, currentStep - 1);
+    const prev = (currentStep === 4 && isPhoneMethod) ? 2 : Math.max(1, currentStep - 1);
     setCurrentStep(prev);
     persistFormState(formData, photos, gpsData, prev);
   };
@@ -632,11 +671,19 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         ? `Keluarga ditemui: ${formData.namaKeluarga.trim()} (${formData.hubunganKeluarga || 'Keluarga'}${formData.kontakKeluarga?.trim() ? `, Telp: ${formData.kontakKeluarga.trim()}` : ''}).`
         : null;
 
+      const infoTelepon = isPhoneMethod && formData.namaPihakDihubungi?.trim()
+        ? `Dihubungi via telepon: ${formData.namaPihakDihubungi.trim()} (${formData.hubunganPihakDihubungi || formData.pihakDihubungi}).`
+        : null;
+
       const autoSummary = [
         `Kondisi: ${formData.kondisi}.`,
+        isPhoneMethod && formData.kondisi === 'Meninggal Dunia'
+          ? 'Laporan MD via telepon (belum terverifikasi resmi).'
+          : null,
         formData.kondisi === 'Belum Dapat Dikonfirmasi' && formData.alasanBelumKonfirmasi?.trim()
           ? `Alasan Belum Dikonfirmasi: ${formData.alasanBelumKonfirmasi.trim()}.`
           : null,
+        infoTelepon,
         infoKeluarga,
         `Tindakan petugas: ${ringkasanTindakan}.`,
         formData.catatanTambahan ? `Catatan: ${formData.catatanTambahan.trim()}` : null
@@ -644,7 +691,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
       const tindakLanjutTeks = formData.catatanTambahan.trim() || 'Pemantauan rutin dilanjutkan sesuai kondisi pasien';
 
-      const primaryPhoto = effectivePhoto;
+      const primaryPhoto = isPhoneMethod ? null : effectivePhoto;
 
       const monPayload = {
         tanggal: new Date(formData.waktuPemantauan).toISOString(),
@@ -654,13 +701,19 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         petugasNama: currentUser?.profile?.nama || victim.namaPetugas,
         nomorKunjungan: visitNumber,
         kunjunganKe: visitNumber,
-        jenisAktivitas: formData.metodePemantauan === 'Konfirmasi Telepon' ? 'Konfirmasi Kondisi via Telepon' : 'Kunjungan Selanjutnya',
+        jenisAktivitas: isPhoneMethod ? 'Konfirmasi Melalui Telepon' : 'Kunjungan Selanjutnya',
         metodePemantauan: formData.metodePemantauan || 'Kunjungan Langsung',
-        isNonVisitConfirmation: formData.metodePemantauan === 'Konfirmasi Telepon',
+        isNonVisitConfirmation: isPhoneMethod,
+        pihakDihubungi: isPhoneMethod ? formData.pihakDihubungi : null,
+        namaPihakDihubungi: isPhoneMethod ? formData.namaPihakDihubungi.trim() : null,
+        hubunganPihakDihubungi: isPhoneMethod ? formData.hubunganPihakDihubungi : null,
+        isUnverifiedPhoneMD: Boolean(isPhoneMethod && formData.kondisi === 'Meninggal Dunia'),
         rumahSakit: (victim.isRujukanMasuk && victim.rumahSakitTujuan) ? victim.rumahSakitTujuan : victim.rumahSakit,
         kondisi: formData.kondisi,
         kondisiKorban: formData.kondisi,
-        statusKonfirmasi: formData.kondisi === 'Meninggal Dunia' ? formData.statusKonfirmasi : (formData.kondisi === 'Belum Dapat Dikonfirmasi' ? 'Belum Dikonfirmasi' : 'Terkonfirmasi'),
+        statusKonfirmasi: isPhoneMethod && formData.kondisi === 'Meninggal Dunia'
+          ? 'Belum Dikonfirmasi'
+          : (formData.kondisi === 'Meninggal Dunia' ? formData.statusKonfirmasi : (formData.kondisi === 'Belum Dapat Dikonfirmasi' ? 'Belum Dikonfirmasi' : 'Terkonfirmasi')),
         keteranganKonfirmasi: formData.kondisi === 'Belum Dapat Dikonfirmasi' ? (formData.alasanBelumKonfirmasi?.trim() || formData.keteranganKonfirmasi.trim() || null) : (formData.keteranganKonfirmasi.trim() || null),
         tanggalMeninggal: formData.kondisi === 'Meninggal Dunia' ? formData.tanggalMeninggal : null,
         jamMeninggal: formData.kondisi === 'Meninggal Dunia' ? formData.jamMeninggal : null,
@@ -691,19 +744,19 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         tindakLanjut: tindakLanjutTeks,
         catatanTindakLanjut: tindakLanjutTeks,
 
-        // Dokumentasi (Foto Utama & Foto Lampiran)
+        // Dokumentasi (Foto Utama & Foto Lampiran — tidak diperlukan untuk telepon)
         fotoUrl: primaryPhoto,
-        fotoUrls: photos.length > 0 ? photos : [primaryPhoto],
-        latitude: Number(gpsData.latitude ?? gpsData.lat_petugas),
-        longitude: Number(gpsData.longitude ?? gpsData.lng_petugas),
-        lat_petugas: Number(gpsData.lat_petugas ?? gpsData.latitude),
-        lng_petugas: Number(gpsData.lng_petugas ?? gpsData.longitude),
-        akurasiLokasi: Number.isFinite(Number(gpsData.akurasiLokasi ?? gpsData.akurasi_lokasi_meter)) ? Number(gpsData.akurasiLokasi ?? gpsData.akurasi_lokasi_meter) : null,
-        akurasi_lokasi_meter: Number.isFinite(Number(gpsData.akurasi_lokasi_meter ?? gpsData.akurasiLokasi)) ? Number(gpsData.akurasi_lokasi_meter ?? gpsData.akurasiLokasi) : null,
-        sumberKoordinat: gpsData.sumberKoordinat ?? gpsData.sumber_koordinat ?? (gpsData.isSimulated ? 'Koordinat Rumah Sakit' : 'GPS Perangkat'),
-        sumber_koordinat: gpsData.sumberKoordinat ?? gpsData.sumber_koordinat ?? (gpsData.isSimulated ? 'Koordinat Rumah Sakit' : 'GPS Perangkat'),
-        isSimulated: Boolean(gpsData.isSimulated),
-        waktuDokumentasi: gpsData?.waktu || new Date().toISOString()
+        fotoUrls: isPhoneMethod ? [] : (photos.length > 0 ? photos : (primaryPhoto ? [primaryPhoto] : [])),
+        latitude: !isPhoneMethod && gpsData ? Number(gpsData.latitude ?? gpsData.lat_petugas) : null,
+        longitude: !isPhoneMethod && gpsData ? Number(gpsData.longitude ?? gpsData.lng_petugas) : null,
+        lat_petugas: !isPhoneMethod && gpsData ? Number(gpsData.lat_petugas ?? gpsData.latitude) : null,
+        lng_petugas: !isPhoneMethod && gpsData ? Number(gpsData.lng_petugas ?? gpsData.longitude) : null,
+        akurasiLokasi: !isPhoneMethod && gpsData && Number.isFinite(Number(gpsData.akurasiLokasi ?? gpsData.akurasi_lokasi_meter)) ? Number(gpsData.akurasiLokasi ?? gpsData.akurasi_lokasi_meter) : null,
+        akurasi_lokasi_meter: !isPhoneMethod && gpsData && Number.isFinite(Number(gpsData.akurasi_lokasi_meter ?? gpsData.akurasiLokasi)) ? Number(gpsData.akurasi_lokasi_meter ?? gpsData.akurasiLokasi) : null,
+        sumberKoordinat: isPhoneMethod ? 'Konfirmasi Telepon (Tanpa GPS)' : (gpsData?.sumberKoordinat ?? gpsData?.sumber_koordinat ?? (gpsData?.isSimulated ? 'Koordinat Rumah Sakit' : 'GPS Perangkat')),
+        sumber_koordinat: isPhoneMethod ? 'Konfirmasi Telepon (Tanpa GPS)' : (gpsData?.sumberKoordinat ?? gpsData?.sumber_koordinat ?? (gpsData?.isSimulated ? 'Koordinat Rumah Sakit' : 'GPS Perangkat')),
+        isSimulated: isPhoneMethod ? false : Boolean(gpsData?.isSimulated),
+        waktuDokumentasi: isPhoneMethod ? new Date().toISOString() : (gpsData?.waktu || new Date().toISOString())
       };
 
       // Cache seluruh foto ke IndexedDB & memory
@@ -998,7 +1051,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                       />
                       <div>
                         <span className="font-bold text-slate-900 block text-xs">Konfirmasi Melalui Telepon</span>
-                        <span className="text-[10px] text-slate-500 block mt-0.5">Misal korban pulang di hari yang sama sebelum sempat dikunjungi; tidak tercatat sebagai kunjungan langsung.</span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5">Komunikasi via telepon dengan korban, keluarga, atau pihak RS (tanpa GPS &amp; foto).</span>
                       </div>
                     </label>
                   </div>
@@ -1072,6 +1125,95 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           ══════════════════════════════════════════════════════ */}
           {currentStep === 2 && (
             <div className="space-y-4 animate-fadeIn">
+              {/* BAGIAN KHUSUS KONFIRMASI TELEPON: Pihak, Nama, Hubungan */}
+              {isPhoneMethod && (
+                <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-blue-950 uppercase tracking-wider">
+                    <Phone className="w-3.5 h-3.5 text-[#145DA0]" />
+                    <span>Detail Pihak yang Dihubungi (Konfirmasi Melalui Telepon)</span>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1.5 text-xs">
+                      A. Pihak yang Dihubungi <span className="text-red-500">*</span>
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {PIHAK_DIHUBUNGI_OPTIONS.map((pihak) => (
+                        <label
+                          key={pihak}
+                          className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 ${
+                            formData.pihakDihubungi === pihak
+                              ? 'border-[#145DA0] bg-white text-[#145DA0] ring-1 ring-[#145DA0]'
+                              : 'border-slate-200 bg-white/80 text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="pihakDihubungi"
+                            value={pihak}
+                            checked={formData.pihakDihubungi === pihak}
+                            onChange={() => {
+                              const defaultHubungan = HUBUNGAN_BY_PIHAK[pihak]?.[0] || '';
+                              setFormData((prev) => {
+                                const nextNama =
+                                  pihak === 'Korban'
+                                    ? (victim?.nama || prev.namaPihakDihubungi || '')
+                                    : (prev.pihakDihubungi === 'Korban' && prev.namaPihakDihubungi === (victim?.nama || '') ? '' : prev.namaPihakDihubungi);
+                                const next = {
+                                  ...prev,
+                                  pihakDihubungi: pihak,
+                                  hubunganPihakDihubungi: defaultHubungan,
+                                  namaPihakDihubungi: nextNama
+                                };
+                                persistFormState(next, photos, gpsData, currentStep);
+                                return next;
+                              });
+                              setValidationError('');
+                            }}
+                            className="text-[#145DA0] focus:ring-[#145DA0]"
+                          />
+                          <span>{pihak}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1 text-xs">
+                        B. Nama Pihak yang Dihubungi <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.namaPihakDihubungi}
+                        onChange={(e) => updateFormField('namaPihakDihubungi', e.target.value)}
+                        placeholder="Contoh: Ibu Ani / Zr. Maya / Bpk. Budi"
+                        className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1 text-xs">
+                        C. Hubungan dengan Korban <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={formData.hubunganPihakDihubungi}
+                        onChange={(e) => updateFormField('hubunganPihakDihubungi', e.target.value)}
+                        disabled={!formData.pihakDihubungi}
+                        className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#145DA0] disabled:bg-slate-100"
+                      >
+                        <option value="">
+                          {formData.pihakDihubungi ? '-- Pilih Hubungan / Posisi --' : '-- Pilih Pihak Terlebih Dahulu --'}
+                        </option>
+                        {(HUBUNGAN_BY_PIHAK[formData.pihakDihubungi] || []).map((hub) => (
+                          <option key={hub} value={hub}>{hub}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* BAGIAN B: KONDISI KORBAN */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                 <div>
@@ -1293,6 +1435,12 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                       </div>
                     </div>
 
+                    {isPhoneMethod && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-[11px] leading-relaxed">
+                        <strong>Perhatian Verifikasi MD:</strong> Informasi meninggal dunia melalui telepon dicatat sebagai laporan awal (belum terverifikasi resmi) dan <strong>tidak otomatis</strong> menetapkan status akhir korban sebagai Selesai MD sebelum ada verifikasi resmi.
+                      </div>
+                    )}
+
                     <DocumentPhotoUpload
                       label="Foto Surat Keterangan Kematian"
                       accent="red"
@@ -1304,7 +1452,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                 )}
               </div>
 
-              {/* BAGIAN OPSIONAL: KONTAK KELUARGA / PENDAMPING */}
+              {/* BAGIAN OPSIONAL: KONTAK KELUARGA / PENDAMPING (hanya untuk Kunjungan Langsung) */}
+              {!isPhoneMethod && (
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
@@ -1381,6 +1530,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   </div>
                 </div>
               </div>
+              )}
 
               {/* BAGIAN C: CHECKLIST TINDAKAN */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
@@ -1437,19 +1587,29 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                 </label>
               </div>
 
-              {/* BAGIAN D: CATATAN TAMBAHAN */}
+              {/* BAGIAN D: CATATAN TAMBAHAN / KETERANGAN PEMANTAUAN */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="block font-bold text-slate-900 text-xs uppercase tracking-wider">
-                    D. Catatan Tambahan (Opsional)
+                    {isPhoneMethod ? (
+                      <>D. Keterangan Hasil Komunikasi Telepon <span className="text-red-500">*</span></>
+                    ) : (
+                      'D. Catatan Tambahan (Opsional)'
+                    )}
                   </label>
-                  <span className="text-[10px] text-slate-400 italic">Boleh dikosongkan</span>
+                  {!isPhoneMethod && (
+                    <span className="text-[10px] text-slate-400 italic">Boleh dikosongkan</span>
+                  )}
                 </div>
                 <textarea
                   rows={2}
                   value={formData.catatanTambahan}
                   onChange={(e) => updateFormField('catatanTambahan', e.target.value)}
-                  placeholder="Tulis catatan khusus di sini jika ada keterangan tambahan (misal kondisi khusus atau kendala lapangan)..."
+                  placeholder={
+                    isPhoneMethod
+                      ? 'Catat hasil komunikasi melalui telepon, perkembangan kondisi korban, dan informasi penting lainnya...'
+                      : 'Tulis catatan khusus di sini jika ada keterangan tambahan (misal kondisi khusus atau kendala lapangan)...'
+                  }
                   className="w-full text-xs rounded-lg border border-slate-300 p-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#145DA0] leading-relaxed bg-white"
                 />
               </div>
@@ -1461,6 +1621,17 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           ══════════════════════════════════════════════════════ */}
           {currentStep === 3 && (
             <div className="space-y-4 animate-fadeIn">
+              {isPhoneMethod ? (
+                <div className="bg-blue-50/70 rounded-xl border border-blue-200 p-5 text-center space-y-2">
+                  <Phone className="w-7 h-7 text-[#145DA0] mx-auto" />
+                  <p className="text-xs font-bold text-slate-900">
+                    GPS &amp; Foto Tidak Diperlukan untuk Konfirmasi Melalui Telepon
+                  </p>
+                  <p className="text-[11px] text-slate-600 max-w-md mx-auto">
+                    Silakan lanjut ke tahap Review &amp; Simpan untuk memeriksa ringkasan komunikasi telepon sebelum menyimpan.
+                  </p>
+                </div>
+              ) : (
               <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
@@ -1521,6 +1692,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                   />
                 </div>
               </div>
+              )}
             </div>
           )}
 
@@ -1615,6 +1787,22 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     <span className="text-[10px] text-slate-400 block font-semibold">WAKTU AKTUAL</span>
                     <strong className="text-slate-900 font-mono text-[11px]">{formatDateTime(formData.waktuPemantauan)}</strong>
                   </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 block font-semibold">METODE PEMANTAUAN</span>
+                    <strong className="text-slate-900">{isPhoneMethod ? 'Konfirmasi Melalui Telepon' : 'Kunjungan Langsung'}</strong>
+                  </div>
+                  {isPhoneMethod && (
+                    <>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block font-semibold">PIHAK DIHUBUNGI</span>
+                        <strong className="text-slate-900">{formData.pihakDihubungi} ({formData.hubunganPihakDihubungi})</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block font-semibold">NAMA PIHAK</span>
+                        <strong className="text-slate-900">{formData.namaPihakDihubungi}</strong>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 

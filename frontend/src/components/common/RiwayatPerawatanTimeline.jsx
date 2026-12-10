@@ -1089,17 +1089,22 @@ export default function RiwayatPerawatanTimeline({
                       rawActivity: null,
                       _ts: parseDateToTimestamp(ref.tanggal)
                     })),
-                    ...(ep.nonVisitLogs || []).map((log, lIdx) => ({
-                      id: log.id || `LOG-${ep.id}-${lIdx}`,
-                      judul: log.jenisAktivitas || 'Catatan Status',
-                      petugasNama: log.petugasNama || ep.petugasNama,
-                      rumahSakit: log.rumahSakit || ep.rumahSakit,
-                      tanggal: log.tanggal,
-                      status: log.kondisiKorban || ep.statusEpisode,
-                      type: log.isReactivationLog ? 'readmit' : 'visit',
-                      rawActivity: null,
-                      _ts: parseDateToTimestamp(log.tanggal)
-                    }))
+                    ...(ep.nonVisitLogs || []).map((log, lIdx) => {
+                      const isPhone = log.metodePemantauan === 'Konfirmasi Telepon' || String(log.jenisAktivitas || '').toLowerCase().includes('telepon');
+                      return {
+                        id: log.id || `LOG-${ep.id}-${lIdx}`,
+                        judul: isPhone
+                          ? `${formatDate(log.tanggal)} — Konfirmasi Melalui Telepon${log.namaPihakDihubungi ? ` (${log.namaPihakDihubungi})` : ''}`
+                          : (log.jenisAktivitas || 'Catatan Status'),
+                        petugasNama: log.petugasNama || ep.petugasNama,
+                        rumahSakit: log.rumahSakit || ep.rumahSakit,
+                        tanggal: log.tanggal,
+                        status: log.isUnverifiedPhoneMD ? 'Info MD via Telepon (Belum Verifikasi Resmi)' : (log.kondisiKorban || ep.statusEpisode),
+                        type: log.isReactivationLog ? 'readmit' : 'visit',
+                        rawActivity: null,
+                        _ts: parseDateToTimestamp(log.tanggal)
+                      };
+                    })
                   ].sort((a, b) => b._ts - a._ts);
 
                   return (
@@ -1292,21 +1297,51 @@ export default function RiwayatPerawatanTimeline({
                       </div>
                     )}
 
-                    {/* Log Non-Kunjungan (Aktivasi Ulang / Konfirmasi Tanpa Kunjungan) */}
+                    {/* Log Non-Kunjungan (Aktivasi Ulang / Konfirmasi Melalui Telepon) */}
                     {ep.nonVisitLogs && ep.nonVisitLogs.length > 0 && (
                       <div className="space-y-2">
-                        {ep.nonVisitLogs.map((log, lIdx) => (
-                          <div key={log.id || lIdx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex items-start justify-between gap-3">
-                            <div>
-                              <span className="font-bold text-slate-800 block">{log.jenisAktivitas || 'Catatan Status'}</span>
-                              <span className="text-[11px] text-slate-500 block">{formatDateTime(log.tanggal)} • {log.petugasNama}</span>
-                              {log.hasilKomunikasi && <p className="text-[11px] text-slate-700 mt-1">{log.hasilKomunikasi}</p>}
+                        {ep.nonVisitLogs.map((log, lIdx) => {
+                          const isPhone = log.metodePemantauan === 'Konfirmasi Telepon' || String(log.jenisAktivitas || '').toLowerCase().includes('telepon');
+                          const contactLabel = log.namaPihakDihubungi
+                            ? `${log.namaPihakDihubungi}${log.hubunganPihakDihubungi ? ` (${log.hubunganPihakDihubungi})` : (log.pihakDihubungi ? ` (${log.pihakDihubungi})` : '')}`
+                            : null;
+                          const noteText = log.catatanTambahan || log.cleanCatatan || log.hasilKomunikasi;
+
+                          return (
+                            <div
+                              key={log.id || lIdx}
+                              className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-3 ${
+                                isPhone ? 'bg-blue-50/50 border-blue-200' : 'bg-slate-50 border-slate-200'
+                              }`}
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <span className="font-bold text-slate-900 block">
+                                  {formatDate(log.tanggal)} — {isPhone ? 'Konfirmasi Melalui Telepon' : (log.jenisAktivitas || 'Catatan Status')}
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  {formatDateTime(log.tanggal)} • Petugas: {log.petugasNama}
+                                </span>
+                                {isPhone && contactLabel && (
+                                  <p className="text-[11px] text-slate-700">
+                                    <strong>Pihak Dihubungi:</strong> {contactLabel}
+                                  </p>
+                                )}
+                                {noteText && (
+                                  <p className="text-[11px] text-slate-700 mt-0.5">{noteText}</p>
+                                )}
+                              </div>
+                              <div className="flex flex-col items-end gap-1 shrink-0">
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                  log.isUnverifiedPhoneMD
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}>
+                                  {log.isUnverifiedPhoneMD ? 'Laporan Awal MD (Belum Verifikasi)' : (log.kondisiKorban || 'Terkonfirmasi')}
+                                </span>
+                              </div>
                             </div>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 shrink-0">
-                              {log.kondisiKorban || 'Terkonfirmasi'}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -1334,7 +1369,7 @@ export default function RiwayatPerawatanTimeline({
                                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-slate-100 pb-2">
                                   <div>
                                     <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                                      Kunjungan ke-{vis.nomorKunjunganEpisode} di {vis.rumahSakit || ep.rumahSakit}
+                                      Kunjungan ke-{vis.nomorKunjunganEpisode} ({formatDate(visDate)} — Kunjungan Langsung) di {vis.rumahSakit || ep.rumahSakit}
                                     </h4>
                                     <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 flex-wrap">
                                       <span className="font-semibold text-slate-700">{formatDateTime(visDate)}</span>

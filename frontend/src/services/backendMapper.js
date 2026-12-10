@@ -238,9 +238,22 @@ export function parseCatatanKondisi(rawText) {
     metodePemantauan = /telepon/i.test(metodeMatch[1]) ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
   }
 
+  let pihakDihubungi = null;
+  let namaPihakDihubungi = null;
+  let hubunganPihakDihubungi = null;
+  const telpMatch = rawText.match(/\[Telepon:\s*([^|\]]+)\|\s*([^|\]]+)\|\s*([^\]]+)\]/i);
+  if (telpMatch) {
+    pihakDihubungi = telpMatch[1].trim();
+    namaPihakDihubungi = telpMatch[2].trim();
+    hubunganPihakDihubungi = telpMatch[3].trim();
+  }
+  const isUnverifiedPhoneMD = /\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]/i.test(rawText);
+
   const s = rawText
     .replace(/\[AKTIVASI_ULANG\]\s*/gi, '')
     .replace(/\[Metode:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Telepon:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]\s*/gi, '')
     .trim();
   let kondisi = isReactivationLog ? 'Rawat Inap' : null;
   let tindakanList = [];
@@ -333,6 +346,10 @@ export function parseCatatanKondisi(rawText) {
   return {
     kondisi,
     metodePemantauan,
+    pihakDihubungi,
+    namaPihakDihubungi,
+    hubunganPihakDihubungi,
+    isUnverifiedPhoneMD,
     isReactivationLog,
     rumahSakitAktivasi,
     isPenolakanJaminanJR,
@@ -539,11 +556,15 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       kunjunganKe: vis.kunjungan_ke,
       isReactivationLog: Boolean(parsed.isReactivationLog),
       metodePemantauan: parsed.metodePemantauan || 'Kunjungan Langsung',
+      pihakDihubungi: parsed.pihakDihubungi || null,
+      namaPihakDihubungi: parsed.namaPihakDihubungi || null,
+      hubunganPihakDihubungi: parsed.hubunganPihakDihubungi || null,
+      isUnverifiedPhoneMD: Boolean(parsed.isUnverifiedPhoneMD),
       isNonVisitConfirmation: Boolean(parsed.isReactivationLog || parsed.metodePemantauan === 'Konfirmasi Telepon'),
       jenisAktivitas: parsed.isReactivationLog
         ? 'Aktivasi Pemantauan Kembali (Rawat Lanjutan)'
         : (parsed.metodePemantauan === 'Konfirmasi Telepon'
-          ? 'Konfirmasi Kondisi via Telepon'
+          ? 'Konfirmasi Melalui Telepon'
           : (vis.kunjungan_ke === 1 ? 'Kunjungan Pertama' : 'Kunjungan Selanjutnya')),
       tanggal: visitDate,
       tanggalKunjungan: visitDate,

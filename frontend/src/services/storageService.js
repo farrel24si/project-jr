@@ -2554,10 +2554,16 @@ export const storageService = {
           fotoFile = monitoringData.fotoFile;
         }
 
-        const latMon = monitoringData.lat_petugas ?? monitoringData.latitude;
-        const lngMon = monitoringData.lng_petugas ?? monitoringData.longitude;
+        const isPhoneMethod = Boolean(monitoringData.isNonVisitConfirmation || monitoringData.metodePemantauan === 'Konfirmasi Telepon');
+        let latMon = monitoringData.lat_petugas ?? monitoringData.latitude;
+        let lngMon = monitoringData.lng_petugas ?? monitoringData.longitude;
         if (!isValidCoordPair(latMon, lngMon)) {
-          throw new Error('Koordinat GPS lapangan wajib terdeteksi sebelum menyimpan pemantauan.');
+          if (isPhoneMethod) {
+            latMon = Number.isFinite(Number(victim.hospital_lat)) ? Number(victim.hospital_lat) : 0.5071;
+            lngMon = Number.isFinite(Number(victim.hospital_lng)) ? Number(victim.hospital_lng) : 101.4478;
+          } else {
+            throw new Error('Koordinat GPS lapangan wajib terdeteksi sebelum menyimpan pemantauan.');
+          }
         }
 
         const checklist = Array.isArray(monitoringData.checklistTindakan) ? monitoringData.checklistTindakan : [];
@@ -2574,23 +2580,37 @@ export const storageService = {
             ? Boolean(monitoringData.cek_arahan_lp)
             : checklist.some((c) => /laporan polisi|\blp\b/i.test(c));
 
-        const normalizedStatus = normalizeStatusToBackend(monitoringData.kondisi || monitoringData.kondisiKorban);
+        const rawCondition = monitoringData.kondisi || monitoringData.kondisiKorban;
+        const isUnverifiedPhoneMD = Boolean(isPhoneMethod && rawCondition === 'Meninggal Dunia');
+        const normalizedStatus = isUnverifiedPhoneMD
+          ? normalizeStatusToBackend(victim.kondisiTerakhir && victim.kondisiTerakhir !== 'Meninggal Dunia' ? victim.kondisiTerakhir : 'Rawat Inap')
+          : normalizeStatusToBackend(rawCondition);
         const isPenolakanJR = Boolean(
           monitoringData.isPenolakanJaminanJR ||
-          String(monitoringData.kondisi || monitoringData.kondisiKorban || '').toLowerCase().includes('tidak bersedia')
+          String(rawCondition || '').toLowerCase().includes('tidak bersedia')
         );
 
         let catatanKondisi = monitoringData.hasilPemantauan || monitoringData.catatan || '';
-        const metodeLabel = monitoringData.metodePemantauan === 'Konfirmasi Telepon' ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
+        const metodeLabel = isPhoneMethod ? 'Konfirmasi Telepon' : 'Kunjungan Langsung';
         if (isPenolakanJR) {
           const tglTolak = monitoringData.tanggalPenolakan || victim.tanggalPenolakanJaminan || new Date().toISOString().split('T')[0];
           const ketTolak = monitoringData.keteranganPenolakan || victim.keteranganPenolakanJaminan || 'Korban / keluarga menolak menggunakan jaminan Jasa Raharja';
           catatanKondisi = `[TOLAK_JAMINAN_JR] Tanggal: ${tglTolak} | Keterangan: ${ketTolak}. ${catatanKondisi}`.trim();
-        } else if ((normalizedStatus === 'Meninggal Dunia' || monitoringData.kondisi === 'Meninggal Dunia') && (monitoringData.tanggalMeninggal || victim.tanggalMeninggal)) {
+        } else if (!isUnverifiedPhoneMD && (normalizedStatus === 'Meninggal Dunia' || rawCondition === 'Meninggal Dunia') && (monitoringData.tanggalMeninggal || victim.tanggalMeninggal)) {
           const tglMD = monitoringData.tanggalMeninggal || victim.tanggalMeninggal;
           const jamMD = monitoringData.jamMeninggal || victim.jamMeninggal || '—';
           const picMD = monitoringData.petugasNama || victim.namaPetugas;
           catatanKondisi = `[MD] Tanggal: ${tglMD} | Jam: ${jamMD} | Dicatat Oleh: ${picMD}. ${catatanKondisi}`.trim();
+        } else if (isUnverifiedPhoneMD) {
+          const tglMD = monitoringData.tanggalMeninggal || '—';
+          const jamMD = monitoringData.jamMeninggal || '—';
+          catatanKondisi = `[INFO_MD_TELEPON_BELUM_VERIFIKASI] Tanggal: ${tglMD} | Jam: ${jamMD}. ${catatanKondisi}`.trim();
+        }
+        if (isPhoneMethod && monitoringData.namaPihakDihubungi) {
+          const pihak = monitoringData.pihakDihubungi || 'Keluarga Korban';
+          const namaPihak = monitoringData.namaPihakDihubungi;
+          const hubPihak = monitoringData.hubunganPihakDihubungi || pihak;
+          catatanKondisi = `[Telepon: ${pihak} | ${namaPihak} | ${hubPihak}] ${catatanKondisi}`.trim();
         }
         if (!catatanKondisi.includes('[Metode:')) {
           catatanKondisi = `[Metode: ${metodeLabel}] ${catatanKondisi}`.trim();
@@ -2707,7 +2727,7 @@ export const storageService = {
         const updated = await this.fetchVictimDetail(caseId);
         const targetToReturn = updated || victim;
         if (targetToReturn) {
-          if (monitoringData.kondisi === 'Meninggal Dunia' || monitoringData.kondisiKorban === 'Meninggal Dunia' || monitoringData.tanggalMeninggal || normalizedStatus === 'Meninggal Dunia') {
+          if (!isUnverifiedPhoneMD && (monitoringData.kondisi === 'Meninggal Dunia' || monitoringData.kondisiKorban === 'Meninggal Dunia' || monitoringData.tanggalMeninggal || normalizedStatus === 'Meninggal Dunia')) {
             targetToReturn.tanggalMeninggal = monitoringData.tanggalMeninggal || targetToReturn.tanggalMeninggal || victim.tanggalMeninggal;
             targetToReturn.jamMeninggal = monitoringData.jamMeninggal || targetToReturn.jamMeninggal || victim.jamMeninggal;
             targetToReturn.waktuMeninggal = monitoringData.waktuMeninggal || (targetToReturn.tanggalMeninggal && targetToReturn.jamMeninggal ? `${targetToReturn.tanggalMeninggal}T${targetToReturn.jamMeninggal}:00` : targetToReturn.waktuMeninggal);
@@ -2812,10 +2832,17 @@ export const storageService = {
       }
     }
 
+    const isPhoneLocal = Boolean(monitoringData.isNonVisitConfirmation || monitoringData.metodePemantauan === 'Konfirmasi Telepon');
     const newMonActivity = {
       id: actId,
       victimId,
-      jenisAktivitas: 'Kunjungan Selanjutnya',
+      jenisAktivitas: isPhoneLocal ? 'Konfirmasi Melalui Telepon' : 'Kunjungan Selanjutnya',
+      metodePemantauan: isPhoneLocal ? 'Konfirmasi Telepon' : 'Kunjungan Langsung',
+      isNonVisitConfirmation: isPhoneLocal,
+      pihakDihubungi: isPhoneLocal ? (monitoringData.pihakDihubungi || null) : null,
+      namaPihakDihubungi: isPhoneLocal ? (monitoringData.namaPihakDihubungi || null) : null,
+      hubunganPihakDihubungi: isPhoneLocal ? (monitoringData.hubunganPihakDihubungi || null) : null,
+      isUnverifiedPhoneMD: Boolean(isPhoneLocal && kondisi === 'Meninggal Dunia'),
       nomorKunjungan: visitNumber,
       kunjunganKe: visitNumber,
       tanggal: monDate, // Waktu aktual pelaksanaan kunjungan
