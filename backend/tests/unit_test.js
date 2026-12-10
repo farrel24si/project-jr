@@ -1171,6 +1171,34 @@ function testCasesUsiaAliasAndMdTimeValidation() {
   console.log('PASS testCasesUsiaAliasAndMdTimeValidation');
 }
 
+function testVisitPhoneConfirmationMethodHelper() {
+  const visitsRouter = require('../src/routes/visits');
+  const { isPhoneConfirmationMethod } = visitsRouter._helpers;
+  assert.strictEqual(isPhoneConfirmationMethod('Konfirmasi Telepon'), true);
+  assert.strictEqual(isPhoneConfirmationMethod('Konfirmasi Melalui Telepon'), true);
+  assert.strictEqual(isPhoneConfirmationMethod('telepon'), true);
+  assert.strictEqual(isPhoneConfirmationMethod('Kunjungan Langsung'), false);
+  assert.strictEqual(isPhoneConfirmationMethod(''), false);
+  assert.strictEqual(isPhoneConfirmationMethod(null), false);
+  console.log('PASS testVisitPhoneConfirmationMethodHelper');
+}
+
+function testVisitSupportingDocMagicBytesValidation() {
+  const visitsRouter = require('../src/routes/visits');
+  const { hasValidImageMagicBytes } = visitsRouter._helpers;
+  const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const validWebp = Buffer.from([
+    0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50
+  ]);
+  const fakeDoc = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  assert.strictEqual(hasValidImageMagicBytes(validPng, 'image/png'), true);
+  assert.strictEqual(hasValidImageMagicBytes(validWebp, 'image/webp'), true);
+  assert.strictEqual(hasValidImageMagicBytes(fakeDoc, 'image/png'), false);
+  assert.strictEqual(hasValidImageMagicBytes(fakeDoc, 'image/webp'), false);
+  console.log('PASS testVisitSupportingDocMagicBytesValidation');
+}
+
 const tests = [
   testAuthRefusesMissingJwtSecret,
   testNormalizeWhatsAppNumber,
@@ -1220,7 +1248,9 @@ const tests = [
   testAuthenticateRefreshesOfficerId,
   testOfficersPutPetugasPhoneOnlyRbac,
   testParserBoundsUmurAndNamaLength,
-  testCasesUsiaAliasAndMdTimeValidation
+  testCasesUsiaAliasAndMdTimeValidation,
+  testVisitPhoneConfirmationMethodHelper,
+  testVisitSupportingDocMagicBytesValidation
 ];
 
 let failed = 0;

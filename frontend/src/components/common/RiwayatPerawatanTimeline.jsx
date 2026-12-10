@@ -1101,7 +1101,7 @@ export default function RiwayatPerawatanTimeline({
                         tanggal: log.tanggal,
                         status: log.isUnverifiedPhoneMD ? 'Info MD via Telepon (Belum Verifikasi Resmi)' : (log.kondisiKorban || ep.statusEpisode),
                         type: log.isReactivationLog ? 'readmit' : 'visit',
-                        rawActivity: null,
+                        rawActivity: isPhone ? log : null,
                         _ts: parseDateToTimestamp(log.tanggal)
                       };
                     })
@@ -1338,6 +1338,22 @@ export default function RiwayatPerawatanTimeline({
                                 }`}>
                                   {log.isUnverifiedPhoneMD ? 'Laporan Awal MD (Belum Verifikasi)' : (log.kondisiKorban || 'Terkonfirmasi')}
                                 </span>
+                                {isPhone && onSelectVisit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectVisit(log)}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#145DA0] hover:text-[#0f497e] bg-white hover:bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>
+                                      {log.fotoSuratRujukan
+                                        ? 'Lihat Surat Rujukan'
+                                        : log.fotoSuratKematian
+                                          ? 'Lihat Surat Kematian'
+                                          : 'Detail'}
+                                    </span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );

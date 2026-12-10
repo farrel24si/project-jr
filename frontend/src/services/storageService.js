@@ -23,6 +23,33 @@ const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
 const STORAGE_KEY_DELETED_VICTIM_IDS = 'jr_monitoring_deleted_victim_ids_v1';
 const STORAGE_KEY_VICTIM_EDITS = 'jr_monitoring_victim_edits_v1';
 
+function appendSupportingDocToFormData(formData, fieldName, rawDoc, filePrefix, caseId) {
+  if (!rawDoc) return;
+  if (typeof rawDoc === 'string' && rawDoc.startsWith('data:')) {
+    const file = dataUrlToFile(rawDoc, `${filePrefix}_${caseId}_${Date.now()}.webp`);
+    if (file) formData.append(fieldName, file);
+  } else if (typeof File !== 'undefined' && rawDoc instanceof File) {
+    formData.append(fieldName, rawDoc);
+  }
+}
+
+function cacheSupportingDocResult(submitRes, payload, victim, caseId, visitId) {
+  const rujukanSrc = payload?.fotoSuratRujukan;
+  if (rujukanSrc && typeof rujukanSrc === 'string') {
+    if (submitRes?.foto_surat_rujukan_url) cachePhoto(submitRes.foto_surat_rujukan_url, rujukanSrc);
+    if (victim?.id) cachePhoto(`surat_rujukan_${victim.id}`, rujukanSrc);
+    if (caseId) cachePhoto(`surat_rujukan_case_${caseId}`, rujukanSrc);
+    if (visitId) cachePhoto(`surat_rujukan_VISIT-${visitId}`, rujukanSrc);
+  }
+  const kematianSrc = payload?.fotoSuratKematian;
+  if (kematianSrc && typeof kematianSrc === 'string') {
+    if (submitRes?.foto_surat_kematian_url) cachePhoto(submitRes.foto_surat_kematian_url, kematianSrc);
+    if (victim?.id) cachePhoto(`surat_kematian_${victim.id}`, kematianSrc);
+    if (caseId) cachePhoto(`surat_kematian_case_${caseId}`, kematianSrc);
+    if (visitId) cachePhoto(`surat_kematian_VISIT-${visitId}`, kematianSrc);
+  }
+}
+
 // Tidak mem-blacklist nama manusia nyata; hanya bersihkan ID/pola mock test lawas
 export const DUMMY_VICTIM_NAMES = [];
 
@@ -2344,9 +2371,16 @@ export const storageService = {
       if (fotoFile) {
         formData.append('foto_bukti', fotoFile);
       }
+      if (normalizedStatus === 'Dirujuk ke RS Lain') {
+        appendSupportingDocToFormData(formData, 'foto_surat_rujukan', visitData.fotoSuratRujukan, 'surat_rujukan', caseId);
+      }
+      if (normalizedStatus === 'Meninggal Dunia' || visitData.kondisiKorban === 'Meninggal Dunia') {
+        appendSupportingDocToFormData(formData, 'foto_surat_kematian', visitData.fotoSuratKematian, 'surat_kematian', caseId);
+      }
 
       // Kirim request ke backend Express
       const submitRes = await api.submitVisit(visitId, formData);
+      cacheSupportingDocResult(submitRes, visitData, victim, caseId, visitId);
 
       // Perbarui data live dari backend
       const updated = await this.fetchVictimDetail(caseId);
@@ -2559,8 +2593,8 @@ export const storageService = {
         let lngMon = monitoringData.lng_petugas ?? monitoringData.longitude;
         if (!isValidCoordPair(latMon, lngMon)) {
           if (isPhoneMethod) {
-            latMon = Number.isFinite(Number(victim.hospital_lat)) ? Number(victim.hospital_lat) : 0.5071;
-            lngMon = Number.isFinite(Number(victim.hospital_lng)) ? Number(victim.hospital_lng) : 101.4478;
+            latMon = null;
+            lngMon = null;
           } else {
             throw new Error('Koordinat GPS lapangan wajib terdeteksi sebelum menyimpan pemantauan.');
           }
@@ -2624,8 +2658,10 @@ export const storageService = {
         formData.append('metode_pemantauan', metodeLabel);
         formData.append('catatan_kondisi', catatanKondisi);
         formData.append('status_kondisi_terbaru', normalizedStatus);
-        formData.append('lat_petugas', String(Number(latMon)));
-        formData.append('lng_petugas', String(Number(lngMon)));
+        if (isValidCoordPair(latMon, lngMon)) {
+          formData.append('lat_petugas', String(Number(latMon)));
+          formData.append('lng_petugas', String(Number(lngMon)));
+        }
 
         // Parameter rujukan jika pasien dirujuk ke RS lain
         let pendingReferralSave = null;
@@ -2657,8 +2693,15 @@ export const storageService = {
         if (fotoFile) {
           formData.append('foto_bukti', fotoFile);
         }
+        if (normalizedStatus === 'Dirujuk ke RS Lain') {
+          appendSupportingDocToFormData(formData, 'foto_surat_rujukan', monitoringData.fotoSuratRujukan, 'surat_rujukan', caseId);
+        }
+        if (rawCondition === 'Meninggal Dunia') {
+          appendSupportingDocToFormData(formData, 'foto_surat_kematian', monitoringData.fotoSuratKematian, 'surat_kematian', caseId);
+        }
 
         const submitRes = await api.submitVisit(visitId, formData);
+        cacheSupportingDocResult(submitRes, monitoringData, victim, caseId, visitId);
 
         if (pendingReferralSave) {
           const { destHospital, originHospital } = pendingReferralSave;
@@ -3017,7 +3060,9 @@ export const storageService = {
     vCopy.tanggalPemantauanTerakhir = monDate;
     vCopy.waktuPemantauanTerakhir = monDate;
     vCopy.tanggalKunjunganTerakhir = monDate;
-    vCopy.kondisiTerakhir = kondisi;
+    if (!newMonActivity.isUnverifiedPhoneMD) {
+      vCopy.kondisiTerakhir = kondisi;
+    }
     vCopy.statusKonfirmasiKondisi = statusKonfirmasi;
     vCopy.statusTindakLanjut = statusTindakLanjut;
     vCopy.kebutuhanTindakLanjut = Array.isArray(monitoringData.checklistKebutuhanLanjutan) ? monitoringData.checklistKebutuhanLanjutan : [];
@@ -3032,7 +3077,7 @@ export const storageService = {
     }
 
     // Aturan Status Pemantauan Korban:
-    if (kondisi === 'Belum Dapat Dikonfirmasi') {
+    if (kondisi === 'Belum Dapat Dikonfirmasi' || newMonActivity.isUnverifiedPhoneMD) {
       vCopy.statusPemantauan = MONITORING_STATUS.DALAM_PEMANTAUAN;
       vCopy.status_pemantauan = 'Pemantauan Aktif';
       vCopy.jadwalPemantauanBerikutnya = new Date(new Date(monDate).getTime() + 72 * 60 * 60 * 1000).toISOString();

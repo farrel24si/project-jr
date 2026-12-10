@@ -200,9 +200,11 @@ export function isDeceasedVictim(v) {
 
   if (Array.isArray(v.riwayatAktivitas)) {
     const latestAct = v.riwayatAktivitas.find((a) => a && a.statusKunjungan !== 'Menunggu');
-    const actKondisi = String(latestAct?.kondisiKorban || latestAct?.kondisi || '').trim().toLowerCase();
-    if (actKondisi.includes('meninggal') || actKondisi === 'md') {
-      return true;
+    if (latestAct && !latestAct.isUnverifiedPhoneMD) {
+      const actKondisi = String(latestAct.kondisiKorban || latestAct.kondisi || '').trim().toLowerCase();
+      if (actKondisi.includes('meninggal') || actKondisi === 'md') {
+        return true;
+      }
     }
   }
 

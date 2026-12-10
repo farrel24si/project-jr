@@ -20,13 +20,20 @@ const ALLOWED_IMAGE_TYPES = {
   'image/webp': '.webp'
 };
 
+const FIELD_FILE_PREFIX = {
+  foto_bukti: 'VISIT',
+  foto_surat_rujukan: 'SURAT_RUJUKAN',
+  foto_surat_kematian: 'SURAT_KEMATIAN'
+};
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
     // Ekstensi diturunkan dari MIME yang sudah lolos whitelist, bukan dari nama file klien.
     const ext = ALLOWED_IMAGE_TYPES[file.mimetype] || '.bin';
     const randDigits = String(crypto.randomInt(1000, 10000));
-    cb(null, `VISIT_${Date.now()}${randDigits}${ext}`);
+    const prefix = FIELD_FILE_PREFIX[file.fieldname] || 'VISIT';
+    cb(null, `${prefix}_${Date.now()}${randDigits}${ext}`);
   }
 });
 
@@ -35,17 +42,63 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (ALLOWED_IMAGE_TYPES[file.mimetype]) return cb(null, true);
-    cb(new Error('File foto_bukti harus berupa JPG, PNG, atau WebP.'));
+    cb(new Error(`File ${file.fieldname || 'foto'} harus berupa JPG, PNG, atau WebP.`));
   }
 });
+
+const visitUploadFields = upload.fields([
+  { name: 'foto_bukti', maxCount: 1 },
+  { name: 'foto_surat_rujukan', maxCount: 1 },
+  { name: 'foto_surat_kematian', maxCount: 1 }
+]);
 
 function parseBoolean(value) {
   return String(value).toLowerCase() === 'true';
 }
 
+function isPhoneConfirmationMethod(metode) {
+  return typeof metode === 'string' && /telepon/i.test(metode.trim());
+}
+
+function getUploadedFiles(req) {
+  const result = {
+    fotoBukti: req.file || null,
+    fotoSuratRujukan: null,
+    fotoSuratKematian: null,
+    all: []
+  };
+  if (req.file) {
+    result.all.push(req.file);
+  }
+  if (req.files && typeof req.files === 'object') {
+    if (Array.isArray(req.files.foto_bukti) && req.files.foto_bukti[0]) {
+      result.fotoBukti = req.files.foto_bukti[0];
+    }
+    if (Array.isArray(req.files.foto_surat_rujukan) && req.files.foto_surat_rujukan[0]) {
+      result.fotoSuratRujukan = req.files.foto_surat_rujukan[0];
+    }
+    if (Array.isArray(req.files.foto_surat_kematian) && req.files.foto_surat_kematian[0]) {
+      result.fotoSuratKematian = req.files.foto_surat_kematian[0];
+    }
+    for (const key of Object.keys(req.files)) {
+      if (Array.isArray(req.files[key])) {
+        result.all.push(...req.files[key]);
+      }
+    }
+  }
+  return result;
+}
+
 function deleteUploadedFile(file) {
   if (file?.path) {
     fs.unlink(file.path, () => {});
+  }
+}
+
+function deleteUploadedFiles(req) {
+  const files = getUploadedFiles(req);
+  for (const f of files.all) {
+    deleteUploadedFile(f);
   }
 }
 
@@ -96,46 +149,74 @@ function requirePetugasWithOfficer(req, res, next) {
   next();
 }
 
-router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.single('foto_bukti'), async (req, res) => {
+router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUploadFields, async (req, res) => {
   const { visitId } = req.params;
   const body = req.body || {};
+  const uploadedFiles = getUploadedFiles(req);
   let conn;
 
   try {
-    if (req.file && !verifyUploadedImageFile(req.file)) {
-      deleteUploadedFile(req.file);
-      return res.status(400).json({
-        success: false,
-        message: 'Isi file foto_bukti tidak sesuai format JPG, PNG, atau WebP.'
-      });
+    for (const fileItem of uploadedFiles.all) {
+      if (!verifyUploadedImageFile(fileItem)) {
+        deleteUploadedFiles(req);
+        return res.status(400).json({
+          success: false,
+          message: `Isi file ${fileItem.fieldname || 'foto'} tidak sesuai format JPG, PNG, atau WebP.`
+        });
+      }
     }
 
+    const isPhoneMethod = isPhoneConfirmationMethod(body.metode_pemantauan);
     const isCoordPresent = (v) =>
       v !== undefined && v !== null && String(v).trim() !== '' && typeof v !== 'boolean' && !Array.isArray(v);
-    const lat = isCoordPresent(body.lat_petugas) ? Number(body.lat_petugas) : NaN;
-    const lng = isCoordPresent(body.lng_petugas) ? Number(body.lng_petugas) : NaN;
+    const hasLatInput = isCoordPresent(body.lat_petugas);
+    const hasLngInput = isCoordPresent(body.lng_petugas);
+    const lat = hasLatInput ? Number(body.lat_petugas) : null;
+    const lng = hasLngInput ? Number(body.lng_petugas) : null;
+    const hasBothCoords = hasLatInput && hasLngInput;
 
-    if (
-      !body.case_id ||
-      !Number.isFinite(lat) ||
-      !Number.isFinite(lng) ||
-      lat < -90 ||
-      lat > 90 ||
-      lng < -180 ||
-      lng > 180
-    ) {
-      deleteUploadedFile(req.file);
-      return res.status(400).json({
-        success: false,
-        message: 'case_id, lat_petugas, dan lng_petugas wajib diisi dengan nilai valid.'
-      });
+    if (!isPhoneMethod) {
+      if (
+        !body.case_id ||
+        !hasBothCoords ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        deleteUploadedFiles(req);
+        return res.status(400).json({
+          success: false,
+          message: 'case_id, lat_petugas, dan lng_petugas wajib diisi dengan nilai valid.'
+        });
+      }
+    } else {
+      if (!body.case_id) {
+        deleteUploadedFiles(req);
+        return res.status(400).json({
+          success: false,
+          message: 'case_id wajib diisi.'
+        });
+      }
+      if (
+        hasLatInput !== hasLngInput ||
+        (hasBothCoords && (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180))
+      ) {
+        deleteUploadedFiles(req);
+        return res.status(400).json({
+          success: false,
+          message: 'Koordinat lat_petugas dan lng_petugas harus diisi lengkap dan valid.'
+        });
+      }
     }
 
     if (
       body.status_kondisi_terbaru &&
       !VALID_STATUSES.includes(body.status_kondisi_terbaru)
     ) {
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(422).json({
         success: false,
         message: 'status_kondisi_terbaru tidak valid.'
@@ -152,19 +233,19 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 
     if (!visit) {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(404).json({ success: false, message: 'Kunjungan tidak ditemukan.' });
     }
 
     if (String(visit.case_id) !== String(body.case_id)) {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(400).json({ success: false, message: 'case_id tidak cocok dengan kunjungan.' });
     }
 
     if (visit.status_kunjungan !== 'Menunggu') {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(409).json({ success: false, message: 'Kunjungan ini sudah selesai.' });
     }
 
@@ -175,13 +256,13 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 
     if (!caseData) {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(404).json({ success: false, message: 'Kasus tidak ditemukan.' });
     }
 
     if (String(caseData.assigned_officer_id) !== String(req.user.officerId)) {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(403).json({ success: false, message: 'Kasus ini tidak ditugaskan kepada Anda.' });
     }
 
@@ -191,16 +272,18 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 
     if (!hospital || hospital.latitude === null || hospital.longitude === null) {
       await conn.rollback();
-      deleteUploadedFile(req.file);
+      deleteUploadedFiles(req);
       return res.status(422).json({ success: false, message: 'Master rumah sakit kasus belum valid/aktif; kunjungan tidak dapat disubmit.' });
     }
 
-    // Hospital sudah divalidasi aktif di atas — hitung jarak selalu.
-    const jarakDariRs = Math.round(
-      haversine(lat, lng, Number(hospital.latitude), Number(hospital.longitude))
-    );
+    // Untuk Konfirmasi Telepon tanpa koordinat, lewati perhitungan jarak RS.
+    const jarakDariRs = hasBothCoords
+      ? Math.round(haversine(lat, lng, Number(hospital.latitude), Number(hospital.longitude)))
+      : null;
 
-    const isOutsideHospitalRadius = jarakDariRs > hospital.radius_meter;
+    const isOutsideHospitalRadius = hasBothCoords && jarakDariRs !== null
+      ? jarakDariRs > hospital.radius_meter
+      : false;
 
     // GPS dapat meleset di dalam gedung; catat penyimpangan sebagai alert, bukan blokir submit.
     const verificationAlert = isOutsideHospitalRadius
@@ -218,12 +301,12 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
     if (isReferral) {
       if (!Number.isInteger(targetHospitalId) || targetHospitalId <= 0) {
         await conn.rollback();
-        deleteUploadedFile(req.file);
+        deleteUploadedFiles(req);
         return res.status(422).json({ success: false, message: 'rujukan_hospital_id wajib untuk rujukan.' });
       }
       if (targetHospitalId === Number(caseData.hospital_id)) {
         await conn.rollback();
-        deleteUploadedFile(req.file);
+        deleteUploadedFiles(req);
         return res.status(422).json({ success: false, message: 'Rumah sakit rujukan harus berbeda.' });
       }
       [[targetHospital]] = await conn.execute(
@@ -231,7 +314,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
       );
       if (!targetHospital) {
         await conn.rollback();
-        deleteUploadedFile(req.file);
+        deleteUploadedFiles(req);
         return res.status(422).json({ success: false, message: 'Rumah sakit rujukan tidak ditemukan atau tidak aktif.' });
       }
       targetOfficer = await findOfficerForHospital(conn, targetHospitalId);
@@ -241,7 +324,9 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
     const statusSla = now <= new Date(visit.jadwal_kunjungan)
       ? 'Selesai Tepat Waktu'
       : 'Selesai Terlambat';
-    const fotoUrl = req.file ? `/uploads/${req.file.filename}` : null;
+    const fotoUrl = uploadedFiles.fotoBukti ? `/uploads/${uploadedFiles.fotoBukti.filename}` : null;
+    const fotoSuratRujukanUrl = uploadedFiles.fotoSuratRujukan ? `/uploads/${uploadedFiles.fotoSuratRujukan.filename}` : null;
+    const fotoSuratKematianUrl = uploadedFiles.fotoSuratKematian ? `/uploads/${uploadedFiles.fotoSuratKematian.filename}` : null;
     const statusTerbaru = body.status_kondisi_terbaru || caseData.status_kondisi;
 
     let catatanKondisi = typeof body.catatan_kondisi === 'string' && body.catatan_kondisi.trim()
@@ -265,6 +350,8 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
         cek_arahan_lp = ?,
         catatan_kondisi = ?,
         foto_bukti_url = ?,
+        foto_surat_rujukan_url = ?,
+        foto_surat_kematian_url = ?,
         lat_petugas = ?,
         lng_petugas = ?,
         jarak_dari_rs_meter = ?,
@@ -278,6 +365,8 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
         parseBoolean(body.cek_arahan_lp),
         catatanKondisi,
         fotoUrl,
+        fotoSuratRujukanUrl,
+        fotoSuratKematianUrl,
         lat,
         lng,
         jarakDariRs,
@@ -374,6 +463,9 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
       hospital_radius_meter: hospital.radius_meter,
       is_outside_hospital_radius: isOutsideHospitalRadius,
       verification_alert: verificationAlert,
+      foto_bukti_url: fotoUrl,
+      foto_surat_rujukan_url: fotoSuratRujukanUrl,
+      foto_surat_kematian_url: fotoSuratKematianUrl,
       ...(isReferral ? { referral: {
         id: caseData.referralId,
         target_hospital_id: targetHospital.id,
@@ -383,7 +475,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
-    deleteUploadedFile(req.file);
+    deleteUploadedFiles(req);
     console.error('[API] POST /visits/:visitId/submit error:', err);
     res.status(500).json({ success: false, message: 'Gagal menyimpan kunjungan.' });
   } finally {
@@ -392,6 +484,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, upload.
 });
 
 router.use((err, req, res, next) => {
+  deleteUploadedFiles(req);
   if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ success: false, message: 'Ukuran foto maksimal 5 MB.' });
   }
@@ -401,6 +494,6 @@ router.use((err, req, res, next) => {
   next();
 });
 
-router._helpers = { hasValidImageMagicBytes };
+router._helpers = { hasValidImageMagicBytes, isPhoneConfirmationMethod };
 
 module.exports = router;

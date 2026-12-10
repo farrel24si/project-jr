@@ -288,6 +288,9 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
           "kunjungan_ke": 1,
           "jadwal_kunjungan": "2026-11-11T15:20:00.000Z",
           "waktu_aktual_kunjungan": null,
+          "foto_bukti_url": null,
+          "foto_surat_rujukan_url": null,
+          "foto_surat_kematian_url": null,
           "status_kunjungan": "Menunggu",
           "is_overdue": 0
         }
@@ -482,10 +485,10 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
 - **Content-Type**: `multipart/form-data`
 - **Form Data Fields**:
   - `case_id` (number/string, Wajib): ID kasus yang bersangkutan.
-  - `lat_petugas` (string/number, Wajib): Koordinat latitude saat petugas submit di RS (wajib untuk kunjungan langsung maupun konfirmasi telepon).
-  - `lng_petugas` (string/number, Wajib): Koordinat longitude saat petugas submit di RS.
-  - `metode_pemantauan` (string, Opsional): `'Kunjungan Langsung'` atau `'Konfirmasi Telepon'` (jika diisi, backend menyimpannya secara kanonis di awal `catatan_kondisi` dengan tag `[Metode: ...]`).
-  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan/pemantauan korban.
+  - `lat_petugas` (string/number, Wajib untuk `Kunjungan Langsung`, **Opsional untuk `Konfirmasi Telepon`**): Koordinat latitude saat petugas submit di RS (bila dikirim pada `Konfirmasi Telepon`, `lng_petugas` juga wajib lengkap dan valid).
+  - `lng_petugas` (string/number, Wajib untuk `Kunjungan Langsung`, **Opsional untuk `Konfirmasi Telepon`**): Koordinat longitude saat petugas submit di RS.
+  - `metode_pemantauan` (string, Opsional): `'Kunjungan Langsung'` atau `'Konfirmasi Telepon'` (jika mengandung `'Telepon'`, GPS & `foto_bukti` bersifat opsional; backend tetap menyimpan tag `[Metode: ...]` pada `catatan_kondisi`).
+  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan/pemantauan korban (dapat memuat tag terstruktur `[Telepon: ...]`, `[INFO_MD_TELEPON_BELUM_VERIFIKASI]`, `[MD]`, atau `[TOLAK_JAMINAN_JR]`).
   - `status_kondisi_terbaru` (string, Opsional): bila dikirim harus salah satu status berikut; bila kosong status kasus sebelumnya dipakai:
     - `'Rawat Inap'`, `'Luka Ringan'`, `'Luka Berat'` (legacy)
     - `'Masih Dirawat'`
@@ -500,10 +503,12 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   - `cek_komunikasi_keluarga` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
   - `cek_edukasi_santunan` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
   - `cek_arahan_lp` (boolean: `'true'` / `'false'`, Opsional; bila kosong tersimpan `false`)
-  - `foto_bukti` (File binary image: `.jpg`, `.jpeg`, `.png`, atau `.webp`, 1 foto bukti; maksimal 5 MB, divalidasi dengan pengecekan *magic bytes* di backend). SVG dan format lain ditolak.
+  - `foto_bukti` (File binary image: `.jpg`, `.jpeg`, `.png`, atau `.webp`, 1 foto bukti kunjungan; maksimal 5 MB, divalidasi dengan pengecekan *magic bytes* di backend). SVG dan format lain ditolak.
+  - `foto_surat_rujukan` (File binary image opsional: `.jpg`, `.jpeg`, `.png`, atau `.webp`, maks. 5 MB): foto/scan Surat Rujukan saat status `Dirujuk ke RS Lain`, tersimpan sebagai `foto_surat_rujukan_url` (`/uploads/SURAT_RUJUKAN_...`) dan dapat diakses melalui `GET /uploads/:filename` dengan token JWT.
+  - `foto_surat_kematian` (File binary image opsional: `.jpg`, `.jpeg`, `.png`, atau `.webp`, maks. 5 MB): foto/scan Surat Keterangan Kematian saat kondisi `Meninggal Dunia`, tersimpan sebagai `foto_surat_kematian_url` (`/uploads/SURAT_KEMATIAN_...`) dan dapat diakses melalui `GET /uploads/:filename` dengan token JWT.
 - **Aturan Bisnis Backend**:
   1. Petugas hanya boleh submit kunjungan yang ter-assign ke akunnya (`403 Forbidden` bila bukan).
-  2. GPS diperiksa terhadap koordinat RS menggunakan formula Haversine. Bila jarak > `radius_meter` RS, submit tetap diterima dan foto tetap disimpan; respons mengembalikan `is_outside_hospital_radius: true`, `jarak_dari_rs_meter`, `hospital_radius_meter`, dan `verification_alert` untuk verifikasi manual.
+  2. Untuk `Kunjungan Langsung` (atau saat koordinat dikirim pada `Konfirmasi Telepon`), GPS diperiksa terhadap koordinat RS menggunakan formula Haversine. Bila jarak > `radius_meter` RS, submit tetap diterima dan foto tetap disimpan; respons mengembalikan `is_outside_hospital_radius: true`, `jarak_dari_rs_meter`, `hospital_radius_meter`, dan `verification_alert` untuk verifikasi manual. Untuk `Konfirmasi Telepon` tanpa koordinat, kolom `lat_petugas`, `lng_petugas`, dan `jarak_dari_rs_meter` disimpan `null`.
   3. Evaluasi SLA otomatis:
      - Waktu submit <= jadwal: `status_sla = 'Selesai Tepat Waktu'`
      - Waktu submit > jadwal: `status_sla = 'Selesai Terlambat'`
@@ -523,7 +528,10 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
     "jarak_dari_rs_meter": 42,
     "hospital_radius_meter": 200,
     "is_outside_hospital_radius": false,
-    "verification_alert": null
+    "verification_alert": null,
+    "foto_bukti_url": "/uploads/VISIT_17300000001234.jpg",
+    "foto_surat_rujukan_url": null,
+    "foto_surat_kematian_url": null
   }
   ```
 - **Response 200 OK (Di Luar Radius - Soft Geofence Alert)**:

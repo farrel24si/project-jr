@@ -474,6 +474,26 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       fullPhotoUrl = cachedVisitPhoto && !String(cachedVisitPhoto).includes('/img/visits/') ? cachedVisitPhoto : null;
     }
 
+    let fullSuratRujukanUrl = null;
+    if (vis.foto_surat_rujukan_url) {
+      fullSuratRujukanUrl = resolvePhotoUrl(vis.foto_surat_rujukan_url);
+    } else if (vis.id) {
+      const cachedRefDoc =
+        getCachedPhoto(`surat_rujukan_VISIT-${vis.id}`) ||
+        getCachedPhoto(`surat_rujukan_case_${vis.case_id}`);
+      fullSuratRujukanUrl = cachedRefDoc || null;
+    }
+
+    let fullSuratKematianUrl = null;
+    if (vis.foto_surat_kematian_url) {
+      fullSuratKematianUrl = resolvePhotoUrl(vis.foto_surat_kematian_url);
+    } else if (vis.id) {
+      const cachedDeathDoc =
+        getCachedPhoto(`surat_kematian_VISIT-${vis.id}`) ||
+        getCachedPhoto(`surat_kematian_case_${vis.case_id}`);
+      fullSuratKematianUrl = cachedDeathDoc || null;
+    }
+
     const parsed = parseCatatanKondisi(vis.catatan_kondisi);
     const hasilTeks = parsed.cleanRingkasan || (isCompleted ? 'Kunjungan selesai dilaksanakan.' : 'Menunggu pelaksanaan kunjungan petugas.');
     const tindakLanjutTeks = parsed.kebutuhanLanjutanList.length > 0
@@ -595,6 +615,10 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       catatanTindakLanjut: tindakLanjutTeks,
       fotoUrl: fullPhotoUrl,
       foto_bukti_url: vis.foto_bukti_url,
+      fotoSuratRujukan: fullSuratRujukanUrl,
+      foto_surat_rujukan_url: vis.foto_surat_rujukan_url || null,
+      fotoSuratKematian: fullSuratKematianUrl,
+      foto_surat_kematian_url: vis.foto_surat_kematian_url || null,
       latitude: vis.lat_petugas !== null && vis.lat_petugas !== undefined ? Number(vis.lat_petugas) : null,
       longitude: vis.lng_petugas !== null && vis.lng_petugas !== undefined ? Number(vis.lng_petugas) : null,
       lat_petugas: vis.lat_petugas !== null && vis.lat_petugas !== undefined ? Number(vis.lat_petugas) : null,
@@ -656,17 +680,23 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
 
   const isExplicitMdText = (note) => {
     if (typeof note !== 'string') return false;
+    if (/\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]/i.test(note)) return false;
     if (note.includes('[MD]')) return true;
     const lower = note.toLowerCase();
     if (lower.includes('tidak meninggal') || lower.includes('bukan meninggal')) return false;
     return lower.includes('meninggal dunia');
   };
 
-  const visitWithMd = sortedVisits.find((v) =>
-    (v.catatan_kondisi && isExplicitMdText(v.catatan_kondisi)) ||
-    v.status_kondisi_terbaru === 'Meninggal Dunia' ||
-    v.kondisiKorban === 'Meninggal Dunia'
-  );
+  const visitWithMd = sortedVisits.find((v) => {
+    if (v.catatan_kondisi && /\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]/i.test(v.catatan_kondisi)) {
+      return false;
+    }
+    return (
+      (v.catatan_kondisi && isExplicitMdText(v.catatan_kondisi)) ||
+      v.status_kondisi_terbaru === 'Meninggal Dunia' ||
+      v.kondisiKorban === 'Meninggal Dunia'
+    );
+  });
 
   const isDeceased = caseData.status_kondisi === 'Meninggal Dunia' ||
     Boolean(visitWithMd) ||

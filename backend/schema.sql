@@ -172,6 +172,8 @@ CREATE TABLE IF NOT EXISTS visits (
   arahan_lp TEXT NULL,
   tindak_lanjut TEXT NULL,
   foto_bukti_url VARCHAR(255) NULL,
+  foto_surat_rujukan_url VARCHAR(255) NULL,
+  foto_surat_kematian_url VARCHAR(255) NULL,
   waktu_foto DATETIME NULL,
   lat_petugas DECIMAL(10,8) NULL,
   lng_petugas DECIMAL(11,8) NULL,
@@ -183,6 +185,8 @@ CREATE TABLE IF NOT EXISTS visits (
   KEY idx_visits_officer_actual (officer_id, waktu_aktual_kunjungan),
   KEY idx_visits_status_schedule (status_kunjungan, jadwal_kunjungan),
   KEY idx_visits_foto_bukti_url (foto_bukti_url),
+  KEY idx_visits_foto_surat_rujukan_url (foto_surat_rujukan_url),
+  KEY idx_visits_foto_surat_kematian_url (foto_surat_kematian_url),
   CONSTRAINT fk_visits_case FOREIGN KEY (case_id) REFERENCES cases(id) ON DELETE CASCADE,
   CONSTRAINT fk_visits_officer FOREIGN KEY (officer_id) REFERENCES officers(id)
     ON DELETE SET NULL ON UPDATE CASCADE

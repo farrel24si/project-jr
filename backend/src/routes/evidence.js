@@ -32,13 +32,17 @@ router.get('/:filename', authenticate, async (req, res) => {
   }
 
   try {
+    const fileUrlPath = `/uploads/${filename}`;
     const [[visit]] = await pool.execute(
-      `SELECT v.foto_bukti_url, v.officer_id AS visit_officer_id, c.id AS case_id, c.assigned_officer_id, c.nik AS case_nik
+      `SELECT v.foto_bukti_url, v.foto_surat_rujukan_url, v.foto_surat_kematian_url,
+              v.officer_id AS visit_officer_id, c.id AS case_id, c.assigned_officer_id, c.nik AS case_nik
        FROM visits v
        JOIN cases c ON c.id = v.case_id
        WHERE v.foto_bukti_url = ?
+          OR v.foto_surat_rujukan_url = ?
+          OR v.foto_surat_kematian_url = ?
        LIMIT 1`,
-      [`/uploads/${filename}`]
+      [fileUrlPath, fileUrlPath, fileUrlPath]
     );
 
     if (!visit) {

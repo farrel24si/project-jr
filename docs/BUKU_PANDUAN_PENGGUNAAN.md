@@ -80,7 +80,7 @@ Website ini dibuat untuk:
 
 | Jenis Pengguna | Hak Akses Utama | Aktivitas yang Dapat Dilakukan |
 | :--- | :--- | :--- |
-| **Petugas** (*Mobile Service Officer*) | Mengelola korban di **rumah sakit tanggung jawabnya** saja. | Melihat dashboard petugas & notifikasi, menambah korban manual, memperbarui biodata/data kejadian korban (*Edit Korban*), mencatat kunjungan langsung maupun konfirmasi telepon (**wajib GPS + 1 foto**), memperbarui kondisi/rujukan korban, mengaktifkan pemantauan kembali jika pasien berobat ulang, mengunduh Excel RS tanggung jawabnya, serta mengubah foto profil, No. HP, & kata sandi. |
+| **Petugas** (*Mobile Service Officer*) | Mengelola korban di **rumah sakit tanggung jawabnya** saja. | Melihat dashboard petugas & notifikasi, menambah korban manual, memperbarui biodata/data kejadian korban (*Edit Korban*), mencatat **Kunjungan Langsung** (wajib **GPS + 1 foto kamera**) maupun **Konfirmasi Melalui Telepon** (tanpa GPS & tanpa foto kunjungan, wajib mengisi pihak yang dihubungi + dokumen pendukung bila dirujuk/MD), memperbarui kondisi/rujukan korban, mengaktifkan pemantauan kembali jika pasien berobat ulang, mengunduh Excel RS tanggung jawabnya, serta mengubah foto profil, No. HP, & kata sandi. |
 | **Kabag** (*Kepala Bagian*) | Memantau dan mengevaluasi kinerja **seluruh petugas dan korban** lintas rumah sakit (bersifat audit / *read-only* pada Data Petugas). | Melihat dashboard Kabag, KPI, indikator tren SLA, grafik perbandingan & peringkat kinerja petugas, mengaudit daftar korban & riwayat kunjungan (*read-only*), melakukan *override* petugas rujukan bila diperlukan, memantau antrean kunjungan, mengunduh Excel per petugas, mencetak laporan kinerja A4, melihat Data Petugas & Data Rumah Sakit secara *read-only*, serta mengubah profil pejabat, foto profil, No. HP, & kata sandi. |
 | **Pelayanan** (*Bagian Pelayanan*) | Mengelola data rekapitulasi korban, petugas, dan rumah sakit (**tanpa fitur KPI, SLA, evaluasi kinerja, ataupun notifikasi pemantauan**). | Melihat dashboard jumlah korban & grafik gelombang korban per bulan, memfilter daftar korban termasuk rentang tanggal (`hh/bb/tttt`), mengedit biodata korban, melakukan *override* petugas rujukan, mengunduh Excel per rumah sakit sesuai filter, menambah/mengubah/menghapus data petugas, menambah rumah sakit baru beserta koordinat GPS, mengatur penugasan rumah sakit kepada petugas, serta mengubah No. HP & kata sandi. |
 
@@ -107,7 +107,7 @@ Website ini dibuat untuk:
 
 ### 2.4 Hal-Hal yang Perlu Diperhatikan
 1. **Keamanan Sesi Otomatis**: Jika website tidak digunakan (tidak ada aktivitas klik/ketik/gulir) selama **15 menit**, sistem akan otomatis mengeluarkan (*logout*) akun Anda demi keamanan data.
-2. **Izin Lokasi (GPS) & Kamera untuk Petugas**: Saat Petugas mencatat kunjungan (**Kunjungan Langsung** maupun **Konfirmasi Telepon**), izinkan browser mengakses **Lokasi (GPS)** dan **Kamera** agar titik koordinat serta **1 foto bukti** (pengambilan langsung melalui kamera) tetap terekam sesuai ketentuan verifikasi.
+2. **Izin Lokasi (GPS) & Kamera untuk Petugas**: Saat Petugas mencatat **Kunjungan Langsung**, izinkan browser mengakses **Lokasi (GPS)** dan **Kamera** agar titik koordinat serta **1 foto bukti** (pengambilan langsung melalui kamera) tetap terekam sesuai ketentuan verifikasi. Untuk **Konfirmasi Melalui Telepon**, GPS dan foto bukti lapangan tidak diperlukan (cukup mengisi pihak yang dihubungi serta dokumen pendukung bila dirujuk/meninggal).
 3. **Sifat Data Kunjungan Permanen**: Setelah kunjungan disimpan oleh Petugas, data tersebut bersifat *read-only* (tidak dapat diubah atau dihapus) guna menjaga integritas arsip dan perhitungan SLA.
 4. **Sinkronisasi Backend MySQL Lintas Perangkat**: Akun `admin_pelayanan`, data petugas baru, rumah sakit baru, plotting RS, perubahan biodata korban (**Edit Korban**), *override* petugas rujukan, serta pembaruan **Profil, Nomor HP, Kata Sandi, dan Foto Profil** kini tersimpan permanen ke database MySQL melalui API JWT resmi sehingga selalu sinkron di berbagai perangkat/browser. Kabag bersifat *read-only* pada Data Petugas/RS/Plotting dan tetap dapat mengawasi seluruh kasus serta melakukan *override* petugas rujukan.
 
@@ -231,19 +231,20 @@ Website ini dibuat untuk:
      - **Konfirmasi Telepon**: Dilakukan saat konfirmasi melalui sambungan telepon/koordinasi jarak jauh.
    - Periksa waktu kunjungan dan rumah sakit tujuan, lalu klik tombol **Lanjut** ke Tahap 2.
 4. **Tahap 2 — Hasil Kunjungan (*Kondisi & Tindakan*)**:
+   - Jika Anda memilih **Konfirmasi Melalui Telepon**, lengkapi terlebih dahulu blok **Detail Pihak yang Dihubungi** (*Pihak yang Dihubungi*: Korban / Keluarga Korban / Pihak Rumah Sakit, *Nama Pihak*, dan *Hubungan dengan Korban*).
    - Pilih salah satu dari **6 kondisi terbaru pasien** sesuai hasil kunjungan atau konfirmasi Anda (lihat rincian masing-masing kondisi pada subbab **3.7** di bawah ini).
-   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan (misalnya *Memastikan kondisi terbaru korban*, *Berkomunikasi dengan korban atau keluarga*, *Memastikan tindak lanjut atau kelengkapan berkas*, atau *Melakukan koordinasi dengan pihak rumah sakit*), dan ketik **Catatan Kunjungan** bila ada informasi tambahan.
+   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan, dan isi **Catatan Tambahan** (atau **Keterangan Hasil Komunikasi Telepon** yang wajib diisi bila memakai metode telepon).
    - Klik **Lanjut** ke Tahap 3.
 5. **Tahap 3 — Dokumentasi & GPS (*Foto & Titik GPS*)**:
-   - Pada **kedua metode** (`Kunjungan Langsung` maupun `Konfirmasi Telepon`), pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan) **tetap wajib** diisi sebelum dapat melanjutkan ke tahap verifikasi akhir.
-   - Klik tombol **Lanjut** ke Tahap 4.
+   - Untuk **Kunjungan Langsung**, pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan) **wajib** diisi sebelum melanjutkan ke tahap verifikasi akhir.
+   - Untuk **Konfirmasi Melalui Telepon**, langkah GPS & foto kunjungan langsung otomatis dilewati (**Tahap 2 langsung menuju Tahap 4**).
 6. **Tahap 4 — Review & Simpan (*Verifikasi Akhir*)**:
    - Periksa seluruh ringkasan isian pada layar **Verifikasi Akhir**.
    - Klik tombol **Simpan Pemantauan**. Kunjungan langsung tercatat secara permanen (*read-only*) di riwayat korban, dan status pemantauan otomatis diperbarui.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Formulir Modal Catat Kunjungan (4 Tahap)]**
-> - Tandai tombol **Catat Kunjungan** pada baris korban, pilihan **Kunjungan Langsung** vs **Konfirmasi Telepon** pada Tahap 1 (**Informasi Kunjungan**), 6 pilihan kondisi serta checklist tindakan pada Tahap 2 (**Hasil Kunjungan**), pengambilan **1 Foto Kamera** dan status **GPS** pada Tahap 3 (**Dokumentasi & GPS**), serta tombol **Simpan Pemantauan** pada Tahap 4 (**Review & Simpan**).
+> - Tandai tombol **Catat Kunjungan** pada baris korban, pilihan **Kunjungan Langsung** vs **Konfirmasi Melalui Telepon** pada Tahap 1 (**Informasi Kunjungan**), detail pihak dihubungi + 6 pilihan kondisi + upload dokumen pendukung (jika Dirujuk/MD) pada Tahap 2 (**Hasil Kunjungan**), **1 Foto Kamera + GPS** pada Tahap 3 (khusus Kunjungan Langsung), serta tombol **Simpan Pemantauan** pada Tahap 4 (**Review & Simpan**).
 
 ---
 
@@ -258,18 +259,18 @@ Website ini dibuat untuk:
    - **Hasil**: Status pemantauan berubah menjadi **`Dalam Pemantauan`** dan batas waktu kunjungan berkala berikutnya (3 hari / 72 jam) mulai dihitung kembali.
 2. **Kondisi 2 — Korban Dirujuk ke Rumah Sakit Lain**:
    - Silakan klik pilihan **"Rujukan (Dirujuk ke RS Lain)"**.
-   - Pilih **Rumah Sakit Tujuan Rujukan** pada kolom pencarian/daftar rumah sakit yang muncul, serta isi alasan rujukan bila ada.
-   - Lanjutkan ke Tahap 3 dan Tahap 4 lalu klik **Simpan Pemantauan**.
-   - **Hasil**: Penugasan aktif korban otomatis berpindah ke petugas rumah sakit tujuan. Episode perawatan di RS asal ditutup sebagai **`Selesai (Dirujuk)`** (*read-only*), sedangkan RS tujuan membuka **Episode Perawatan baru** dengan nomor kunjungan dimulai kembali dari **Kunjungan ke-1** sambil tetap menjaga seluruh riwayat RS asal. Di daftar korban petugas RS asal, statusnya tampil sebagai **`Selesai (Dirujuk)`** (*read-only*).
+   - Pilih **Rumah Sakit Tujuan Rujukan** pada kolom pencarian/daftar rumah sakit yang muncul, **unggah wajib Foto Surat Rujukan** (JPG/PNG/WebP, maks. 5 MB), serta isi alasan rujukan bila ada.
+   - Lanjutkan ke tahap berikutnya lalu klik **Simpan Pemantauan**.
+   - **Hasil**: Penugasan aktif korban otomatis berpindah ke petugas rumah sakit tujuan. Foto Surat Rujukan ikut tersimpan di server agar dapat dilihat lintas perangkat oleh petugas tujuan, Kabag, maupun Pelayanan. Episode perawatan di RS asal ditutup sebagai **`Selesai (Dirujuk)`** (*read-only*), sedangkan RS tujuan membuka **Episode Perawatan baru** dengan nomor kunjungan dimulai kembali dari **Kunjungan ke-1**.
 3. **Kondisi 3 — Korban Sudah Pulang**:
    - Silakan klik pilihan **"Sudah Pulang"**.
    - Lengkapi tanggal pulang apabila diminta, lalu lanjutkan hingga klik **Simpan Pemantauan**.
    - **Hasil**: Status pemantauan berubah menjadi **`Selesai Pulang`** dan korban keluar dari antrean pemantauan aktif.
 4. **Kondisi 4 — Korban Meninggal Dunia**:
    - Silakan klik pilihan **"Meninggal Dunia"**.
-   - Isi kolom wajib bertanda bintang: **Tanggal Meninggal Dunia**, **Jam Meninggal Dunia (WIB)**, **Status Keabsahan Konfirmasi**, dan **Keterangan Sumber Konfirmasi**.
+   - Isi kolom wajib bertanda bintang: **Tanggal Meninggal Dunia**, **Jam Meninggal Dunia (WIB)**, dan **unggah wajib Foto Surat Keterangan Kematian** dari rumah sakit (JPG/PNG/WebP, maks. 5 MB).
    - Lanjutkan hingga klik **Simpan Pemantauan**.
-   - **Hasil**: Status pemantauan berubah permanen menjadi **`Selesai MD`**.
+   - **Hasil**: Pada **Kunjungan Langsung**, status pemantauan berubah permanen menjadi **`Selesai MD`** dan Foto Surat Keterangan Kematian tersimpan di server. *(Catatan khusus: apabila dilaporkan melalui **Konfirmasi Melalui Telepon**, informasi dicatat sebagai **Laporan Awal MD (Belum Verifikasi)** terlebih dahulu dan tidak otomatis menutup kasus sebagai `Selesai MD` sebelum ada verifikasi resmi).*
 5. **Kondisi 5 — Korban / Keluarga Menolak Jaminan Jasa Raharja**:
    - Silakan klik pilihan **"Tidak Bersedia Jaminan JR"**.
    - Isi **Tanggal Penolakan** dan **Keterangan Penolakan**.
