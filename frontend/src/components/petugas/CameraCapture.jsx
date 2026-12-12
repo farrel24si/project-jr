@@ -45,6 +45,7 @@ export default function CameraCapture({
   const [realtimeNow, setRealtimeNow] = useState(new Date());
   const [selectedZoomPhoto, setSelectedZoomPhoto] = useState(null);
   const [replacingIndex, setReplacingIndex] = useState(null);
+  const [facingMode, setFacingMode] = useState('environment'); // 'environment' (belakang) | 'user' (depan)
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -81,7 +82,8 @@ export default function CameraCapture({
     }
   };
 
-  const startCamera = async () => {
+  const startCamera = async (requestedFacingMode) => {
+    const targetMode = typeof requestedFacingMode === 'string' ? requestedFacingMode : facingMode;
     setIsInitializing(true);
     setErrorMessage(null);
     try {
@@ -97,27 +99,42 @@ export default function CameraCapture({
         throw new Error('Browser tidak mendukung akses kamera langsung. Gunakan tombol "Buka Kamera HP".');
       }
 
-      stopCamera();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
 
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: { ideal: 'environment' },
+            facingMode: { exact: targetMode },
             width: { ideal: 1280 },
             height: { ideal: 720 }
           },
           audio: false
         });
-      } catch (err) {
-        // Fallback jika kamera belakang tidak ditemukan atau error
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false
-        });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: targetMode },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          });
+        } catch {
+          // Fallback jika kamera spesifik tidak ditemukan
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
+        }
       }
 
       streamRef.current = stream;
+      setFacingMode(targetMode);
       setIsStreaming(true);
     } catch (err) {
       console.warn('Camera access error:', err);
@@ -134,6 +151,12 @@ export default function CameraCapture({
     } finally {
       setIsInitializing(false);
     }
+  };
+
+  const handleSwitchCamera = async () => {
+    if (isInitializing || isProcessing) return;
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    await startCamera(nextMode);
   };
 
   useEffect(() => {
@@ -306,7 +329,7 @@ export default function CameraCapture({
         type="file"
         ref={cameraInputRef}
         accept="image/*"
-        capture="environment"
+        capture={facingMode}
         className="hidden"
         onClick={(e) => {
           e.target.value = null;
@@ -355,7 +378,7 @@ export default function CameraCapture({
                 videoRef.current.play().catch(() => {});
               }
             }}
-            className="w-full max-h-80 object-contain bg-black"
+            className={`w-full max-h-80 object-contain bg-black ${facingMode === 'user' ? '-scale-x-100' : ''}`}
           />
 
           {/* Logo Jasa Raharja di Kiri Atas Viewfinder */}
@@ -393,6 +416,16 @@ export default function CameraCapture({
           </div>
 
           <div className="p-3 bg-slate-900 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={handleSwitchCamera}
+              disabled={isInitializing || isProcessing}
+              title={facingMode === 'environment' ? 'Ganti ke Kamera Depan' : 'Ganti ke Kamera Belakang'}
+              aria-label="Ganti Kamera Depan / Belakang"
+              className="w-10 h-10 rounded-full flex items-center justify-center bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${isInitializing ? 'animate-spin' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={takePhotoFromLiveStream}

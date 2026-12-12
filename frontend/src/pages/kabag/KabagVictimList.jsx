@@ -40,7 +40,8 @@ import {
   AlertCircle,
   User,
   FileSpreadsheet,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ChevronDown
 } from 'lucide-react';
 
 const PAGE_SIZE = 8;
@@ -143,6 +144,19 @@ export default function KabagVictimList() {
   const [monitoringStatusFilter, setMonitoringStatusFilter] = useState('ALL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [excelMenuOpen, setExcelMenuOpen] = useState(false);
+  const excelMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!excelMenuOpen) return undefined;
+    const handleClickOutside = (e) => {
+      if (excelMenuRef.current && !excelMenuRef.current.contains(e.target)) {
+        setExcelMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [excelMenuOpen]);
   const [sortBy, setSortBy] = useState(isPelayanan ? 'NEWEST' : 'SLA_PRIORITY'); // SLA_PRIORITY, NEWEST, OLDEST, NAME
   const [tableSort, setTableSort] = useState({ key: null, direction: 'asc' });
 
@@ -502,18 +516,74 @@ export default function KabagVictimList() {
         </div>
 
         <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                if (isPelayanan) {
-                  await exportVictimsExcelByHospital({
-                    victims: filteredAndSorted,
-                    officerHospitals: [],
-                    currentUser,
-                    fileNamePrefix: 'Laporan_Daftar_Korban_Pelayanan'
-                  });
-                } else {
+          {isPelayanan ? (
+            <div className="relative" ref={excelMenuRef}>
+              <button
+                type="button"
+                onClick={() => setExcelMenuOpen((prev) => !prev)}
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Download Excel</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${excelMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {excelMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-lg z-30 py-1.5 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setExcelMenuOpen(false);
+                      try {
+                        await exportVictimsExcelByOfficer({
+                          victims: filteredAndSorted,
+                          officers:
+                            officerFilter === 'ALL'
+                              ? officers
+                              : officers.filter((o) => String(o.id) === String(officerFilter)),
+                          currentUser,
+                          fileNamePrefix: 'Laporan_Daftar_Korban_Pelayanan_Petugas'
+                        });
+                      } catch (err) {
+                        console.error('Gagal download Excel Pelayanan (Per Petugas):', err);
+                        alert(err?.message || 'Gagal mengunduh laporan Excel.');
+                      }
+                    }}
+                    className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition-colors flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900">Semua Petugas (Per Petugas)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setExcelMenuOpen(false);
+                      try {
+                        await exportVictimsExcelByHospital({
+                          victims: filteredAndSorted,
+                          officerHospitals: hospitalFilter !== 'ALL' ? [hospitalFilter] : [],
+                          currentUser,
+                          fileNamePrefix: 'Laporan_Daftar_Korban_Pelayanan_RS'
+                        });
+                      } catch (err) {
+                        console.error('Gagal download Excel Pelayanan (Per RS):', err);
+                        alert(err?.message || 'Gagal mengunduh laporan Excel.');
+                      }
+                    }}
+                    className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition-colors flex items-center gap-2.5 border-t border-slate-100 cursor-pointer"
+                  >
+                    <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900">Semua Rumah Sakit (Per RS)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
                   await exportVictimsExcelByOfficer({
                     victims: filteredAndSorted,
                     officers:
@@ -522,17 +592,17 @@ export default function KabagVictimList() {
                         : officers.filter((o) => String(o.id) === String(officerFilter)),
                     fileNamePrefix: 'Laporan_Daftar_Korban_Kabag'
                   });
+                } catch (err) {
+                  console.error('Gagal download Excel Kabag:', err);
+                  alert(err?.message || 'Gagal mengunduh laporan Excel.');
                 }
-              } catch (err) {
-                console.error('Gagal download Excel Kabag:', err);
-                alert(err?.message || 'Gagal mengunduh laporan Excel.');
-              }
-            }}
-            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Download Excel</span>
-          </button>
+              }}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Download Excel</span>
+            </button>
+          )}
 
           <button
             type="button"
