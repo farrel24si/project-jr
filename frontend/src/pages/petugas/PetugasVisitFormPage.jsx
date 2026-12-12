@@ -55,6 +55,7 @@ export default function PetugasVisitFormPage() {
   const [perkembanganKondisi, setPerkembanganKondisi] = useState('');
   const [komunikasiKeluarga, setKomunikasiKeluarga] = useState('');
   const [catatanTindakLanjut, setCatatanTindakLanjut] = useState('');
+  const [alasanTerlambat, setAlasanTerlambat] = useState('');
 
   const [photoData, setPhotoData] = useState(null);
   const [gpsData, setGpsData] = useState(null);
@@ -183,6 +184,12 @@ export default function PetugasVisitFormPage() {
       return;
     }
 
+    if (intervalCheck.isOverdue && !alasanTerlambat.trim()) {
+      setValidationError('Kunjungan melewati batas waktu 3 hari. Alasan keterlambatan wajib diisi.');
+      window.scrollTo({ top: 200, behavior: 'smooth' });
+      return;
+    }
+
     if (!perkembanganKondisi.trim()) {
       setValidationError('Perkembangan kondisi korban wajib diisi.');
       window.scrollTo({ top: 300, behavior: 'smooth' });
@@ -258,6 +265,7 @@ export default function PetugasVisitFormPage() {
         cek_arahan_lp: cekArahanLp,
         catatan_kondisi: perkembanganKondisi,
         hasilKunjungan: perkembanganKondisi,
+        alasanTerlambat: intervalCheck.isOverdue ? alasanTerlambat.trim() : null,
         komunikasiKeluarga,
         penyampaianHak: DEFAULT_PENYAMPAIAN_HAK,
         arahanLp: DEFAULT_ARAHAN_LP,
@@ -425,11 +433,29 @@ export default function PetugasVisitFormPage() {
               {previousVisitDate && (
                 <div className="mt-2.5">
                   {intervalCheck.isOverdue ? (
-                    <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-rose-900 shadow-2xs">
-                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
-                      <div className="text-[11px] leading-relaxed">
-                        <strong className="block font-bold text-rose-950">PERINGATAN: Kunjungan Melewati Batas Waktu 3 Hari!</strong>
-                        Waktu kunjungan ini berjarak <strong>{intervalCheck.durationText}</strong> dari tanggal informasi / kunjungan sebelumnya. Batas waktu standar kunjungan adalah <strong>maksimal 72 jam (3 hari)</strong>. Kunjungan akan tercatat sebagai selesai terlambat.
+                    <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl space-y-2.5 text-rose-900 shadow-2xs">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
+                        <div className="text-[11px] leading-relaxed">
+                          <strong className="block font-bold text-rose-950">PERINGATAN: Kunjungan Melewati Batas Waktu 3 Hari!</strong>
+                          Waktu kunjungan ini berjarak <strong>{intervalCheck.durationText}</strong> dari tanggal informasi / kunjungan sebelumnya. Batas waktu standar kunjungan adalah <strong>maksimal 72 jam (3 hari)</strong>. Kunjungan akan tercatat sebagai selesai terlambat.
+                        </div>
+                      </div>
+                      <div className="pt-1 border-t border-rose-200/80">
+                        <label className="block font-bold text-rose-950 text-xs mb-1">
+                          Alasan Keterlambatan (&gt; 3 Hari) <span className="text-red-600">*</span>
+                        </label>
+                        <textarea
+                          rows={2}
+                          required
+                          value={alasanTerlambat}
+                          onChange={(e) => {
+                            setAlasanTerlambat(e.target.value);
+                            setValidationError('');
+                          }}
+                          placeholder="Jelaskan alasan keterlambatan kunjungan (misal: kendala jarak/cuaca, pasien sedang tindakan operasi/ICU, menunggu konfirmasi RS/keluarga)..."
+                          className="w-full text-xs rounded-lg border border-rose-300 bg-white px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                        />
                       </div>
                     </div>
                   ) : (

@@ -249,10 +249,17 @@ export function parseCatatanKondisi(rawText) {
   }
   const isUnverifiedPhoneMD = /\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]/i.test(rawText);
 
+  let alasanTerlambat = null;
+  const terlambatMatch = rawText.match(/\[Alasan Terlambat:\s*([^\]]+)\]/i);
+  if (terlambatMatch && terlambatMatch[1]) {
+    alasanTerlambat = terlambatMatch[1].trim();
+  }
+
   const s = rawText
     .replace(/\[AKTIVASI_ULANG\]\s*/gi, '')
     .replace(/\[Metode:\s*[^\]]+\]\s*/gi, '')
     .replace(/\[Telepon:\s*[^\]]+\]\s*/gi, '')
+    .replace(/\[Alasan Terlambat:\s*[^\]]+\]\s*/gi, '')
     .replace(/\[INFO_MD_TELEPON_BELUM_VERIFIKASI\]\s*/gi, '')
     .trim();
   let kondisi = isReactivationLog ? 'Rawat Inap' : null;
@@ -350,6 +357,7 @@ export function parseCatatanKondisi(rawText) {
     namaPihakDihubungi,
     hubunganPihakDihubungi,
     isUnverifiedPhoneMD,
+    alasanTerlambat,
     isReactivationLog,
     rumahSakitAktivasi,
     isPenolakanJaminanJR,
@@ -580,6 +588,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
       namaPihakDihubungi: parsed.namaPihakDihubungi || null,
       hubunganPihakDihubungi: parsed.hubunganPihakDihubungi || null,
       isUnverifiedPhoneMD: Boolean(parsed.isUnverifiedPhoneMD),
+      alasanTerlambat: parsed.alasanTerlambat || null,
       isNonVisitConfirmation: Boolean(parsed.isReactivationLog || parsed.metodePemantauan === 'Konfirmasi Telepon'),
       jenisAktivitas: parsed.isReactivationLog
         ? 'Aktivasi Pemantauan Kembali (Rawat Lanjutan)'

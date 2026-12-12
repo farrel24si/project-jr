@@ -300,6 +300,13 @@ export default function ModalDetailKunjunganReadOnly({
                 </span>
               </div>
 
+              {activity.alasanTerlambat && (
+                <div className="px-4 py-2.5 bg-rose-50/70 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1">
+                  <span className="text-[11px] font-semibold text-rose-700 shrink-0">Alasan Keterlambatan (&gt; 3 Hari)</span>
+                  <span className="text-xs font-medium text-rose-950 sm:text-right">{activity.alasanTerlambat}</span>
+                </div>
+              )}
+
               <div className="px-4 py-3 space-y-2">
                 <span className="text-[11px] font-semibold text-slate-500 block">Tindakan</span>
                 {tindakanList && tindakanList.length > 0 ? (

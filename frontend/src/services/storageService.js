@@ -2323,6 +2323,9 @@ export const storageService = {
       const normalizedStatus = normalizeStatusToBackend(visitData.kondisiKorban);
 
       let catatanKondisi = visitData.hasilKunjungan || visitData.catatan || visitData.tindakLanjut || '';
+      if (visitData.alasanTerlambat && String(visitData.alasanTerlambat).trim()) {
+        catatanKondisi = `[Alasan Terlambat: ${String(visitData.alasanTerlambat).trim()}] ${catatanKondisi}`.trim();
+      }
       if ((normalizedStatus === 'Meninggal Dunia' || visitData.kondisiKorban === 'Meninggal Dunia') && (visitData.tanggalMeninggal || victim.tanggalMeninggal)) {
         const tglMD = visitData.tanggalMeninggal || victim.tanggalMeninggal;
         const jamMD = visitData.jamMeninggal || victim.jamMeninggal || '—';
@@ -2646,6 +2649,9 @@ export const storageService = {
           const hubPihak = monitoringData.hubunganPihakDihubungi || pihak;
           catatanKondisi = `[Telepon: ${pihak} | ${namaPihak} | ${hubPihak}] ${catatanKondisi}`.trim();
         }
+        if (monitoringData.alasanTerlambat && String(monitoringData.alasanTerlambat).trim()) {
+          catatanKondisi = `[Alasan Terlambat: ${String(monitoringData.alasanTerlambat).trim()}] ${catatanKondisi}`.trim();
+        }
         if (!catatanKondisi.includes('[Metode:')) {
           catatanKondisi = `[Metode: ${metodeLabel}] ${catatanKondisi}`.trim();
         }
@@ -2903,6 +2909,7 @@ export const storageService = {
       statusTindakLanjut,
       checklistKebutuhanLanjutan: Array.isArray(monitoringData.checklistKebutuhanLanjutan) ? monitoringData.checklistKebutuhanLanjutan : [],
       catatanTambahan: monitoringData.catatanTambahan || '',
+      alasanTerlambat: monitoringData.alasanTerlambat || null,
       informasiHak: monitoringData.informasiHak || null,
       catatanTindakLanjut: monitoringData.tindakLanjut || '',
       tindakLanjut: monitoringData.tindakLanjut || '',

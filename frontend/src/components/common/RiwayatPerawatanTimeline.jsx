@@ -19,7 +19,8 @@ import {
   List,
   GitCommit,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Phone
 } from 'lucide-react';
 import { parseCatatanKondisi, parseDateToTimestamp, isNoteDuplicateOfActions } from '../../services/backendMapper';
 import { groupCareEpisodes } from '../../services/careHistoryService';
@@ -1216,7 +1217,19 @@ export default function RiwayatPerawatanTimeline({
         <div className="space-y-4">
           {episodesDesc.map((ep, epIdx) => {
             const expanded = isEpisodeExpanded(ep, epIdx);
-            const visitsDesc = [...(ep.kunjunganList || [])].reverse();
+            const isPhoneLog = (log) =>
+              log?.metodePemantauan === 'Konfirmasi Telepon' ||
+              String(log?.jenisAktivitas || '').toLowerCase().includes('telepon');
+            const phoneLogs = (ep.nonVisitLogs || []).filter(isPhoneLog);
+            const otherNonVisitLogs = (ep.nonVisitLogs || []).filter((l) => !isPhoneLog(l));
+            const timelineItemsDesc = [
+              ...(ep.kunjunganList || []).map((v) => ({ ...v, _isPhone: false })),
+              ...phoneLogs.map((l) => ({ ...l, _isPhone: true }))
+            ].sort((a, b) => {
+              const tA = parseDateToTimestamp(a.waktuAktualKunjungan || a.tanggalKunjungan || a.tanggal);
+              const tB = parseDateToTimestamp(b.waktuAktualKunjungan || b.tanggalKunjungan || b.tanggal);
+              return tB - tA;
+            });
             return (
               <div
                 key={ep.id}
@@ -1297,95 +1310,68 @@ export default function RiwayatPerawatanTimeline({
                       </div>
                     )}
 
-                    {/* Log Non-Kunjungan (Aktivasi Ulang / Konfirmasi Melalui Telepon) */}
-                    {ep.nonVisitLogs && ep.nonVisitLogs.length > 0 && (
+                    {/* Log Non-Kunjungan (Aktivasi Ulang / Catatan Sistem selain Telepon) */}
+                    {otherNonVisitLogs.length > 0 && (
                       <div className="space-y-2">
-                        {ep.nonVisitLogs.map((log, lIdx) => {
-                          const isPhone = log.metodePemantauan === 'Konfirmasi Telepon' || String(log.jenisAktivitas || '').toLowerCase().includes('telepon');
-                          const contactLabel = log.namaPihakDihubungi
-                            ? `${log.namaPihakDihubungi}${log.hubunganPihakDihubungi ? ` (${log.hubunganPihakDihubungi})` : (log.pihakDihubungi ? ` (${log.pihakDihubungi})` : '')}`
-                            : null;
-                          const noteText = log.catatanTambahan || log.cleanCatatan || log.hasilKomunikasi;
-
-                          return (
-                            <div
-                              key={log.id || lIdx}
-                              className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-3 ${
-                                isPhone ? 'bg-blue-50/50 border-blue-200' : 'bg-slate-50 border-slate-200'
-                              }`}
-                            >
-                              <div className="space-y-0.5 min-w-0">
-                                <span className="font-bold text-slate-900 block">
-                                  {formatDate(log.tanggal)} — {isPhone ? 'Konfirmasi Melalui Telepon' : (log.jenisAktivitas || 'Catatan Status')}
-                                </span>
-                                <span className="text-[11px] text-slate-500 block">
-                                  {formatDateTime(log.tanggal)} • Petugas: {log.petugasNama}
-                                </span>
-                                {isPhone && contactLabel && (
-                                  <p className="text-[11px] text-slate-700">
-                                    <strong>Pihak Dihubungi:</strong> {contactLabel}
-                                  </p>
-                                )}
-                                {noteText && (
-                                  <p className="text-[11px] text-slate-700 mt-0.5">{noteText}</p>
-                                )}
-                              </div>
-                              <div className="flex flex-col items-end gap-1 shrink-0">
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                  log.isUnverifiedPhoneMD
-                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                    : 'bg-slate-200 text-slate-700'
-                                }`}>
-                                  {log.isUnverifiedPhoneMD ? 'Laporan Awal MD (Belum Verifikasi)' : (log.kondisiKorban || 'Terkonfirmasi')}
-                                </span>
-                                {isPhone && onSelectVisit && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onSelectVisit(log)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#145DA0] hover:text-[#0f497e] bg-white hover:bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
-                                  >
-                                    <Eye className="w-3 h-3" />
-                                    <span>
-                                      {log.fotoSuratRujukan
-                                        ? 'Lihat Surat Rujukan'
-                                        : log.fotoSuratKematian
-                                          ? 'Lihat Surat Kematian'
-                                          : 'Detail'}
-                                    </span>
-                                  </button>
-                                )}
-                              </div>
+                        {otherNonVisitLogs.map((log, lIdx) => (
+                          <div key={log.id || lIdx} className="p-3 rounded-xl border bg-slate-50 border-slate-200 text-xs flex items-start justify-between gap-3">
+                            <div>
+                              <span className="font-bold text-slate-900 block">
+                                {formatDate(log.tanggal)} — {log.jenisAktivitas || 'Catatan Status'}
+                              </span>
+                              <span className="text-[11px] text-slate-500 block">
+                                {formatDateTime(log.tanggal)} • Petugas: {log.petugasNama}
+                              </span>
+                              {(log.catatanTambahan || log.cleanCatatan || log.hasilKomunikasi) && (
+                                <p className="text-[11px] text-slate-700 mt-1">{log.catatanTambahan || log.cleanCatatan || log.hasilKomunikasi}</p>
+                              )}
                             </div>
-                          );
-                        })}
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 shrink-0">
+                              {log.kondisiKorban || 'Terkonfirmasi'}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     )}
 
-                    {/* Daftar Kunjungan Petugas dalam Episode Ini */}
-                    {visitsDesc.length === 0 ? (
+                    {/* Daftar Kunjungan & Konfirmasi Telepon dalam Episode Ini (1 Bead Line Kronologis) */}
+                    {timelineItemsDesc.length === 0 ? (
                       <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 text-center text-xs text-slate-500">
-                        Belum ada kunjungan fisik tercatat pada episode ini.
+                        Belum ada kunjungan atau pemantauan tercatat pada episode ini.
                       </div>
                     ) : (
                       <div className="relative pl-10 sm:pl-12 space-y-4">
                         <div className="absolute left-[15px] sm:left-[19px] top-3 bottom-3 w-0.5 bg-slate-200" />
-                        {visitsDesc.map((vis, vIdx) => {
+                        {timelineItemsDesc.map((vis, vIdx) => {
+                          const isPhone = Boolean(vis._isPhone);
                           const visCond = vis.kondisiKorban || 'Masih Dirawat';
                           const isDisch = visCond === 'Sudah Pulang' || visCond === 'Pulang' || visCond === 'Selesai';
                           const isMd = visCond === 'Meninggal Dunia';
-                          const theme = isMd ? BEAD_THEMES.deceased : isDisch ? BEAD_THEMES.discharge : (vis.nomorKunjunganEpisode === 1 ? BEAD_THEMES.initial : BEAD_THEMES.visit);
+                          const theme = isMd
+                            ? BEAD_THEMES.deceased
+                            : isDisch
+                              ? BEAD_THEMES.discharge
+                              : (isPhone ? BEAD_THEMES.visit : (vis.nomorKunjunganEpisode === 1 ? BEAD_THEMES.initial : BEAD_THEMES.visit));
                           const visDate = vis.waktuAktualKunjungan || vis.tanggalKunjungan || vis.tanggal;
+                          const contactLabel = isPhone && vis.namaPihakDihubungi
+                            ? `${vis.namaPihakDihubungi}${vis.hubunganPihakDihubungi ? ` (${vis.hubunganPihakDihubungi})` : (vis.pihakDihubungi ? ` (${vis.pihakDihubungi})` : '')}`
+                            : null;
+                          const noteDisplay = isPhone
+                            ? (vis.catatanTambahan || (vis.cleanCatatan && !isNoteDuplicateOfActions(vis.cleanCatatan, vis.tindakanList) ? vis.cleanCatatan : null))
+                            : (vis.cleanCatatan && !isNoteDuplicateOfActions(vis.cleanCatatan, vis.tindakanList) ? vis.cleanCatatan : null);
 
                           return (
                             <div key={vis.id || vis.visitId || vIdx} className="relative group">
                               <div className={`absolute -left-10 sm:-left-12 top-1.5 w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 bg-white flex items-center justify-center font-black text-xs z-10 ${theme.bead}`}>
-                                {vis.nomorKunjunganEpisode}
+                                {isPhone ? <Phone className="w-3.5 h-3.5" /> : vis.nomorKunjunganEpisode}
                               </div>
                               <div className={`rounded-xl border p-3.5 sm:p-4 shadow-2xs space-y-2 ${theme.card}`}>
                                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-slate-100 pb-2">
                                   <div>
                                     <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                                      Kunjungan ke-{vis.nomorKunjunganEpisode} ({formatDate(visDate)} — Kunjungan Langsung) di {vis.rumahSakit || ep.rumahSakit}
+                                      {isPhone
+                                        ? `Konfirmasi Melalui Telepon (${formatDate(visDate)}) di ${vis.rumahSakit || ep.rumahSakit}`
+                                        : `Kunjungan ke-${vis.nomorKunjunganEpisode} (${formatDate(visDate)} — Kunjungan Langsung) di ${vis.rumahSakit || ep.rumahSakit}`}
                                     </h4>
                                     <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 flex-wrap">
                                       <span className="font-semibold text-slate-700">{formatDateTime(visDate)}</span>
@@ -1399,12 +1385,21 @@ export default function RiwayatPerawatanTimeline({
                                         <User className="w-3 h-3 text-slate-400" />
                                         <span>{vis.petugasNama || ep.petugasNama}</span>
                                       </span>
+                                      {contactLabel && (
+                                        <>
+                                          <span className="text-slate-300">•</span>
+                                          <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
+                                            <Phone className="w-3 h-3 text-sky-600" />
+                                            <span>Dihubungi: {contactLabel}</span>
+                                          </span>
+                                        </>
+                                      )}
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2 shrink-0">
                                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                                      <span className={`w-2 h-2 rounded-full ${theme.dot}`} />
-                                      <span>{visCond}</span>
+                                      <span className={`w-2 h-2 rounded-full ${vis.isUnverifiedPhoneMD ? 'bg-amber-500' : theme.dot}`} />
+                                      <span>{vis.isUnverifiedPhoneMD ? 'Laporan Awal MD (Belum Verifikasi)' : visCond}</span>
                                     </span>
                                     {onSelectVisit && (
                                       <button
@@ -1419,8 +1414,8 @@ export default function RiwayatPerawatanTimeline({
                                   </div>
                                 </div>
 
-                                {vis.cleanCatatan && !isNoteDuplicateOfActions(vis.cleanCatatan, vis.tindakanList) && (
-                                  <p className="text-xs text-slate-600 leading-relaxed">{vis.cleanCatatan}</p>
+                                {noteDisplay && (
+                                  <p className="text-xs text-slate-600 leading-relaxed">{noteDisplay}</p>
                                 )}
 
                                 {Array.isArray(vis.tindakanList) && vis.tindakanList.length > 0 && (

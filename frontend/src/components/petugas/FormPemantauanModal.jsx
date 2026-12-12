@@ -194,7 +194,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     pihakDihubungi: '',
     namaPihakDihubungi: '',
     hubunganPihakDihubungi: '',
-    alasanBelumKonfirmasi: ''
+    alasanBelumKonfirmasi: '',
+    alasanTerlambat: ''
   });
 
   const previousDefaults = useMemo(() => {
@@ -330,6 +331,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           namaPihakDihubungi: '',
           hubunganPihakDihubungi: '',
           alasanBelumKonfirmasi: '',
+          alasanTerlambat: '',
           statusTindakLanjut: '',
           checklistKebutuhanLanjutan: [],
           tanggalPulang: getTodayWibDateString(),
@@ -479,6 +481,9 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
       }
       if (!formData.metodePemantauan) {
         return { isValid: false, field: 'metodePemantauan', error: 'Pilih metode pemantauan pada Tahap 1 sebelum melanjutkan (*).' };
+      }
+      if (intervalCheck.isOverdue && !formData.alasanTerlambat?.trim()) {
+        return { isValid: false, field: 'alasanTerlambat', error: 'Kunjungan melewati batas waktu 3 hari. Alasan keterlambatan wajib diisi pada Tahap 1 (*).' };
       }
       return { isValid: true, error: null };
     }
@@ -738,6 +743,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         // Checklist Tindakan & Catatan Tambahan
         checklistTindakan: formData.checklistTindakan,
         catatanTambahan: formData.catatanTambahan.trim() || null,
+        alasanTerlambat: intervalCheck.isOverdue ? (formData.alasanTerlambat.trim() || null) : null,
 
         hasilPemantauan: autoSummary,
         hasilKomunikasi: autoSummary,
@@ -1061,11 +1067,25 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                 {previousVisitDate && (
                   <div>
                     {intervalCheck.isOverdue ? (
-                      <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-lg flex items-start gap-2 text-rose-900 shadow-2xs">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
-                        <div className="text-[11px] leading-relaxed">
-                          <strong className="block font-bold text-rose-950">PERINGATAN: Kunjungan Melewati Batas Waktu 3 Hari!</strong>
-                          Berjarak <strong>{intervalCheck.durationText}</strong> dari kunjungan sebelumnya ({formatDateTime(previousVisitDate)}). Batas waktu standar maksimal adalah 72 jam (3 hari).
+                      <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl space-y-2.5 text-rose-900 shadow-2xs">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
+                          <div className="text-[11px] leading-relaxed">
+                            <strong className="block font-bold text-rose-950">PERINGATAN: Kunjungan Melewati Batas Waktu 3 Hari!</strong>
+                            Berjarak <strong>{intervalCheck.durationText}</strong> dari kunjungan sebelumnya ({formatDateTime(previousVisitDate)}). Batas waktu standar maksimal adalah 72 jam (3 hari).
+                          </div>
+                        </div>
+                        <div className="pt-1 border-t border-rose-200/80">
+                          <label className="block font-bold text-rose-950 text-xs mb-1">
+                            Alasan Keterlambatan (&gt; 3 Hari) <span className="text-red-600">*</span>
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={formData.alasanTerlambat}
+                            onChange={(e) => updateFormField('alasanTerlambat', e.target.value)}
+                            placeholder="Jelaskan alasan keterlambatan kunjungan (misal: kendala jarak/cuaca, pasien sedang tindakan operasi/ICU, menunggu konfirmasi RS/keluarga)..."
+                            className="w-full text-xs rounded-lg border border-rose-300 bg-white px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                          />
                         </div>
                       </div>
                     ) : (
@@ -1791,6 +1811,11 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     <span className="text-[10px] text-slate-400 block font-semibold">METODE PEMANTAUAN</span>
                     <strong className="text-slate-900">{isPhoneMethod ? 'Konfirmasi Melalui Telepon' : 'Kunjungan Langsung'}</strong>
                   </div>
+                  {intervalCheck.isOverdue && formData.alasanTerlambat?.trim() && (
+                    <div className="col-span-2 sm:col-span-3 p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-950 text-[11px]">
+                      <strong>Alasan Keterlambatan (&gt; 3 Hari):</strong> {formData.alasanTerlambat}
+                    </div>
+                  )}
                   {isPhoneMethod && (
                     <>
                       <div>
