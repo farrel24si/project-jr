@@ -16,7 +16,7 @@ import {
   Stethoscope,
   Info
 } from 'lucide-react';
-import { formatCareDate, formatCareDateTime } from '../../services/careHistoryService';
+import { formatCareDate, formatCareDateTime, getEpisodeLabel } from '../../services/careHistoryService';
 import { isNoteDuplicateOfActions } from '../../services/backendMapper';
 import AuthenticatedImage from './AuthenticatedImage';
 import { getRealVisitPhoto } from '../../utils/realPhotos';
@@ -108,7 +108,7 @@ export default function RiwayatPerawatanAntarRs({
                             : 'bg-slate-200 text-slate-700'
                         }`}
                       >
-                        Periode {episode.nomorPeriode}
+                        {episode.labelPeriode || getEpisodeLabel(episode.nomorPeriode)}
                       </span>
 
                       {isActive ? (

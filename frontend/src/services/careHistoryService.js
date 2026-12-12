@@ -25,6 +25,34 @@ function toTimestamp(dateStr) {
   return parseDateToTimestamp(dateStr);
 }
 
+const ORDINAL_GL_LABELS = [
+  'Pertama',
+  'Kedua',
+  'Ketiga',
+  'Keempat',
+  'Kelima',
+  'Keenam',
+  'Ketujuh',
+  'Kedelapan',
+  'Kesembilan',
+  'Kesepuluh'
+];
+
+/**
+ * Mengembalikan penamaan Episode sesuai ketentuan Tim Pelayanan:
+ * 1 -> Episode GL Awal (pelayanan GL awal / rawat pertama)
+ * 2 -> Episode GL Pertama (pelayanan GL lanjutan pertama)
+ * 3 -> Episode GL Kedua (pelayanan GL lanjutan berikutnya)
+ * dst.
+ */
+export function getEpisodeLabel(episodeNumber) {
+  const num = Number(episodeNumber) || 1;
+  if (num <= 1) return 'Episode GL Awal';
+  const lanjutanIndex = num - 2;
+  const ordinal = ORDINAL_GL_LABELS[lanjutanIndex] || `Ke-${num - 1}`;
+  return `Episode GL ${ordinal}`;
+}
+
 export function formatCareDate(dateStr) {
   if (!dateStr) return '—';
   try {
@@ -142,7 +170,7 @@ export function groupCareEpisodes(victim) {
     nomorPeriode: num,
     rumahSakit: hospital || originHospital,
     rumahSakitList: hospital ? [hospital] : [originHospital],
-    labelPeriode: `Episode Perawatan ${num}`,
+    labelPeriode: getEpisodeLabel(num),
     tanggalMulai: startDate,
     tanggalSelesai: null,
     jamMeninggal: null,
@@ -441,6 +469,7 @@ export function getNextEpisodeVisitNumber(victim) {
 export default {
   groupCareEpisodes,
   getNextEpisodeVisitNumber,
+  getEpisodeLabel,
   formatCareDate,
   formatCareDateTime
 };

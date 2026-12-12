@@ -23,7 +23,7 @@ import {
   Phone
 } from 'lucide-react';
 import { parseCatatanKondisi, parseDateToTimestamp, isNoteDuplicateOfActions } from '../../services/backendMapper';
-import { groupCareEpisodes } from '../../services/careHistoryService';
+import { groupCareEpisodes, getEpisodeLabel } from '../../services/careHistoryService';
 import { isVictimFinished } from '../../utils/monitoringStatus';
 import MonitoringStatusBadge from './MonitoringStatusBadge';
 import { formatDateIndo, formatTimeIndo, formatDateTimeIndo } from '../../utils/dateUtils';
@@ -1123,7 +1123,7 @@ export default function RiwayatPerawatanTimeline({
                         <td colSpan={2} className="py-3 px-4">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${ep.isAktif ? 'bg-[#145DA0] text-white' : 'bg-slate-200 text-slate-700'}`}>
-                              {ep.labelPeriode}
+                              {ep.labelPeriode || getEpisodeLabel(ep.nomorPeriode)}
                             </span>
                             <span className="text-xs font-bold text-slate-800">
                               {ep.rumahSakitList.length > 1 ? ep.rumahSakitList.join(' → ') : ep.rumahSakit}
@@ -1249,7 +1249,7 @@ export default function RiwayatPerawatanTimeline({
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className={`text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${ep.isAktif ? 'bg-[#145DA0] text-white' : 'bg-slate-200 text-slate-700'
                         }`}>
-                        {ep.labelPeriode}
+                        {ep.labelPeriode || getEpisodeLabel(ep.nomorPeriode)}
                       </span>
                       <MonitoringStatusBadge status={ep.statusEpisode} size="xs" />
                       {ep.rujukanList.length > 0 && (

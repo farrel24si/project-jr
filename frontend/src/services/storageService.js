@@ -7,6 +7,7 @@ import {
   resolvePhotoUrl
 } from './backendMapper.js';
 import { cachePhoto, getCachedPhoto } from './photoService.js';
+import { getEpisodeLabel } from './careHistoryService.js';
 import { getMonitoringStatus, isVictimFinished as isVictimFinishedUtil, MONITORING_STATUS } from '../utils/monitoringStatus.js';
 import { isValidCoordPair } from '../utils/geoUtils.js';
 import {
@@ -941,7 +942,7 @@ export function linkAndDeduplicateVictims(victimList) {
           caseId: target.secondaryIds?.[0] || 1,
           nomorTiket: target.secondaryIds?.[2] || target.nomorTiket,
           rumahSakit: hospitalEarlier,
-          labelPeriode: `Periode 1 (Rawat Awal di ${hospitalEarlier})`,
+          labelPeriode: getEpisodeLabel(1),
           tipePerawatan: 'Rawatan Pertama',
           status: isEarlierDischarged ? 'Pulang' : 'Masih Dirawat',
           kondisiTerakhir: isEarlierDischarged ? 'Pulang' : 'Masih Dirawat',
@@ -966,7 +967,7 @@ export function linkAndDeduplicateVictims(victimList) {
           caseId: item.caseId || item.id,
           nomorTiket: item.nomorTiket,
           rumahSakit: hospitalLater,
-          labelPeriode: `Periode ${nextPeriodNumber} (Rawat Lanjutan di ${hospitalLater})`,
+          labelPeriode: getEpisodeLabel(nextPeriodNumber),
           tipePerawatan: 'Rawatan Lanjutan Antar RS',
           status: isItemDischarged ? 'Pulang' : 'Sedang Dipantau',
           kondisiTerakhir: isItemDischarged ? 'Pulang' : (item.kondisiTerakhir || item.status_kondisi || 'Sedang Dirawat'),
