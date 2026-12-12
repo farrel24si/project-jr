@@ -134,6 +134,12 @@ export default function CameraCapture({
       }
 
       streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play().catch((err) => {
+          console.warn('Video auto-play warning:', err);
+        });
+      }
       setFacingMode(targetMode);
       setIsStreaming(true);
     } catch (err) {
@@ -168,7 +174,7 @@ export default function CameraCapture({
         console.warn('Video auto-play warning:', err);
       });
     }
-  }, [isStreaming]);
+  }, [isStreaming, facingMode]);
 
   const stopCamera = () => {
     if (streamRef.current) {

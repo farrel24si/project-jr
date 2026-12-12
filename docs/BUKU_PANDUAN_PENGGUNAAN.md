@@ -209,8 +209,8 @@ Website ini dibuat untuk:
 2. Halaman **Detail Korban** akan terbuka, menampilkan:
    - Kartu informasi biodata korban (Nama, NIK, Usia, No. HP, Alamat, TKP, Tanggal Kecelakaan, Tanggal Masuk RS, serta badge Status Pemantauan).
    - Tombol **Edit Korban** untuk memperbarui 8 field biodata & data kejadian korban (**Nama**, **NIK**, **No. Telepon**, **Usia**, **Tanggal Kecelakaan**, **Tanggal Masuk RS**, **Lokasi Kejadian / TKP**, dan **Alamat**) yang langsung tersimpan permanen ke database MySQL.
-   - Bagian **Riwayat Perawatan & Kunjungan**, yang dapat dilihat dalam tampilan **Timeline** maupun **Tabel Kunjungan**.
-3. Episode terbaru otomatis berada di paling atas dan terbuka (*collapsible* untuk episode lama), dan bila pasien dirujuk antar-RS, episode RS asal ditutup sebagai **`Selesai (Dirujuk)`** sedangkan RS tujuan memulai Episode baru dari kunjungan ke-1.
+   - Bagian **Riwayat Perawatan & Kunjungan**, yang dapat dilihat dalam tampilan **Timeline** (menggabungkan kunjungan langsung & konfirmasi telepon secara kronologis) maupun **Tabel Kunjungan**.
+3. Episode dikelompokkan dengan label **Episode GL Awal**, **Episode GL Pertama**, **Episode GL Kedua**, dan seterusnya. Episode terbaru otomatis berada di paling atas dan terbuka (*collapsible* untuk episode lama), serta bila pasien dirujuk antar-RS, episode RS asal ditutup sebagai **`Selesai (Dirujuk)`** sedangkan RS tujuan memulai episode baru dari kunjungan ke-1.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Halaman Detail Korban]**
@@ -229,14 +229,14 @@ Website ini dibuat untuk:
    - Pilih salah satu metode pemantauan:
      - **Kunjungan Langsung**: Dilakukan saat petugas hadir langsung di rumah sakit.
      - **Konfirmasi Telepon**: Dilakukan saat konfirmasi melalui sambungan telepon/koordinasi jarak jauh.
-   - Periksa waktu kunjungan dan rumah sakit tujuan, lalu klik tombol **Lanjut** ke Tahap 2.
+   - Periksa waktu kunjungan dan rumah sakit tujuan. Apabila kunjungan melewati batas waktu **3 hari (72 jam)**, isi kolom wajib **Alasan Keterlambatan (> 3 Hari)**, lalu klik tombol **Lanjut** ke Tahap 2.
 4. **Tahap 2 — Hasil Kunjungan (*Kondisi & Tindakan*)**:
    - Jika Anda memilih **Konfirmasi Melalui Telepon**, lengkapi terlebih dahulu blok **Detail Pihak yang Dihubungi** (*Pihak yang Dihubungi*: Korban / Keluarga Korban / Pihak Rumah Sakit, *Nama Pihak*, dan *Hubungan dengan Korban*).
    - Pilih salah satu dari **6 kondisi terbaru pasien** sesuai hasil kunjungan atau konfirmasi Anda (lihat rincian masing-masing kondisi pada subbab **3.7** di bawah ini).
    - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan, dan isi **Catatan Tambahan** (atau **Keterangan Hasil Komunikasi Telepon** yang wajib diisi bila memakai metode telepon).
    - Klik **Lanjut** ke Tahap 3.
 5. **Tahap 3 — Dokumentasi & GPS (*Foto & Titik GPS*)**:
-   - Untuk **Kunjungan Langsung**, pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan) **wajib** diisi sebelum melanjutkan ke tahap verifikasi akhir.
+   - Untuk **Kunjungan Langsung**, pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan; tersedia tombol **Ganti Kamera Depan/Belakang** pada pratinjau kamera) **wajib** diisi sebelum melanjutkan ke tahap verifikasi akhir.
    - Untuk **Konfirmasi Melalui Telepon**, langkah GPS & foto kunjungan langsung otomatis dilewati (**Tahap 2 langsung menuju Tahap 4**).
 6. **Tahap 4 — Review & Simpan (*Verifikasi Akhir*)**:
    - Periksa seluruh ringkasan isian pada layar **Verifikasi Akhir**.
@@ -612,10 +612,12 @@ Website ini dibuat untuk:
 1. **Melihat informasi RS tempat korban dirawat**:
    - Untuk ringkasan angka per rumah sakit, buka **Dashboard** lalu lihat tabel **Jumlah Korban per Rumah Sakit** di bagian bawah.
    - Untuk daftar detail per pasien, buka **Daftar Korban**, perhatikan kolom **RUMAH SAKIT** pada setiap baris (lengkap dengan alamat RS bila tersedia), atau pilih rumah sakit tertentu pada dropdown filter **Rumah Sakit**.
-2. **Mengunduh Laporan Excel per Rumah Sakit**:
+2. **Mengunduh Laporan Excel (Per Petugas atau Per Rumah Sakit)**:
    - Pada halaman **Daftar Korban**, atur terlebih dahulu filter yang diinginkan (misalnya memilih **Dari Tanggal** dan **Sampai Tanggal**, atau memilih **Rumah Sakit** tertentu).
-   - Klik tombol hijau **Download Excel** di pojok kanan atas halaman.
-   - **Hasil**: Browser akan mengunduh file `.xlsx` yang berisi data korban **sesuai hasil filter yang sedang tampil** dan otomatis dipisahkan ke dalam **1 tab sheet untuk masing-masing Rumah Sakit** (korban yang sedang berstatus dirujuk keluar ke RS lain tidak dimasukkan ke sheet RS asal).
+   - Klik tombol hijau **Download Excel** di pojok kanan atas halaman, lalu pilih salah satu opsi unduhan:
+     - **Semua Petugas (Per Petugas)**: Mengelompokkan tab sheet berdasarkan petugas penanggung jawab.
+     - **Semua Rumah Sakit (Per RS)**: Mengelompokkan tab sheet ke dalam **1 tab sheet untuk masing-masing Rumah Sakit** (korban yang sedang berstatus dirujuk keluar ke RS lain tidak dimasukkan ke sheet RS asal).
+   - **Hasil**: Browser akan mengunduh file `.xlsx` yang berisi data korban **sesuai hasil filter yang sedang tampil**.
 
 **Gambar Panduan:**
 > **[Penanda Visual — Download Excel per Rumah Sakit]**

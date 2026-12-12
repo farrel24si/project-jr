@@ -60,6 +60,17 @@ function isPhoneConfirmationMethod(metode) {
   return typeof metode === 'string' && /telepon/i.test(metode.trim());
 }
 
+function sanitizeBracketTagValue(value, maxLen = 500) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 function getUploadedFiles(req) {
   const result = {
     fotoBukti: req.file || null,
@@ -329,9 +340,15 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUp
     const fotoSuratKematianUrl = uploadedFiles.fotoSuratKematian ? `/uploads/${uploadedFiles.fotoSuratKematian.filename}` : null;
     const statusTerbaru = body.status_kondisi_terbaru || caseData.status_kondisi;
 
+    const alasanTerlambat = sanitizeBracketTagValue(body.alasan_terlambat, 500);
     let catatanKondisi = typeof body.catatan_kondisi === 'string' && body.catatan_kondisi.trim()
       ? body.catatan_kondisi.trim()
       : null;
+    if (alasanTerlambat && (!catatanKondisi || !/\[Alasan Terlambat:/i.test(catatanKondisi))) {
+      catatanKondisi = catatanKondisi
+        ? `[Alasan Terlambat: ${alasanTerlambat}] ${catatanKondisi}`
+        : `[Alasan Terlambat: ${alasanTerlambat}]`;
+    }
     if (typeof body.metode_pemantauan === 'string' && body.metode_pemantauan.trim()) {
       const metodeClean = body.metode_pemantauan.trim();
       if (!catatanKondisi) {
@@ -463,6 +480,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUp
       hospital_radius_meter: hospital.radius_meter,
       is_outside_hospital_radius: isOutsideHospitalRadius,
       verification_alert: verificationAlert,
+      alasan_terlambat: alasanTerlambat || null,
       foto_bukti_url: fotoUrl,
       foto_surat_rujukan_url: fotoSuratRujukanUrl,
       foto_surat_kematian_url: fotoSuratKematianUrl,
@@ -494,6 +512,6 @@ router.use((err, req, res, next) => {
   next();
 });
 
-router._helpers = { hasValidImageMagicBytes, isPhoneConfirmationMethod };
+router._helpers = { hasValidImageMagicBytes, isPhoneConfirmationMethod, sanitizeBracketTagValue };
 
 module.exports = router;

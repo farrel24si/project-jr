@@ -488,7 +488,8 @@ Dokumen acuan integrasi untuk tim pengembang Frontend. Menggantikan mock `localS
   - `lat_petugas` (string/number, Wajib untuk `Kunjungan Langsung`, **Opsional untuk `Konfirmasi Telepon`**): Koordinat latitude saat petugas submit di RS (bila dikirim pada `Konfirmasi Telepon`, `lng_petugas` juga wajib lengkap dan valid).
   - `lng_petugas` (string/number, Wajib untuk `Kunjungan Langsung`, **Opsional untuk `Konfirmasi Telepon`**): Koordinat longitude saat petugas submit di RS.
   - `metode_pemantauan` (string, Opsional): `'Kunjungan Langsung'` atau `'Konfirmasi Telepon'` (jika mengandung `'Telepon'`, GPS & `foto_bukti` bersifat opsional; backend tetap menyimpan tag `[Metode: ...]` pada `catatan_kondisi`).
-  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan/pemantauan korban (dapat memuat tag terstruktur `[Telepon: ...]`, `[INFO_MD_TELEPON_BELUM_VERIFIKASI]`, `[MD]`, atau `[TOLAK_JAMINAN_JR]`).
+  - `catatan_kondisi` (string, Opsional): catatan hasil kunjungan/pemantauan korban (dapat memuat tag terstruktur `[Alasan Terlambat: ...]`, `[Telepon: ...]`, `[INFO_MD_TELEPON_BELUM_VERIFIKASI]`, `[MD]`, atau `[TOLAK_JAMINAN_JR]`).
+  - `alasan_terlambat` (string, Opsional, maks. 500 karakter): alasan keterlambatan kunjungan (> 72 jam), disanitasi dan otomatis disimpan dalam tag `[Alasan Terlambat: ...]` di `catatan_kondisi` serta dikembalikan pada response JSON (`alasan_terlambat`).
   - `status_kondisi_terbaru` (string, Opsional): bila dikirim harus salah satu status berikut; bila kosong status kasus sebelumnya dipakai:
     - `'Rawat Inap'`, `'Luka Ringan'`, `'Luka Berat'` (legacy)
     - `'Masih Dirawat'`

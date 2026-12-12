@@ -24,6 +24,16 @@ const STORAGE_KEY_NOTIFICATIONS = 'jr_monitoring_notifications_v1';
 const STORAGE_KEY_DELETED_VICTIM_IDS = 'jr_monitoring_deleted_victim_ids_v1';
 const STORAGE_KEY_VICTIM_EDITS = 'jr_monitoring_victim_edits_v1';
 
+function sanitizeTagText(val) {
+  if (val === undefined || val === null) return '';
+  return String(val)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function appendSupportingDocToFormData(formData, fieldName, rawDoc, filePrefix, caseId) {
   if (!rawDoc) return;
   if (typeof rawDoc === 'string' && rawDoc.startsWith('data:')) {
@@ -2323,9 +2333,10 @@ export const storageService = {
 
       const normalizedStatus = normalizeStatusToBackend(visitData.kondisiKorban);
 
+      const cleanAlasanTerlambat = sanitizeTagText(visitData.alasanTerlambat);
       let catatanKondisi = visitData.hasilKunjungan || visitData.catatan || visitData.tindakLanjut || '';
-      if (visitData.alasanTerlambat && String(visitData.alasanTerlambat).trim()) {
-        catatanKondisi = `[Alasan Terlambat: ${String(visitData.alasanTerlambat).trim()}] ${catatanKondisi}`.trim();
+      if (cleanAlasanTerlambat) {
+        catatanKondisi = `[Alasan Terlambat: ${cleanAlasanTerlambat}] ${catatanKondisi}`.trim();
       }
       if ((normalizedStatus === 'Meninggal Dunia' || visitData.kondisiKorban === 'Meninggal Dunia') && (visitData.tanggalMeninggal || victim.tanggalMeninggal)) {
         const tglMD = visitData.tanggalMeninggal || victim.tanggalMeninggal;
@@ -2347,6 +2358,9 @@ export const storageService = {
       formData.append('cek_edukasi_santunan', String(Boolean(visitData.penyampaianHak || visitData.cek_edukasi_santunan)));
       formData.append('cek_arahan_lp', String(Boolean(visitData.arahanLp || visitData.cek_arahan_lp)));
       formData.append('catatan_kondisi', catatanKondisi);
+      if (cleanAlasanTerlambat) {
+        formData.append('alasan_terlambat', cleanAlasanTerlambat);
+      }
       formData.append('status_kondisi_terbaru', normalizedStatus);
       formData.append('lat_petugas', String(Number(latVisit)));
       formData.append('lng_petugas', String(Number(lngVisit)));
@@ -2473,6 +2487,7 @@ export const storageService = {
       status_kunjungan: visitSlaStatus,
       kondisiKorban: visitData.kondisiKorban || 'Rawat Inap',
       hasilKomunikasi: visitData.hasilKunjungan || 'Kunjungan lapangan selesai.',
+      alasanTerlambat: visitData.alasanTerlambat || null,
       hasilKunjungan: visitData.hasilKunjungan || 'Kunjungan lapangan selesai.',
       komunikasiKeluarga: visitData.komunikasiKeluarga || '',
       penyampaianHak: visitData.penyampaianHak || '',
@@ -2650,8 +2665,9 @@ export const storageService = {
           const hubPihak = monitoringData.hubunganPihakDihubungi || pihak;
           catatanKondisi = `[Telepon: ${pihak} | ${namaPihak} | ${hubPihak}] ${catatanKondisi}`.trim();
         }
-        if (monitoringData.alasanTerlambat && String(monitoringData.alasanTerlambat).trim()) {
-          catatanKondisi = `[Alasan Terlambat: ${String(monitoringData.alasanTerlambat).trim()}] ${catatanKondisi}`.trim();
+        const cleanAlasanMon = sanitizeTagText(monitoringData.alasanTerlambat);
+        if (cleanAlasanMon) {
+          catatanKondisi = `[Alasan Terlambat: ${cleanAlasanMon}] ${catatanKondisi}`.trim();
         }
         if (!catatanKondisi.includes('[Metode:')) {
           catatanKondisi = `[Metode: ${metodeLabel}] ${catatanKondisi}`.trim();
@@ -2664,6 +2680,9 @@ export const storageService = {
         formData.append('cek_arahan_lp', String(hasLp));
         formData.append('metode_pemantauan', metodeLabel);
         formData.append('catatan_kondisi', catatanKondisi);
+        if (cleanAlasanMon) {
+          formData.append('alasan_terlambat', cleanAlasanMon);
+        }
         formData.append('status_kondisi_terbaru', normalizedStatus);
         if (isValidCoordPair(latMon, lngMon)) {
           formData.append('lat_petugas', String(Number(latMon)));

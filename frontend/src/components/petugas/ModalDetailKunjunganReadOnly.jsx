@@ -300,6 +300,18 @@ export default function ModalDetailKunjunganReadOnly({
                 </span>
               </div>
 
+              {monitoringMethod === 'Konfirmasi Telepon' && activity.namaPihakDihubungi && (
+                <div className="px-4 py-2.5 bg-sky-50/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                  <span className="text-[11px] font-semibold text-sky-800">Pihak Dihubungi</span>
+                  <span className="text-xs font-semibold text-slate-800 sm:text-right">
+                    {activity.namaPihakDihubungi}
+                    {(activity.hubunganPihakDihubungi || activity.pihakDihubungi)
+                      ? ` (${activity.hubunganPihakDihubungi || activity.pihakDihubungi})`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               {activity.alasanTerlambat && (
                 <div className="px-4 py-2.5 bg-rose-50/70 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1">
                   <span className="text-[11px] font-semibold text-rose-700 shrink-0">Alasan Keterlambatan (&gt; 3 Hari)</span>
@@ -364,6 +376,13 @@ export default function ModalDetailKunjunganReadOnly({
                         Klik untuk Perbesar
                       </span>
                     </div>
+                  </div>
+                ) : monitoringMethod === 'Konfirmasi Telepon' ? (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/50 py-6 px-4 text-center text-blue-900">
+                    <Phone className="w-5 h-5 text-[#145DA0] mx-auto mb-1.5" />
+                    <span className="text-[11px] font-semibold block">
+                      Konfirmasi Melalui Telepon — foto dokumentasi lapangan &amp; GPS tidak diperlukan
+                    </span>
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 py-8 px-4 text-center text-slate-400">

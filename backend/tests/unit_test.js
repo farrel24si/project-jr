@@ -1199,6 +1199,19 @@ function testVisitSupportingDocMagicBytesValidation() {
   console.log('PASS testVisitSupportingDocMagicBytesValidation');
 }
 
+function testVisitSanitizeAlasanTerlambatHelper() {
+  const visitsRouter = require('../src/routes/visits');
+  const { sanitizeBracketTagValue } = visitsRouter._helpers;
+  assert.strictEqual(
+    sanitizeBracketTagValue('Pasien [ICU]\ndan keluarga   belum hadir'),
+    'Pasien (ICU) dan keluarga belum hadir'
+  );
+  assert.strictEqual(sanitizeBracketTagValue('   '), '');
+  assert.strictEqual(sanitizeBracketTagValue(null), '');
+  assert.strictEqual(sanitizeBracketTagValue('a'.repeat(600), 500).length, 500);
+  console.log('PASS testVisitSanitizeAlasanTerlambatHelper');
+}
+
 const tests = [
   testAuthRefusesMissingJwtSecret,
   testNormalizeWhatsAppNumber,
@@ -1250,7 +1263,8 @@ const tests = [
   testParserBoundsUmurAndNamaLength,
   testCasesUsiaAliasAndMdTimeValidation,
   testVisitPhoneConfirmationMethodHelper,
-  testVisitSupportingDocMagicBytesValidation
+  testVisitSupportingDocMagicBytesValidation,
+  testVisitSanitizeAlasanTerlambatHelper
 ];
 
 let failed = 0;
