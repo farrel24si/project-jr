@@ -680,9 +680,13 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
     try {
       // Susun ringkasan terstruktur dari checklist sehingga riwayat memiliki teks yang jelas
+      const cleanTindakanLainnya =
+        formData.tindakanLainnyaChecked && formData.tindakanLainnyaText?.trim()
+          ? formData.tindakanLainnyaText.trim().replace(/[\[\]]/g, '').replace(/\.+$/, '').trim()
+          : '';
       const combinedTindakan = [
         ...(Array.isArray(formData.checklistTindakan) ? formData.checklistTindakan : []),
-        ...(formData.tindakanLainnyaChecked && formData.tindakanLainnyaText?.trim() ? [formData.tindakanLainnyaText.trim()] : [])
+        ...(cleanTindakanLainnya ? [cleanTindakanLainnya] : [])
       ];
       const ringkasanTindakan = combinedTindakan.join(', ');
 

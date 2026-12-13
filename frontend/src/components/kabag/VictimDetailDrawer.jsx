@@ -147,18 +147,33 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
     ...(victim.kunjunganPertama ? [victim.kunjunganPertama] : [])
   ];
 
-  const suratRujukanPhoto =
-    allVisitEntries.find((a) => a?.fotoSuratRujukan || a?.foto_surat_rujukan_url)?.fotoSuratRujukan ||
-    allVisitEntries.find((a) => a?.foto_surat_rujukan_url)?.foto_surat_rujukan_url ||
+  const caseKeyId =
+    victim.caseId ||
+    victim.backendCaseId ||
+    (Number.isInteger(caseIdNum) && caseIdNum > 0 ? caseIdNum : null);
+
+  const rujukanEntry = allVisitEntries.find((a) => a?.fotoSuratRujukan || a?.foto_surat_rujukan_url) || null;
+  const cachedSuratRujukan =
+    (rujukanEntry?.visitId ? getCachedPhoto(`surat_rujukan_VISIT-${rujukanEntry.visitId}`) : null) ||
     getCachedPhoto(`surat_rujukan_${victim.id}`) ||
-    (victim.caseId ? getCachedPhoto(`surat_rujukan_case_${victim.caseId}`) : null) ||
+    (caseKeyId ? getCachedPhoto(`surat_rujukan_case_${caseKeyId}`) : null) ||
+    null;
+  const suratRujukanPhoto =
+    rujukanEntry?.fotoSuratRujukan ||
+    rujukanEntry?.foto_surat_rujukan_url ||
+    cachedSuratRujukan ||
     null;
 
-  const suratKematianPhoto =
-    allVisitEntries.find((a) => a?.fotoSuratKematian || a?.foto_surat_kematian_url)?.fotoSuratKematian ||
-    allVisitEntries.find((a) => a?.foto_surat_kematian_url)?.foto_surat_kematian_url ||
+  const kematianEntry = allVisitEntries.find((a) => a?.fotoSuratKematian || a?.foto_surat_kematian_url) || null;
+  const cachedSuratKematian =
+    (kematianEntry?.visitId ? getCachedPhoto(`surat_kematian_VISIT-${kematianEntry.visitId}`) : null) ||
     getCachedPhoto(`surat_kematian_${victim.id}`) ||
-    (victim.caseId ? getCachedPhoto(`surat_kematian_case_${victim.caseId}`) : null) ||
+    (caseKeyId ? getCachedPhoto(`surat_kematian_case_${caseKeyId}`) : null) ||
+    null;
+  const suratKematianPhoto =
+    kematianEntry?.fotoSuratKematian ||
+    kematianEntry?.foto_surat_kematian_url ||
+    cachedSuratKematian ||
     null;
 
   // Single primary status badge matching Petugas detail style
@@ -376,7 +391,11 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
                 </div>
                 <button
                   type="button"
-                  onClick={() => setZoomedDoc({ title: 'Foto Surat Keterangan Kematian', url: suratKematianPhoto })}
+                  onClick={() => setZoomedDoc({
+                    title: 'Foto Surat Keterangan Kematian',
+                    url: suratKematianPhoto,
+                    fallbackSrc: cachedSuratKematian
+                  })}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-red-100/70 border border-red-300 text-xs font-bold text-red-800 transition-colors cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
@@ -402,7 +421,11 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
             </div>
             <button
               type="button"
-              onClick={() => setZoomedDoc({ title: 'Foto Surat Rujukan', url: suratRujukanPhoto })}
+              onClick={() => setZoomedDoc({
+                title: 'Foto Surat Rujukan',
+                url: suratRujukanPhoto,
+                fallbackSrc: cachedSuratRujukan
+              })}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-violet-100/70 border border-violet-300 text-xs font-bold text-violet-800 transition-colors cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
@@ -710,6 +733,7 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
             <div className="p-3 bg-slate-900 flex items-center justify-center">
               <AuthenticatedImage
                 src={zoomedDoc.url}
+                fallbackSrc={zoomedDoc.fallbackSrc || null}
                 alt={zoomedDoc.title}
                 className="max-h-[75vh] w-auto object-contain rounded"
               />

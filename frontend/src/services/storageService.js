@@ -1222,18 +1222,34 @@ export const storageService = {
                 } else if (eAct && eAct.fotoUrl && (eAct.fotoUrl.startsWith('data:') || eAct.fotoUrl.startsWith('blob:'))) {
                   mAct.fotoUrl = eAct.fotoUrl;
                 }
+
+                if (mAct.foto_surat_rujukan_url) {
+                  mAct.fotoSuratRujukan = resolvePhotoUrl(mAct.foto_surat_rujukan_url);
+                } else if (eAct?.fotoSuratRujukan && (eAct.fotoSuratRujukan.startsWith('data:') || eAct.fotoSuratRujukan.startsWith('blob:'))) {
+                  mAct.fotoSuratRujukan = eAct.fotoSuratRujukan;
+                }
+
+                if (mAct.foto_surat_kematian_url) {
+                  mAct.fotoSuratKematian = resolvePhotoUrl(mAct.foto_surat_kematian_url);
+                } else if (eAct?.fotoSuratKematian && (eAct.fotoSuratKematian.startsWith('data:') || eAct.fotoSuratKematian.startsWith('blob:'))) {
+                  mAct.fotoSuratKematian = eAct.fotoSuratKematian;
+                }
               });
             }
             if (Array.isArray(mapped.riwayatKunjungan) && Array.isArray(mapped.riwayatAktivitas)) {
               mapped.riwayatKunjungan.forEach((rk) => {
                 const act = mapped.riwayatAktivitas.find((a) => a.visitId === rk.visitId || a.id === rk.id);
                 if (act?.fotoUrl) rk.fotoUrl = act.fotoUrl;
+                if (act?.fotoSuratRujukan) rk.fotoSuratRujukan = act.fotoSuratRujukan;
+                if (act?.fotoSuratKematian) rk.fotoSuratKematian = act.fotoSuratKematian;
               });
             }
             if (Array.isArray(mapped.riwayatPemantauan) && Array.isArray(mapped.riwayatAktivitas)) {
               mapped.riwayatPemantauan.forEach((rp) => {
                 const act = mapped.riwayatAktivitas.find((a) => a.visitId === rp.visitId || a.id === rp.id);
                 if (act?.fotoUrl) rp.fotoUrl = act.fotoUrl;
+                if (act?.fotoSuratRujukan) rp.fotoSuratRujukan = act.fotoSuratRujukan;
+                if (act?.fotoSuratKematian) rp.fotoSuratKematian = act.fotoSuratKematian;
               });
             }
             // Pertahankan dan sinkronkan data status MD (Meninggal Dunia) jika ada di cache lokal atau backend

@@ -312,10 +312,13 @@ export function parseCatatanKondisi(rawText) {
     biayaPerawatan = biayaMatch[1]?.trim() || null;
   }
 
-  // 4. Ekstrak Tindakan Petugas
-  const tindakanMatch = s.match(/Tindakan petugas:\s*([^.]+)/i);
+  // 4. Ekstrak Tindakan Petugas (izinkan tanda titik di dalam singkatan seperti "dr." / "bag." hingga pemisah bagian berikutnya)
+  const tindakanMatch = s.match(
+    /Tindakan petugas:\s*(.+?)(?=\.\s*(?:Status tindak lanjut:|Tindak lanjut masih diperlukan:|Catatan:|$)|$)/i
+  );
   if (tindakanMatch && tindakanMatch[1]) {
     tindakanList = tindakanMatch[1]
+      .replace(/\.+$/, '')
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);

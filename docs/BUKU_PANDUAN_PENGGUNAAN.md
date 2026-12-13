@@ -233,7 +233,7 @@ Website ini dibuat untuk:
 4. **Tahap 2 — Hasil Kunjungan (*Kondisi & Tindakan*)**:
    - Jika Anda memilih **Konfirmasi Melalui Telepon**, lengkapi terlebih dahulu blok **Detail Pihak yang Dihubungi** (*Pihak yang Dihubungi*: Korban / Keluarga Korban / Pihak Rumah Sakit, *Nama Pihak*, dan *Hubungan dengan Korban*).
    - Pilih salah satu dari **6 kondisi terbaru pasien** sesuai hasil kunjungan atau konfirmasi Anda (lihat rincian masing-masing kondisi pada subbab **3.7** di bawah ini).
-   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan, dan isi **Catatan Tambahan** (atau **Keterangan Hasil Komunikasi Telepon** yang wajib diisi bila memakai metode telepon).
+   - Centang kotak **Tindakan Petugas yang Dilaksanakan** sesuai aktivitas yang dilakukan (termasuk opsi **Lainnya (ketik tindakan sendiri)** bila diperlukan), dan isi **Catatan Tambahan** (atau **Keterangan Hasil Komunikasi Telepon** yang wajib diisi bila memakai metode telepon).
    - Klik **Lanjut** ke Tahap 3.
 5. **Tahap 3 — Dokumentasi & GPS (*Foto & Titik GPS*)**:
    - Untuk **Kunjungan Langsung**, pengambilan koordinat **GPS** perangkat dan pengambilan **1 foto bukti melalui kamera** (otomatis dikompresi ke format ringan; tersedia tombol **Ganti Kamera Depan/Belakang** pada pratinjau kamera) **wajib** diisi sebelum melanjutkan ke tahap verifikasi akhir.
@@ -444,7 +444,7 @@ Website ini dibuat untuk:
 **Langkah-langkah:**
 1. Pada menu **Daftar Korban** atau tabel tindak lanjut di Dashboard, klik **Nama Korban** atau tombol **Detail** pada kolom Aksi.
 2. Panel samping (*Drawer*) **Detail Korban** akan terbuka dari sisi kanan layar.
-3. Di dalam panel tersebut, Anda dapat memeriksa biodata korban, status pemantauan saat ini, dan seluruh daftar **Episode Perawatan** beserta riwayat kunjungan.
+3. Di dalam panel tersebut, Anda dapat memeriksa biodata korban, status pemantauan saat ini, seluruh daftar **Episode Perawatan** beserta riwayat kunjungan, serta membuka pratinjau zoom langsung untuk **Foto Surat Rujukan** dan **Foto Surat Keterangan Kematian** apabila tersedia.
 4. **Untuk meng-override petugas rujukan** (khusus pasien yang memiliki riwayat rujukan antar-RS): Pada kartu **Status Pemantauan & Penugasan**, gunakan panel **Override Petugas Rujukan**, pilih nama petugas yang memiliki plotting aktif di RS tujuan pada dropdown, lalu klik **Simpan Override**. Server langsung memindahkan penugasan aktif dan mengirim notifikasi WhatsApp ke petugas tujuan yang baru.
 5. Klik tombol **Lihat Detail** pada salah satu kunjungan untuk membuka modal **Detail Riwayat Kunjungan Pasien** (*read-only*). Periksa metode kunjungan (**Kunjungan Langsung** / **Konfirmasi Telepon**), waktu kunjungan, ketepatan SLA, tindakan, catatan, foto bukti (klik untuk perbesar), dan lokasi GPS (**Buka Maps**).
 6. Klik **Tutup Pratinjau** lalu tutup panel samping jika audit selesai.
