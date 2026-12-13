@@ -11,6 +11,8 @@ import { formatDateTimeIndo } from '../../utils/dateUtils';
 import { isSameHospital } from '../../utils/referralUtils';
 import { isVictimFinished, isPenolakanJaminanVictim, isArchivedVictim, getCompletionReason } from '../../utils/monitoringStatus';
 import MonitoringStatusBadge from '../common/MonitoringStatusBadge';
+import AuthenticatedImage from '../common/AuthenticatedImage';
+import { getCachedPhoto } from '../../services/photoService';
 import { 
   Building2, 
   Clock, 
@@ -19,7 +21,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Edit3
+  Edit3,
+  FileText,
+  X
 } from 'lucide-react';
 
 function toNumericOfficerId(offOrId) {
@@ -70,6 +74,7 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
   const { currentUser } = useAuth();
   const navigate = useNavigate();
   const [selectedVisitForDetail, setSelectedVisitForDetail] = useState(null);
+  const [zoomedDoc, setZoomedDoc] = useState(null);
   const [overrideVictim, setOverrideVictim] = useState(null);
 
   const victim = overrideVictim || propVictim;
@@ -135,6 +140,26 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
     (victim.statusPerawatan === 'Rujukan' && !victim.rujukanAccepted);
 
   const isIncomingReferral = victim.isRujukanMasuk && !victim.rujukanAccepted;
+
+  const allVisitEntries = [
+    ...(Array.isArray(victim.riwayatAktivitas) ? victim.riwayatAktivitas : []),
+    ...(Array.isArray(victim.riwayatKunjungan) ? victim.riwayatKunjungan : []),
+    ...(victim.kunjunganPertama ? [victim.kunjunganPertama] : [])
+  ];
+
+  const suratRujukanPhoto =
+    allVisitEntries.find((a) => a?.fotoSuratRujukan || a?.foto_surat_rujukan_url)?.fotoSuratRujukan ||
+    allVisitEntries.find((a) => a?.foto_surat_rujukan_url)?.foto_surat_rujukan_url ||
+    getCachedPhoto(`surat_rujukan_${victim.id}`) ||
+    (victim.caseId ? getCachedPhoto(`surat_rujukan_case_${victim.caseId}`) : null) ||
+    null;
+
+  const suratKematianPhoto =
+    allVisitEntries.find((a) => a?.fotoSuratKematian || a?.foto_surat_kematian_url)?.fotoSuratKematian ||
+    allVisitEntries.find((a) => a?.foto_surat_kematian_url)?.foto_surat_kematian_url ||
+    getCachedPhoto(`surat_kematian_${victim.id}`) ||
+    (victim.caseId ? getCachedPhoto(`surat_kematian_case_${victim.caseId}`) : null) ||
+    null;
 
   // Single primary status badge matching Petugas detail style
   const renderPrimaryStatusBadge = () => {
@@ -342,6 +367,47 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
                 </span>
               </div>
             )}
+
+            {suratKematianPhoto && (
+              <div className="pt-2 border-t border-red-200/60 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs text-red-950 font-bold">
+                  <FileText className="w-4 h-4 text-red-600" />
+                  <span>Foto Surat Keterangan Kematian</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setZoomedDoc({ title: 'Foto Surat Keterangan Kematian', url: suratKematianPhoto })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-red-100/70 border border-red-300 text-xs font-bold text-red-800 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Lihat Surat Kematian</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {suratRujukanPhoto && (
+          <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shrink-0 border border-violet-200">
+                <FileText className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-xs font-extrabold text-violet-950 block">Dokumen Surat Rujukan</span>
+                <span className="text-[11px] text-violet-700 block">
+                  {rsAsal && rsTujuan ? `Rujukan dari ${rsAsal} ke ${rsTujuan}` : 'Lampiran surat rujukan rumah sakit'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setZoomedDoc({ title: 'Foto Surat Rujukan', url: suratRujukanPhoto })}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-violet-100/70 border border-violet-300 text-xs font-bold text-violet-800 transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Lihat Surat Rujukan</span>
+            </button>
           </div>
         )}
 
@@ -620,6 +686,36 @@ export default function VictimDetailDrawer({ isOpen, onClose, victim: propVictim
           activity={selectedVisitForDetail}
           victim={victim}
         />
+      )}
+
+      {zoomedDoc && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs"
+          onClick={() => setZoomedDoc(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <span className="text-xs font-bold text-slate-800">{zoomedDoc.title}</span>
+              <button
+                type="button"
+                onClick={() => setZoomedDoc(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 bg-slate-900 flex items-center justify-center">
+              <AuthenticatedImage
+                src={zoomedDoc.url}
+                alt={zoomedDoc.title}
+                className="max-h-[75vh] w-auto object-contain rounded"
+              />
+            </div>
+          </div>
+        </div>
       )}
     </Modal>
   );

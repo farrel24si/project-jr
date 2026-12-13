@@ -17,7 +17,8 @@ import {
   Lock,
   X,
   AlertTriangle,
-  Phone
+  Phone,
+  FileText
 } from 'lucide-react';
 
 function formatDateTime(dateStr) {
@@ -203,16 +204,26 @@ export default function ModalDetailKunjunganReadOnly({
 
   const photoToDisplay = nonDataPhoto || fallbackPhoto;
 
-  const suratRujukanPhoto =
-    activity.fotoSuratRujukan ||
+  const cachedSuratRujukan =
     (activity.visitId ? getCachedPhoto(`surat_rujukan_VISIT-${activity.visitId}`) : null) ||
     (activity.caseId ? getCachedPhoto(`surat_rujukan_case_${activity.caseId}`) : null) ||
     null;
 
-  const suratKematianPhoto =
-    activity.fotoSuratKematian ||
+  const suratRujukanPhoto =
+    activity.fotoSuratRujukan ||
+    activity.foto_surat_rujukan_url ||
+    cachedSuratRujukan ||
+    null;
+
+  const cachedSuratKematian =
     (activity.visitId ? getCachedPhoto(`surat_kematian_VISIT-${activity.visitId}`) : null) ||
     (activity.caseId ? getCachedPhoto(`surat_kematian_case_${activity.caseId}`) : null) ||
+    null;
+
+  const suratKematianPhoto =
+    activity.fotoSuratKematian ||
+    activity.foto_surat_kematian_url ||
+    cachedSuratKematian ||
     null;
 
   return (
@@ -408,6 +419,7 @@ export default function ModalDetailKunjunganReadOnly({
                   >
                     <AuthenticatedImage
                       src={suratRujukanPhoto}
+                      fallbackSrc={cachedSuratRujukan}
                       alt="Foto Surat Rujukan"
                       className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-200"
                     />
@@ -436,6 +448,7 @@ export default function ModalDetailKunjunganReadOnly({
                   >
                     <AuthenticatedImage
                       src={suratKematianPhoto}
+                      fallbackSrc={cachedSuratKematian}
                       alt="Foto Surat Keterangan Kematian"
                       className="w-full h-44 object-cover group-hover:scale-105 transition-transform duration-200"
                     />

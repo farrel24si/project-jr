@@ -179,6 +179,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
     kontakKeluarga: '',
     // C. Checklist Tindak Lanjut Petugas
     checklistTindakan: [],
+    tindakanLainnyaChecked: false,
+    tindakanLainnyaText: '',
     // D. Status Tindak Lanjut
     statusTindakLanjut: '',
     checklistKebutuhanLanjutan: [],
@@ -325,6 +327,8 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
           hubunganKeluarga: defaults.hubunganKeluarga,
           kontakKeluarga: defaults.kontakKeluarga,
           checklistTindakan: [],
+          tindakanLainnyaChecked: false,
+          tindakanLainnyaText: '',
           catatanTambahan: '',
           metodePemantauan: '',
           pihakDihubungi: '',
@@ -551,7 +555,13 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         return { isValid: false, field: 'alasanBelumKonfirmasi', error: 'Alasan belum adanya konfirmasi wajib diisi (*).' };
       }
 
-      if (!Array.isArray(formData.checklistTindakan) || formData.checklistTindakan.length === 0) {
+      if (formData.tindakanLainnyaChecked && !formData.tindakanLainnyaText?.trim()) {
+        return { isValid: false, field: 'tindakanLainnyaText', error: 'Silakan tulis tindakan lainnya yang telah dicentang (*).' };
+      }
+
+      const hasPresetTindakan = Array.isArray(formData.checklistTindakan) && formData.checklistTindakan.length > 0;
+      const hasCustomTindakan = Boolean(formData.tindakanLainnyaChecked && formData.tindakanLainnyaText?.trim());
+      if (!hasPresetTindakan && !hasCustomTindakan) {
         return { isValid: false, field: 'checklistTindakan', error: 'Pilih minimal satu tindakan yang telah dilaksanakan pada pemantauan ini (*).' };
       }
 
@@ -670,7 +680,11 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
 
     try {
       // Susun ringkasan terstruktur dari checklist sehingga riwayat memiliki teks yang jelas
-      const ringkasanTindakan = formData.checklistTindakan.join(', ');
+      const combinedTindakan = [
+        ...(Array.isArray(formData.checklistTindakan) ? formData.checklistTindakan : []),
+        ...(formData.tindakanLainnyaChecked && formData.tindakanLainnyaText?.trim() ? [formData.tindakanLainnyaText.trim()] : [])
+      ];
+      const ringkasanTindakan = combinedTindakan.join(', ');
 
       const infoKeluarga = formData.namaKeluarga?.trim()
         ? `Keluarga ditemui: ${formData.namaKeluarga.trim()} (${formData.hubunganKeluarga || 'Keluarga'}${formData.kontakKeluarga?.trim() ? `, Telp: ${formData.kontakKeluarga.trim()}` : ''}).`
@@ -741,7 +755,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
         kontakKeluarga: formData.kontakKeluarga?.trim() || null,
 
         // Checklist Tindakan & Catatan Tambahan
-        checklistTindakan: formData.checklistTindakan,
+        checklistTindakan: combinedTindakan,
         catatanTambahan: formData.catatanTambahan.trim() || null,
         alasanTerlambat: intervalCheck.isOverdue ? (formData.alasanTerlambat.trim() || null) : null,
 
@@ -1564,7 +1578,7 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     </p>
                   </div>
                   <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200">
-                    {formData.checklistTindakan.length} dari {OPSI_CHECKLIST_TINDAKAN.length} dipilih
+                    {formData.checklistTindakan.length + (formData.tindakanLainnyaChecked ? 1 : 0)} dipilih
                   </span>
                 </div>
 
@@ -1589,6 +1603,38 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                       </label>
                     );
                   })}
+
+                  {/* Opsi Ketik Sendiri (Lainnya) */}
+                  <div
+                    className={`p-2.5 rounded-xl border transition-colors ${
+                      formData.tindakanLainnyaChecked
+                        ? 'border-[#145DA0] bg-blue-50/60 text-slate-900'
+                        : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <label className="flex items-start gap-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.tindakanLainnyaChecked)}
+                        onChange={(e) => updateFormField('tindakanLainnyaChecked', e.target.checked)}
+                        className="mt-0.5 rounded text-[#145DA0] focus:ring-[#145DA0] w-4 h-4 cursor-pointer shrink-0"
+                      />
+                      <span className={`text-xs leading-relaxed select-none ${formData.tindakanLainnyaChecked ? 'font-semibold' : ''}`}>
+                        Lainnya (ketik tindakan sendiri)
+                      </span>
+                    </label>
+                    {formData.tindakanLainnyaChecked && (
+                      <div className="mt-2 pl-7">
+                        <input
+                          type="text"
+                          value={formData.tindakanLainnyaText || ''}
+                          onChange={(e) => updateFormField('tindakanLainnyaText', e.target.value)}
+                          placeholder="Ketik tindakan lain yang telah dilakukan..."
+                          className="w-full text-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#145DA0]"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <label className="flex items-center gap-2.5 p-2.5 bg-slate-50 hover:bg-slate-100/70 rounded-xl border border-slate-200 transition-colors mt-2 cursor-pointer select-none">
@@ -1893,17 +1939,25 @@ export default function FormPemantauanModal({ isOpen, onClose, victim, onMonitor
                     </div>
                   )}
 
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-semibold mb-1">TINDAKAN TERLAKSANA ({formData.checklistTindakan.length}):</span>
-                    <div className="flex flex-wrap gap-1">
-                      {formData.checklistTindakan.map((t, idx) => (
-                        <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10px] font-medium border border-slate-200">
-                          <Check className="w-2.5 h-2.5 text-emerald-600" />
-                          <span>{t}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                  {(() => {
+                    const reviewTindakan = [
+                      ...formData.checklistTindakan,
+                      ...(formData.tindakanLainnyaChecked && formData.tindakanLainnyaText?.trim() ? [formData.tindakanLainnyaText.trim()] : [])
+                    ];
+                    return (
+                      <div>
+                        <span className="text-[10px] text-slate-400 block font-semibold mb-1">TINDAKAN TERLAKSANA ({reviewTindakan.length}):</span>
+                        <div className="flex flex-wrap gap-1">
+                          {reviewTindakan.map((t, idx) => (
+                            <span key={idx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10px] font-medium border border-slate-200">
+                              <Check className="w-2.5 h-2.5 text-emerald-600" />
+                              <span>{t}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {formData.catatanTambahan && (
                     <div className="pt-1 border-t border-slate-100">
