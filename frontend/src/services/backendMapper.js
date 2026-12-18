@@ -553,18 +553,33 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
         return vTs <= refTs + 5000;
       });
 
+      const latestRef = refsChronological[refsChronological.length - 1];
+      const latestRefTs = latestRef ? parseDateToTimestamp(latestRef.created_at || latestRef.tanggal) : 0;
+      const isClearlyPostLatestRefByTargetOfficer = Boolean(
+        latestRef &&
+        vis.officer_id &&
+        latestRef.new_officer_id &&
+        Number(vis.officer_id) === Number(latestRef.new_officer_id) &&
+        latestRefTs > 0 &&
+        vTs > latestRefTs + 5000
+      );
+
       // Fallback berdasarkan petugas asal rujukan apabila timestamp rujukan selisih atau tidak sinkron
-      if (!subsequentRef && vis.officer_id) {
+      if (!subsequentRef && vis.officer_id && !isClearlyPostLatestRefByTargetOfficer) {
         subsequentRef = refsChronological.find(
-          (r) =>
-            r.previous_officer_id &&
-            Number(vis.officer_id) === Number(r.previous_officer_id) &&
-            Number(vis.officer_id) !== Number(r.new_officer_id || 0)
+          (r) => {
+            const prevOffId = r.previous_officer_id || r.referred_by_officer_id;
+            return (
+              prevOffId &&
+              Number(vis.officer_id) === Number(prevOffId) &&
+              Number(vis.officer_id) !== Number(r.new_officer_id || 0)
+            );
+          }
         ) || null;
       }
 
       // Fallback berdasarkan plotting RS petugas pada kunjungan ini vs RS asal rujukan
-      if (!subsequentRef && vis.officer_id) {
+      if (!subsequentRef && vis.officer_id && !isClearlyPostLatestRefByTargetOfficer) {
         const visOff = findOfficerByHospOrId(null, vis.officer_id);
         if (visOff) {
           subsequentRef = refsChronological.find((r) => {

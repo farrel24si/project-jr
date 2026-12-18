@@ -25,6 +25,19 @@ function toTimestamp(dateStr) {
   return parseDateToTimestamp(dateStr);
 }
 
+function normalizeOfficerId(id) {
+  if (id === null || id === undefined || id === '') return '';
+  const s = String(id).trim();
+  const digits = s.replace(/\D/g, '');
+  return digits ? String(Number(digits)) : s.toLowerCase();
+}
+
+function isSameOfficerId(a, b) {
+  const na = normalizeOfficerId(a);
+  const nb = normalizeOfficerId(b);
+  return Boolean(na && nb && na === nb);
+}
+
 const ORDINAL_GL_LABELS = [
   'Pertama',
   'Kedua',
@@ -186,12 +199,28 @@ export function groupCareEpisodes(victim) {
     totalKunjungan: 0
   });
 
+  const firstReactIdx = uniqueEvents.findIndex(isReactivationEvent);
+  const preReactEvents = firstReactIdx > 0 ? uniqueEvents.slice(0, firstReactIdx) : [];
+  const firstPreReactEvent =
+    preReactEvents.find((e) => e && (e.rumahSakit || e.petugasNama || e.petugasId)) || null;
+  const hasMultiEpisode = firstReactIdx !== -1 || Boolean(victim.isRawatLanjutan);
+
+  const ep1Hospital = hasMultiEpisode
+    ? (firstPreReactEvent?.rumahSakit || victim.careEpisodes?.[0]?.rumahSakit || victim.riwayatPerawatan?.[0]?.rumahSakit || originHospital)
+    : originHospital;
+  const ep1OfficerName = hasMultiEpisode
+    ? (firstPreReactEvent?.petugasNama || victim.careEpisodes?.[0]?.petugasNama || victim.petugasAsalNama || victim.namaPetugas)
+    : (victim.petugasAsalNama || victim.namaPetugas);
+  const ep1OfficerId = hasMultiEpisode
+    ? (firstPreReactEvent?.petugasId || victim.careEpisodes?.[0]?.petugasId || victim.petugasAsalId || victim.petugasId)
+    : (victim.petugasAsalId || victim.petugasId);
+
   let currentEp = createEpisode(
     1,
     initialDate,
-    originHospital,
-    victim.petugasAsalNama || victim.namaPetugas,
-    victim.petugasAsalId || victim.petugasId
+    ep1Hospital,
+    ep1OfficerName,
+    ep1OfficerId
   );
 
   let episodeVisitCounter = 0;
@@ -303,10 +332,10 @@ export function groupCareEpisodes(victim) {
     const isReferralEventPre = Boolean(refTargetRawPre) || String(evCond).trim().toLowerCase() === 'dirujuk';
     const isByCurrentEpisodeOfficer = Boolean(
       (
-        (ev.petugasId && currentEp.petugasId && String(ev.petugasId) === String(currentEp.petugasId)) ||
+        isSameOfficerId(ev.petugasId, currentEp.petugasId) ||
         (ev.petugasNama && currentEp.petugasNama && ev.petugasNama.trim().toLowerCase() === currentEp.petugasNama.trim().toLowerCase())
       ) &&
-      (!victim.petugasTujuanId || String(ev.petugasId) !== String(victim.petugasTujuanId)) &&
+      (!victim.petugasTujuanId || !isSameOfficerId(ev.petugasId, victim.petugasTujuanId)) &&
       (!victim.petugasTujuanNama || ev.petugasNama?.trim().toLowerCase() !== victim.petugasTujuanNama.trim().toLowerCase())
     );
 

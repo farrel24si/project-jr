@@ -8,7 +8,7 @@ import {
 } from './backendMapper.js';
 import { cachePhoto, getCachedPhoto } from './photoService.js';
 import { getEpisodeLabel } from './careHistoryService.js';
-import { getMonitoringStatus, isVictimFinished as isVictimFinishedUtil, MONITORING_STATUS } from '../utils/monitoringStatus.js';
+import { getMonitoringStatus, hasPhysicalVisit, isVictimFinished as isVictimFinishedUtil, MONITORING_STATUS } from '../utils/monitoringStatus.js';
 import { isValidCoordPair } from '../utils/geoUtils.js';
 import {
   INITIAL_OFFICERS,
@@ -849,6 +849,9 @@ export function linkAndDeduplicateVictims(victimList) {
       target.ruangan_rs = item.ruangan_rs || target.ruangan_rs;
       target.petugasId = item.petugasId || target.petugasId;
       target.backendOfficerId = item.backendOfficerId !== undefined ? item.backendOfficerId : (item.petugasId || null);
+      target.assigned_officer_id = item.assigned_officer_id ?? target.assigned_officer_id;
+      target.assignedOfficerId = item.assignedOfficerId ?? item.assigned_officer_id ?? target.assignedOfficerId;
+      target.assigned_officer_nama = item.assigned_officer_nama ?? target.assigned_officer_nama;
       target.namaPetugas = item.namaPetugas || target.namaPetugas;
       target.petugasNama = item.petugasNama || item.namaPetugas || target.petugasNama;
 
@@ -871,15 +874,25 @@ export function linkAndDeduplicateVictims(victimList) {
         target.petugasAsalNama = item.petugasAsalNama || target.petugasAsalNama || null;
         target.petugasTujuanId = item.petugasTujuanId || item.petugasId || null;
         target.petugasTujuanNama = item.petugasTujuanNama || item.namaPetugas || null;
-        target.riwayatRujukan = [
-          ...(Array.isArray(target.riwayatRujukan) ? target.riwayatRujukan : []),
-          ...(Array.isArray(item.riwayatRujukan) ? item.riwayatRujukan : [])
-        ];
+        const mergeUniqueRefs = (arrA = [], arrB = []) => {
+          const seen = new Set();
+          const out = [];
+          [...(Array.isArray(arrA) ? arrA : []), ...(Array.isArray(arrB) ? arrB : [])].forEach((r) => {
+            if (!r) return;
+            const refKey =
+              r.referralId ||
+              r.id ||
+              `${r.dariRs || r.source_hospital_nama || ''}|${r.keRs || r.target_hospital_nama || ''}|${r.tanggal || r.created_at || ''}`;
+            if (!seen.has(refKey)) {
+              seen.add(refKey);
+              out.push(r);
+            }
+          });
+          return out;
+        };
+        target.riwayatRujukan = mergeUniqueRefs(target.riwayatRujukan, item.riwayatRujukan);
         if (Array.isArray(item.referrals) && item.referrals.length > 0) {
-          target.referrals = [
-            ...(Array.isArray(target.referrals) ? target.referrals : []),
-            ...item.referrals
-          ];
+          target.referrals = mergeUniqueRefs(target.referrals, item.referrals);
         }
       } else {
         target.isRujukanMasuk = false;
@@ -916,7 +929,7 @@ export function linkAndDeduplicateVictims(victimList) {
       } else {
         target.kondisiTerakhir = item.kondisiTerakhir || item.status_kondisi || 'Sedang Dirawat';
         target.status_kondisi = item.status_kondisi || item.kondisiTerakhir || 'Sedang Dirawat';
-        target.statusPemantauan = (item.riwayatKunjungan && item.riwayatKunjungan.length > 0)
+        target.statusPemantauan = hasPhysicalVisit(item)
           ? MONITORING_STATUS.DALAM_PEMANTAUAN
           : MONITORING_STATUS.BELUM_DIPANTAU;
         target.statusTindakLanjut = 'Masih Perlu Ditindaklanjuti';
@@ -952,6 +965,16 @@ export function linkAndDeduplicateVictims(victimList) {
         target.tgl_gl = item.tgl_gl;
       }
 
+      const itemStartHospital =
+        (itemHasReferral ? (item.rumahSakitAsal || item.riwayatRujukan?.[0]?.dariRs) : null) ||
+        hospitalLater;
+      const itemStartOfficerId =
+        (itemHasReferral ? (item.petugasAsalId || item.riwayatRujukan?.[0]?.petugasAsalId) : null) ||
+        item.petugasId;
+      const itemStartOfficerName =
+        (itemHasReferral ? (item.petugasAsalNama || item.riwayatRujukan?.[0]?.petugasAsalNama) : null) ||
+        item.namaPetugas;
+
       // Kunjungan Episode 1 (RS Awal / RS Sebelumnya): pertahankan kondisi asli tiap kunjungan historis
       const earlierVisits = (target.riwayatKunjungan || []).map((v) => ({
         ...v,
@@ -964,7 +987,7 @@ export function linkAndDeduplicateVictims(victimList) {
       // Kunjungan Episode Berikutnya (RS Saat Ini / RS Baru): pertahankan kondisi asli tiap kunjungan
       const laterVisits = (item.riwayatKunjungan || []).map((v) => ({
         ...v,
-        rumahSakit: v.rumahSakit || hospitalLater,
+        rumahSakit: v.rumahSakit || itemStartHospital,
         caseId: v.caseId || item.caseId,
         kondisiKorban: v.kondisiKorban || (isItemDischarged ? 'Pulang' : target.kondisiTerakhir)
       }));
@@ -1050,16 +1073,6 @@ export function linkAndDeduplicateVictims(victimList) {
       const effectiveReactivateIso = (maxEarlierTs > 0 && rawLaterTs <= maxEarlierTs)
         ? new Date(maxEarlierTs + 1000).toISOString()
         : (rawLaterTs > 0 ? new Date(rawLaterTs).toISOString() : new Date().toISOString());
-
-      const itemStartHospital =
-        (itemHasReferral ? (item.rumahSakitAsal || item.riwayatRujukan?.[0]?.dariRs) : null) ||
-        hospitalLater;
-      const itemStartOfficerId =
-        (itemHasReferral ? (item.petugasAsalId || item.riwayatRujukan?.[0]?.petugasAsalId) : null) ||
-        item.petugasId;
-      const itemStartOfficerName =
-        (itemHasReferral ? (item.petugasAsalNama || item.riwayatRujukan?.[0]?.petugasAsalNama) : null) ||
-        item.namaPetugas;
 
       const nextEpNum = earlierActs.reduce((mx, a) => Math.max(mx, Number(a.episodeNumber) || 1), 1) + 1;
       const reactivateLogId = `ACT-REACTIVATE-${item.caseId || item.id}`;

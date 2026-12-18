@@ -362,6 +362,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUp
       `UPDATE visits SET
         officer_id = ?,
         waktu_aktual_kunjungan = ?,
+        kondisi_korban = ?,
         cek_komunikasi_keluarga = ?,
         cek_edukasi_santunan = ?,
         cek_arahan_lp = ?,
@@ -377,6 +378,7 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUp
       [
         req.user.officerId,
         now,
+        statusTerbaru,
         parseBoolean(body.cek_komunikasi_keluarga),
         parseBoolean(body.cek_edukasi_santunan),
         parseBoolean(body.cek_arahan_lp),
@@ -413,10 +415,10 @@ router.post('/:visitId/submit', authenticate, requirePetugasWithOfficer, visitUp
       const [history] = await conn.execute(
         `INSERT INTO case_referrals
          (case_id, source_hospital_id, target_hospital_id, previous_officer_id, new_officer_id,
-          referred_by_officer_id, alasan_rujukan, catatan_rujukan)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          referred_by_officer_id, alasan_rujukan, catatan_rujukan, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [caseData.id, caseData.hospital_id, targetHospital.id, caseData.assigned_officer_id,
-          targetOfficer?.id || null, req.user.officerId, body.alasan_rujukan || null, body.catatan_rujukan || null]
+          targetOfficer?.id || null, req.user.officerId, body.alasan_rujukan || null, body.catatan_rujukan || null, now]
       );
       if (!TERMINAL_STATUSES.includes(statusTerbaru)) {
         const [nextVisitRes] = await conn.execute(

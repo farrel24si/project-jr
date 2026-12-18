@@ -1212,6 +1212,114 @@ function testVisitSanitizeAlasanTerlambatHelper() {
   console.log('PASS testVisitSanitizeAlasanTerlambatHelper');
 }
 
+async function testVisitSubmitReferralSetsSameCreatedAtAndKondisiKorban() {
+  const pool = require('../src/config/db');
+  const visitsRouter = require('../src/routes/visits');
+  const submitLayer = visitsRouter.stack.find(
+    (l) => l.route && l.route.path === '/:visitId/submit' && l.route.methods.post
+  );
+  assert.ok(submitLayer, 'Route POST /:visitId/submit harus ditemukan');
+  const handler = submitLayer.route.stack[submitLayer.route.stack.length - 1].handle;
+
+  const originalGetConnection = pool.getConnection;
+  const executedCalls = [];
+  let committed = false;
+  let released = false;
+
+  try {
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql, params) => {
+        executedCalls.push({ sql, params });
+        if (sql.includes('FROM visits WHERE id = ?')) {
+          return [[{
+            id: 101,
+            case_id: 55,
+            kunjungan_ke: 1,
+            jadwal_kunjungan: new Date(Date.now() + 3600 * 1000).toISOString(),
+            status_kunjungan: 'Menunggu'
+          }]];
+        }
+        if (sql.includes('FROM cases WHERE id = ?')) {
+          return [[{
+            id: 55,
+            nomor_tiket: 'JR-TEST55',
+            nama_korban: 'Korban Uji Rujukan',
+            hospital_id: 1,
+            assigned_officer_id: 10,
+            status_kondisi: 'Rawat Inap'
+          }]];
+        }
+        if (sql.includes('FROM hospitals WHERE id = ? AND is_active = 1 LIMIT 1')) {
+          return [[{ id: 1, nama_rs: 'RS Asal', latitude: '0.5000', longitude: '101.4000', radius_meter: 200 }]];
+        }
+        if (sql.includes('FROM hospitals WHERE id = ? AND is_active = 1 FOR UPDATE')) {
+          return [[{ id: 2, nama_rs: 'RS Tujuan' }]];
+        }
+        if (sql.includes('FROM officer_hospitals oh')) {
+          return [[{ officer_id: 20, id: 20, nama: 'Petugas Tujuan', telepon: null }]];
+        }
+        if (sql.includes('INSERT INTO case_referrals')) {
+          return [{ insertId: 777 }];
+        }
+        if (sql.includes('INSERT INTO visits')) {
+          return [{ insertId: 102 }];
+        }
+        return [{ affectedRows: 1 }];
+      },
+      commit: async () => { committed = true; },
+      rollback: async () => {},
+      release: () => { released = true; }
+    });
+
+    let statusCode = 200;
+    let jsonPayload = null;
+    await handler(
+      {
+        params: { visitId: '101' },
+        user: { officerId: 10, role: 'petugas' },
+        body: {
+          case_id: '55',
+          lat_petugas: '0.5000',
+          lng_petugas: '101.4000',
+          metode_pemantauan: 'Kunjungan Langsung',
+          status_kondisi_terbaru: 'Dirujuk ke RS Lain',
+          rujukan_hospital_id: '2',
+          alasan_rujukan: 'Butuh ICU',
+          catatan_kondisi: 'Pasien dirujuk ke RS Tujuan'
+        },
+        app: { get: () => null }
+      },
+      {
+        status(code) { statusCode = code; return this; },
+        json(payload) { jsonPayload = payload; return this; }
+      }
+    );
+
+    assert.strictEqual(statusCode, 200);
+    assert.strictEqual(jsonPayload?.success, true);
+    assert.strictEqual(committed, true);
+    assert.strictEqual(released, true);
+
+    const updateVisitCall = executedCalls.find((c) => c.sql.includes('UPDATE visits SET'));
+    assert.ok(updateVisitCall, 'Query UPDATE visits harus dijalankan');
+    assert.ok(updateVisitCall.sql.includes('kondisi_korban = ?'), 'UPDATE visits harus menyertakan kondisi_korban');
+    assert.strictEqual(updateVisitCall.params[2], 'Dirujuk ke RS Lain');
+
+    const insertReferralCall = executedCalls.find((c) => c.sql.includes('INSERT INTO case_referrals'));
+    assert.ok(insertReferralCall, 'Query INSERT INTO case_referrals harus dijalankan');
+    assert.ok(insertReferralCall.sql.includes('created_at'), 'INSERT INTO case_referrals harus menyertakan created_at');
+    const visitActualDate = updateVisitCall.params[1];
+    const referralCreatedAt = insertReferralCall.params[8];
+    assert.ok(visitActualDate instanceof Date);
+    assert.strictEqual(referralCreatedAt, visitActualDate, 'created_at rujukan harus memakai objek Date now yang sama persis');
+  } finally {
+    pool.getConnection = originalGetConnection;
+  }
+
+  console.log('PASS testVisitSubmitReferralSetsSameCreatedAtAndKondisiKorban');
+}
+
 const tests = [
   testAuthRefusesMissingJwtSecret,
   testNormalizeWhatsAppNumber,
@@ -1264,7 +1372,8 @@ const tests = [
   testCasesUsiaAliasAndMdTimeValidation,
   testVisitPhoneConfirmationMethodHelper,
   testVisitSupportingDocMagicBytesValidation,
-  testVisitSanitizeAlasanTerlambatHelper
+  testVisitSanitizeAlasanTerlambatHelper,
+  testVisitSubmitReferralSetsSameCreatedAtAndKondisiKorban
 ];
 
 let failed = 0;
