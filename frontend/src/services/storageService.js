@@ -852,14 +852,41 @@ export function linkAndDeduplicateVictims(victimList) {
       target.namaPetugas = item.namaPetugas || target.namaPetugas;
       target.petugasNama = item.petugasNama || item.namaPetugas || target.petugasNama;
 
-      target.statusPerawatan = 'Rawat Lanjutan';
+      const itemHasReferral = Boolean(
+        item.isRujukanMasuk ||
+        (Array.isArray(item.riwayatRujukan) && item.riwayatRujukan.length > 0) ||
+        (Array.isArray(item.referrals) && item.referrals.length > 0)
+      );
+      target.statusPerawatan = itemHasReferral ? (item.statusPerawatan || 'Rujukan') : 'Rawat Lanjutan';
       target.isRawatLanjutan = true;
       target.isReactivated = !isItemDischarged;
       target.rawatLanjutanDariPulang = isEarlierDischarged;
-      target.isRujukanMasuk = false;
-      target.rujukanAccepted = false;
-      target.rumahSakitTujuan = null;
-      target.tanggalRujukan = null;
+      if (itemHasReferral) {
+        target.isRujukanMasuk = Boolean(item.isRujukanMasuk);
+        target.rujukanAccepted = Boolean(item.rujukanAccepted);
+        target.rumahSakitAsal = item.rumahSakitAsal || item.riwayatRujukan?.[0]?.dariRs || hospitalEarlier;
+        target.rumahSakitTujuan = item.rumahSakitTujuan || item.riwayatRujukan?.[item.riwayatRujukan.length - 1]?.keRs || hospitalLater;
+        target.tanggalRujukan = item.tanggalRujukan || item.riwayatRujukan?.[item.riwayatRujukan.length - 1]?.tanggal || null;
+        target.petugasAsalId = item.petugasAsalId || target.petugasAsalId || null;
+        target.petugasAsalNama = item.petugasAsalNama || target.petugasAsalNama || null;
+        target.petugasTujuanId = item.petugasTujuanId || item.petugasId || null;
+        target.petugasTujuanNama = item.petugasTujuanNama || item.namaPetugas || null;
+        target.riwayatRujukan = [
+          ...(Array.isArray(target.riwayatRujukan) ? target.riwayatRujukan : []),
+          ...(Array.isArray(item.riwayatRujukan) ? item.riwayatRujukan : [])
+        ];
+        if (Array.isArray(item.referrals) && item.referrals.length > 0) {
+          target.referrals = [
+            ...(Array.isArray(target.referrals) ? target.referrals : []),
+            ...item.referrals
+          ];
+        }
+      } else {
+        target.isRujukanMasuk = false;
+        target.rujukanAccepted = false;
+        target.rumahSakitTujuan = null;
+        target.tanggalRujukan = null;
+      }
 
       // Status pasien utama mengikuti kondisi periode terbaru di rumah sakit kedua (item)
       if (item.kondisiTerakhir === 'Meninggal Dunia' || item.status_kondisi === 'Meninggal Dunia' || target.kondisiTerakhir === 'Meninggal Dunia' || target.status_kondisi === 'Meninggal Dunia' || Boolean(item.tanggalMeninggal) || Boolean(target.tanggalMeninggal)) {
@@ -1024,6 +1051,16 @@ export function linkAndDeduplicateVictims(victimList) {
         ? new Date(maxEarlierTs + 1000).toISOString()
         : (rawLaterTs > 0 ? new Date(rawLaterTs).toISOString() : new Date().toISOString());
 
+      const itemStartHospital =
+        (itemHasReferral ? (item.rumahSakitAsal || item.riwayatRujukan?.[0]?.dariRs) : null) ||
+        hospitalLater;
+      const itemStartOfficerId =
+        (itemHasReferral ? (item.petugasAsalId || item.riwayatRujukan?.[0]?.petugasAsalId) : null) ||
+        item.petugasId;
+      const itemStartOfficerName =
+        (itemHasReferral ? (item.petugasAsalNama || item.riwayatRujukan?.[0]?.petugasAsalNama) : null) ||
+        item.namaPetugas;
+
       const nextEpNum = earlierActs.reduce((mx, a) => Math.max(mx, Number(a.episodeNumber) || 1), 1) + 1;
       const reactivateLogId = `ACT-REACTIVATE-${item.caseId || item.id}`;
       const reactivateBoundaryLog = {
@@ -1036,17 +1073,17 @@ export function linkAndDeduplicateVictims(victimList) {
         tanggal: effectiveReactivateIso,
         tanggalKunjungan: effectiveReactivateIso,
         waktuAktualKunjungan: effectiveReactivateIso,
-        rumahSakit: hospitalLater,
+        rumahSakit: itemStartHospital,
         kondisiKorban: item.kondisiTerakhir || item.status_kondisi || 'Rawat Inap',
-        petugasId: item.petugasId,
-        petugasNama: item.namaPetugas,
+        petugasId: itemStartOfficerId,
+        petugasNama: itemStartOfficerName,
         hasilKomunikasi: target.catatanRawatLanjutan
       };
 
       const laterActs = (item.riwayatAktivitas || []).map((a) => ({
         ...a,
         episodeNumber: nextEpNum,
-        rumahSakit: a.rumahSakit || hospitalLater,
+        rumahSakit: a.rumahSakit || itemStartHospital,
         kondisiKorban: a.kondisiKorban || (isItemDischarged ? 'Pulang' : target.kondisiTerakhir)
       }));
 

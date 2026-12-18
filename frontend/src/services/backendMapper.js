@@ -538,7 +538,7 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
     if (!parsed.isReactivationLog && refsChronological.length > 0 && isCompleted) {
       const vTs = parseDateToTimestamp(visitDate || vis.created_at);
       // Cari rujukan paling awal yang terjadi pada/setelah kunjungan ini secara kronologis
-      const subsequentRef = refsChronological.find((r) => {
+      let subsequentRef = refsChronological.find((r) => {
         const refTs = parseDateToTimestamp(r.created_at || r.tanggal);
         if (!refTs || !vTs) return false;
         if (
@@ -552,6 +552,38 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
         }
         return vTs <= refTs + 5000;
       });
+
+      // Fallback berdasarkan petugas asal rujukan apabila timestamp rujukan selisih atau tidak sinkron
+      if (!subsequentRef && vis.officer_id) {
+        subsequentRef = refsChronological.find(
+          (r) =>
+            r.previous_officer_id &&
+            Number(vis.officer_id) === Number(r.previous_officer_id) &&
+            Number(vis.officer_id) !== Number(r.new_officer_id || 0)
+        ) || null;
+      }
+
+      // Fallback berdasarkan plotting RS petugas pada kunjungan ini vs RS asal rujukan
+      if (!subsequentRef && vis.officer_id) {
+        const visOff = findOfficerByHospOrId(null, vis.officer_id);
+        if (visOff) {
+          subsequentRef = refsChronological.find((r) => {
+            const srcH = r.source_hospital_nama || r.source_hospital?.nama_rs;
+            const tgtH = r.target_hospital_nama || r.target_hospital?.nama_rs || caseData.rumah_sakit;
+            if (!srcH) return false;
+            const handlesSrc =
+              (Array.isArray(visOff.plottingRs) && visOff.plottingRs.some((rs) => isSameHospital(rs, srcH))) ||
+              (Array.isArray(visOff.hospitals) && visOff.hospitals.some((h) => isSameHospital(h.nama_rs, srcH)));
+            const handlesTgt =
+              tgtH && (
+                (Array.isArray(visOff.plottingRs) && visOff.plottingRs.some((rs) => isSameHospital(rs, tgtH))) ||
+                (Array.isArray(visOff.hospitals) && visOff.hospitals.some((h) => isSameHospital(h.nama_rs, tgtH)))
+              );
+            return handlesSrc && !handlesTgt;
+          }) || null;
+        }
+      }
+
       if (subsequentRef) {
         const srcHosp = subsequentRef.source_hospital_nama || subsequentRef.source_hospital?.nama_rs || null;
         if (srcHosp) {
@@ -569,6 +601,13 @@ export function mapBackendCaseToVictim(caseData, visitsData = [], registeredOffi
           matchedPrevOff?.nama ||
           visitOfficerName;
         if (!visitOfficerId && matchedPrevOff) visitOfficerId = matchedPrevOff.id;
+      }
+    }
+
+    if (!visitHospital && vis.officer_id && caseData.assigned_officer_id && Number(vis.officer_id) !== Number(caseData.assigned_officer_id)) {
+      const originCandidate = caseData.source_hospital_nama || caseData.rumahSakitAsal || null;
+      if (originCandidate) {
+        visitHospital = originCandidate;
       }
     }
 

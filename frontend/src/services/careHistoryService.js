@@ -299,6 +299,16 @@ export function groupCareEpisodes(victim) {
     const evCond = ev.kondisiKorban || ev.kondisi || '';
     const isPhysical = isActualPhysicalVisit(ev);
     const evDate = ev.waktuAktualKunjungan || ev.tanggalKunjungan || ev.tanggal;
+    const refTargetRawPre = ev.rumahSakitRujukan || (String(evCond).startsWith('Dirujuk ke ') ? String(evCond).replace(/^Dirujuk ke\s+/i, '').trim() : null);
+    const isReferralEventPre = Boolean(refTargetRawPre) || String(evCond).trim().toLowerCase() === 'dirujuk';
+    const isByCurrentEpisodeOfficer = Boolean(
+      (
+        (ev.petugasId && currentEp.petugasId && String(ev.petugasId) === String(currentEp.petugasId)) ||
+        (ev.petugasNama && currentEp.petugasNama && ev.petugasNama.trim().toLowerCase() === currentEp.petugasNama.trim().toLowerCase())
+      ) &&
+      (!victim.petugasTujuanId || String(ev.petugasId) !== String(victim.petugasTujuanId)) &&
+      (!victim.petugasTujuanNama || ev.petugasNama?.trim().toLowerCase() !== victim.petugasTujuanNama.trim().toLowerCase())
+    );
 
     // Jika episode saat ini sudah Selesai Pulang dan ada kunjungan fisik baru setelahnya,
     // otomatis mulai Episode Perawatan baru (nomor kunjungan reset ke 1)
@@ -317,7 +327,12 @@ export function groupCareEpisodes(victim) {
         ev.petugasId || victim.petugasId
       );
       currentEp.statusEpisode = MONITORING_STATUS.DALAM_PEMANTAUAN;
-    } else if (ev.rumahSakit && !isSameHospital(ev.rumahSakit, currentEp.rumahSakit)) {
+    } else if (
+      ev.rumahSakit &&
+      !isSameHospital(ev.rumahSakit, currentEp.rumahSakit) &&
+      !isReferralEventPre &&
+      !isByCurrentEpisodeOfficer
+    ) {
       // Jika event sudah tercatat di RS yang berbeda dari episode berjalan (rujukan antar-RS),
       // tutup episode RS asal sebagai Selesai (Dirujuk) dan mulai episode baru di RS tujuan
       closeEpisodeForReferral({
